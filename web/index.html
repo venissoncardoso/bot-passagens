@@ -10,9 +10,12 @@
     <div class="trip-field-wrap"><label>De onde você sai?<span class="destination-entry"><input id="origin-search" list="origin-options" autocomplete="off" placeholder="Cidade, aeroporto ou grupo (SAO, RIO)"><button type="button" id="add-origin" class="plain">Adicionar</button></span><datalist id="origin-options"></datalist></label><input name="origins" type="hidden"></div>
     <div class="trip-field-wrap"><label>Para onde você vai?<span class="destination-entry"><input id="destination-search" list="destination-options" autocomplete="off" placeholder="Cidade, aeroporto ou grupo (SAO, RIO)"><button type="button" id="add-destination" class="plain">Adicionar</button></span><datalist id="destination-options"></datalist></label><input name="destinations" type="hidden"></div>
   </div>
-  <div class="trip-route-selected">
-    <div class="trip-selected"><div class="selection-heading"><span class="field-caption">Origens selecionadas</span><span id="origin-summary"></span></div><div id="selected-origins" aria-label="Aeroportos de origem selecionados"></div><small>Grupos (SAO, RIO) incluem todos os aeroportos indicados. Use × para remover.</small></div>
-    <div class="trip-selected"><div class="selection-heading"><span class="field-caption">Destinos selecionados</span><span id="selection-summary"></span></div><div id="selected-destinations" aria-label="Aeroportos de destino selecionados"></div><small>Grupos (SAO, RIO) incluem todos os aeroportos indicados. Use × para remover.</small></div>
+  <div class="trip-selected-board">
+    <div class="trip-route-selected">
+      <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Origens selecionadas</span><span id="origin-summary"></span></div><div id="selected-origins" aria-label="Aeroportos de origem selecionados"></div></div>
+      <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Destinos selecionados</span><span id="selection-summary"></span></div><div id="selected-destinations" aria-label="Aeroportos de destino selecionados"></div></div>
+    </div>
+    <small class="board-note">Grupos (SAO, RIO) incluem todos os aeroportos indicados. Use × para remover.</small>
   </div>
   <div class="trip-dates"><label><span id="start-date-label">Partida a partir de</span><input type="date" name="startDate" required></label><label><span id="end-date-label">Partida até</span><input type="date" name="endDate" required></label><label>Adultos<input type="number" name="adults" min="1" max="9" step="1" value="1" required></label><label>Valor ideal (opcional)<input type="number" name="maxPrice" min="1" placeholder="Ex.: 800 (R$)"></label></div>
   <p class="hint field-note">Se informar um valor ideal, passagens até esse preço ganham destaque no painel e no Telegram, sem esconder as demais.</p>
