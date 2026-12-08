@@ -74,6 +74,7 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | maxPrice | Opcional: valor ideal para dar destaque às passagens até esse preço no painel e no Telegram, sem ocultar nem bloquear ofertas mais caras |
 | maxStops | Opcional: null aceita qualquer quantidade; 0 exige voo direto; inteiro positivo define o limite de escalas |
 | departureTimeStart / departureTimeEnd | Opcional: faixa de horário local de partida no formato HH:MM (aceita janelas noturnas, ex.: 22:00 até 06:00) |
+| telegramChatId | Opcional por viagem: Chat ID do Telegram que receberá os alertas daquela viagem específica (quando vazio, usa o `TELEGRAM_CHAT_ID` padrão do `.env`) |
 | intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos |
 | maxDetailsPerCycle | Quantidade máxima de combinações confirmadas, padrão 3 |
 | requestBudget | Limite total de tentativas locais compartilhado entre todas as rotas, padrão 240 |

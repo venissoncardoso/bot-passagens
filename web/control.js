@@ -28,7 +28,7 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
   }
 }));
 pickerReady.catch(() => { controlNotice.textContent='Falha ao carregar o catálogo de aeroportos. Recarregue a página.'; disableAll(); });
-const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','departureTimeStart','departureTimeEnd'];
+const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','departureTimeStart','departureTimeEnd','telegramChatId'];
 const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
@@ -163,7 +163,8 @@ async function captureActiveRoute(strict = true) {
     maxStops: field('maxStops').value === '' ? null : Number(field('maxStops').value),
     departureTimeStart: field('departureTimeStart').value || null,
     departureTimeEnd: field('departureTimeEnd').value || null,
-    airlines: []
+    airlines: [],
+    telegramChatId: field('telegramChatId')?.value?.trim() || null
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
   routesDraft[activeRouteIndex] = next;
@@ -310,7 +311,8 @@ addRouteButton?.addEventListener('click', async () => {
     maxStops: null,
     departureTimeStart: null,
     departureTimeEnd: null,
-    airlines: []
+    airlines: [],
+    telegramChatId: null
   };
   routesDraft.push(route);
   activeRouteIndex = routesDraft.length - 1;
@@ -400,11 +402,14 @@ stopMonitorButton?.addEventListener('click', async () => {
 });
 testTelegramButton?.addEventListener('click', async () => {
   disableAll();
-  controlNotice.textContent = 'Enviando mensagem de teste para o Telegram…';
+  const chatId = field('telegramChatId')?.value?.trim() || null;
+  controlNotice.textContent = chatId ? `Enviando mensagem de teste para o Chat ID ${chatId}…` : 'Enviando mensagem de teste para o Telegram…';
   try {
-    await mutate('/api/telegram/test', {});
+    await mutate('/api/telegram/test', chatId ? { chatId } : {});
     await getControl();
-    controlNotice.textContent = 'Mensagem de teste aceita pelo Telegram. Confira a conversa com o seu bot (0 consultas de voos usadas).';
+    controlNotice.textContent = chatId
+      ? `Mensagem de teste aceita pelo Telegram (Chat ID ${chatId}). Confira a conversa com o bot (0 consultas de voos usadas).`
+      : 'Mensagem de teste aceita pelo Telegram. Confira a conversa com o seu bot (0 consultas de voos usadas).';
   } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
 });
 clearHistoryButton?.addEventListener('click', async () => {

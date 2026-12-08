@@ -114,7 +114,7 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
         '/api/monitor/stop': [200, () => controller.stopMonitor()],
         '/api/usage/reset': [200, () => controller.resetUsage()],
         '/api/history/clear': [200, () => controller.clearHistory()],
-        '/api/telegram/test': [200, () => controller.testTelegram()]
+        '/api/telegram/test': [200, input => controller.testTelegram(input)]
       };
       if (writeActions[path] && req.method === 'POST') {
         if (demonstration || readOnly) { respond(403, { error: readOnly ? 'Modo público somente leitura: alterações e buscas estão disponíveis apenas no painel administrativo.' : 'A demonstração não altera configurações nem executa buscas.' }); return; }

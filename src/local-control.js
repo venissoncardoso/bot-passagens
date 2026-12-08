@@ -40,7 +40,8 @@ function cleanRouteFields(input) {
     maxStops: input.maxStops === undefined || input.maxStops === '' ? null : input.maxStops,
     departureTimeStart: input.departureTimeStart === undefined || input.departureTimeStart === '' ? null : input.departureTimeStart,
     departureTimeEnd: input.departureTimeEnd === undefined || input.departureTimeEnd === '' ? null : input.departureTimeEnd,
-    airlines: cleanAirlines(input.airlines)
+    airlines: cleanAirlines(input.airlines),
+    telegramChatId: input.telegramChatId === undefined || input.telegramChatId === null || String(input.telegramChatId).trim() === '' ? null : String(input.telegramChatId).trim()
   };
   if (input.originSelection !== undefined) {
     if (!Array.isArray(input.originSelection) || input.originSelection.some(c => typeof c !== 'string' || !/^[A-Z]{3}$/.test(c)) || JSON.stringify([...expandDestinations(input.originSelection)].sort()) !== JSON.stringify([...(Array.isArray(fields.origins) ? fields.origins : [])].sort())) throw Error('Seleção de origens inconsistente. Selecione os aeroportos novamente.');
@@ -332,18 +333,20 @@ export function localControl(base, customLaunch, customTelegram) {
         return { cleared: true };
       } finally { if (release) await release(); busy = false; }
     },
-    async testTelegram() {
+    async testTelegram(input = {}) {
       if (busy) throw Error('Há uma operação em andamento. Aguarde o término.');
+      const rawChatId = input?.chatId === undefined || input?.chatId === null ? '' : String(input.chatId).trim();
+      if (rawChatId && !/^-?\d{5,20}$/.test(rawChatId)) throw Error('Chat ID do Telegram inválido; informe apenas números (ex.: 123456789).');
       busy = true;
       try {
         const text = '✅ Teste do Radar de Passagens: sua integração com o Telegram está funcionando. Nenhuma consulta de voos foi consumida.';
         if (customTelegram) {
-          await customTelegram(text);
+          await customTelegram(text, rawChatId || null);
         } else {
           const envValues = await readEnvValues(base);
           const available = channels(envValues);
           if (!available.telegram) throw Error('Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no arquivo .env antes de testar o Telegram.');
-          await available.telegram(text);
+          await available.telegram(text, rawChatId || null);
         }
         return { ok: true, sentAt: new Date().toISOString() };
       } finally { busy = false; }

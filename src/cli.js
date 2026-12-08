@@ -129,18 +129,19 @@ if (demo) {
             const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}) };
             if (testAlert) {
               try {
-                await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted));
+                await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted), route.telegramChatId ?? null);
                 testSent = true; alertsSent++;
                 console.log(`Teste aceito pelo Telegram: R$ ${offer.price.toFixed(2)}. Confira a conversa com o bot.`);
               } catch { alertFailures++; console.error('Falha no envio do teste ao Telegram.'); }
               break;
             }
             const routePrefix = hasCustomRoutes ? `r:${route.id}:` : '';
+            const chatSuffix = route.telegramChatId ? `c${route.telegramChatId}:` : '';
             const key = returnDate
-              ? `serpapi:link-v1:${routePrefix}rt:${returnDate}:a${route.adults}:${offer.key}`
-              : route.adults === 1 && !routePrefix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}a${route.adults}:${offer.key}`;
+              ? `serpapi:link-v1:${routePrefix}${chatSuffix}rt:${returnDate}:a${route.adults}:${offer.key}`
+              : route.adults === 1 && !routePrefix && !chatSuffix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}${chatSuffix}a${route.adults}:${offer.key}`;
             const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
-            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, quoted });
+            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, quoted, chatId: route.telegramChatId ?? null });
           }
         } catch { failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
@@ -168,7 +169,7 @@ if (demo) {
             const text = message(item.quoted) + suffix;
             for (const [name, send] of Object.entries(available)) {
               try {
-                const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send, persist: save, minPriceDrop: minDrop });
+                const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId), persist: save, minPriceDrop: minDrop });
                 if (sent) { alertsSent++; console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`); }
               } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
             }

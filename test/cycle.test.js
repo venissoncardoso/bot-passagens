@@ -437,3 +437,45 @@ test('maxAlertsPerCycle prioriza ofertas até o valor ideal e mais baratas sem p
     assert.equal(runtime.lastCycle.alertsSent, 2);
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+test('cada viagem envia alertas para seu próprio telegramChatId quando configurado', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-cycle-chatid-'));
+  try {
+    await copyTree(srcRoot, join(dir, 'src'));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    await writeFile(join(dir, 'config.json'), JSON.stringify({
+      timezone: 'America/Fortaleza', intervalMinutes: 720, maxDetailsPerCycle: 4, requestBudget: 240,
+      routes: [
+        { id: 'minha', name: 'Minha viagem', enabled: true, origin: 'AJU', destinations: ['GRU'], startDate: day, endDate: day, adults: 1, maxPrice: null, telegramChatId: null },
+        { id: 'amiga', name: 'Viagem da amiga', enabled: true, origin: 'SSA', destinations: ['GIG'], startDate: day, endDate: day, adults: 1, maxPrice: null, telegramChatId: '999888777' }
+      ]
+    }));
+    const mock = `const chats = [];
+    globalThis.fetch = async (input, opts) => {
+      const url = new URL(input);
+      if (url.hostname === 'api.telegram.org') {
+        const body = JSON.parse(opts.body);
+        chats.push({ chat_id: body.chat_id, text: body.text });
+        const fs = await import('node:fs/promises');
+        await fs.writeFile('chats.json', JSON.stringify(chats));
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
+      const dep = url.searchParams.get('departure_id');
+      const best = dep === 'AJU'
+        ? [{ price: 700, flights: [{ flight_number: 'G3 1', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] }]
+        : [{ price: 800, flights: [{ flight_number: 'LA 2', airline: 'LATAM', departure_airport: { id: 'SSA', time: '${day} 11:00' }, arrival_airport: { id: 'GIG', time: '${day} 13:15' } }] }];
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: best }) };
+    };`;
+    await writeFile(join(dir, 'mock.mjs'), mock);
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: '111222333' }, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    const chats = JSON.parse(await readFile(join(dir, 'chats.json'), 'utf8'));
+    assert.equal(chats.length, 2);
+    const mine = chats.find(c => c.text.includes('Minha viagem'));
+    const friend = chats.find(c => c.text.includes('Viagem da amiga'));
+    assert.equal(mine.chat_id, '111222333');
+    assert.equal(friend.chat_id, '999888777');
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});

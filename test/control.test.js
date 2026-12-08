@@ -172,13 +172,18 @@ test('testTelegram envia mensagem sem gastar cota e salva horário de silêncio'
  const f=await fixture();
  try{
   const sent=[];
-  const c=localControl(f.base,undefined,async text=>{sent.push(text);});
+  const c=localControl(f.base,undefined,async (text, chatId)=>{sent.push({text, chatId});});
   const res=await c.testTelegram();
   assert.equal(res.ok,true);
   assert.equal(sent.length,1);
-  assert.match(sent[0],/Teste do Radar de Passagens/);
+  assert.equal(sent[0].chatId,null);
+  assert.match(sent[0].text,/Teste do Radar de Passagens/);
+  await c.testTelegram({chatId:'987654321'});
+  assert.equal(sent[1].chatId,'987654321');
+  await assert.rejects(c.testTelegram({chatId:'invalido'}),/Chat ID/);
   assert.equal((await c.get()).usage.requests,0);
-  const {config}=await c.save({...f.config,quietHoursEnabled:true,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  const {config}=await c.save({...f.config,telegramChatId:'987654321',quietHoursEnabled:true,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  assert.equal(config.telegramChatId,'987654321');
   assert.equal(config.quietHoursEnabled,true);
   assert.equal(config.quietHoursStart,'23:00');
   assert.equal(config.quietHoursEnd,'07:00');

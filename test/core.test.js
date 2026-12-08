@@ -34,6 +34,9 @@ test('alerta novo preço ou queda, sem repetir preço igual ou maior', () => {
   validate({ ...config, minPriceDrop: 25, maxAlertsPerCycle: 5 });
   assert.throws(() => validate({ ...config, minPriceDrop: -5 }), /Queda mínima/);
   assert.throws(() => validate({ ...config, maxAlertsPerCycle: 0 }), /1 e 50/);
+  validate({ ...config, telegramChatId: '123456789' });
+  validate({ ...config, telegramChatId: '-1001234567890' });
+  assert.throws(() => validate({ ...config, telegramChatId: 'abc' }), /Chat ID/);
   assert.throws(() => validate({ ...config, maxAlertsPerCycle: 51 }), /1 e 50/);
 });
 

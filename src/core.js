@@ -38,6 +38,7 @@ export function dates(config, now = new Date()) {
 
 const foldText = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+const chatIdPattern = /^-?\d{5,20}$/;
 const routeIdPattern = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
 
 export function resolveOrigins(r) {
@@ -66,6 +67,7 @@ function validateRoute(r, fallbackTimezone) {
     if (r[key] !== undefined && r[key] !== null && (typeof r[key] !== 'string' || !timePattern.test(r[key]))) throw new Error('Faixa de horário inválida.');
   }
   if (r.airlines !== undefined && (!Array.isArray(r.airlines) || r.airlines.length > 10 || r.airlines.some(a => typeof a !== 'string' || !a.trim() || a.trim().length > 60))) throw new Error('Filtro de companhias inválido.');
+  if (r.telegramChatId !== undefined && r.telegramChatId !== null && (typeof r.telegramChatId !== 'string' || !chatIdPattern.test(r.telegramChatId.trim()))) throw new Error('Chat ID do Telegram inválido; informe apenas números (ex.: 123456789).');
   const tripType = r.tripType ?? 'one_way';
   if (tripType !== 'one_way' && tripType !== 'round_trip') throw new Error('Tipo de viagem inválido; use one_way ou round_trip.');
   if (r.roundTripDays !== undefined && r.roundTripDays !== null && (!Number.isInteger(r.roundTripDays) || r.roundTripDays < 1 || r.roundTripDays > 90)) throw new Error('Duração da viagem inválida; informe entre 1 e 90 dias.');
@@ -99,7 +101,8 @@ export function resolveRoutes(c) {
         maxStops: r.maxStops === undefined ? null : r.maxStops,
         departureTimeStart: r.departureTimeStart ?? null,
         departureTimeEnd: r.departureTimeEnd ?? null,
-        airlines: Array.isArray(r.airlines) ? [...r.airlines] : []
+        airlines: Array.isArray(r.airlines) ? [...r.airlines] : [],
+        telegramChatId: typeof r.telegramChatId === 'string' && r.telegramChatId.trim() ? r.telegramChatId.trim() : null
       };
     });
   }
@@ -127,7 +130,8 @@ export function resolveRoutes(c) {
     maxStops: c.maxStops === undefined ? null : c.maxStops,
     departureTimeStart: c.departureTimeStart ?? null,
     departureTimeEnd: c.departureTimeEnd ?? null,
-    airlines: Array.isArray(c.airlines) ? [...c.airlines] : []
+    airlines: Array.isArray(c.airlines) ? [...c.airlines] : [],
+    telegramChatId: typeof c.telegramChatId === 'string' && c.telegramChatId.trim() ? c.telegramChatId.trim() : null
   }];
 }
 
