@@ -75,7 +75,7 @@ export function airportPicker(catalog, form, { onChange } = {}) {
       }
       for (const code of selected) {
         const airport = fullCatalog.find(a=>a.code===code);
-        const card=document.createElement('div');card.className='selected-airport-card';
+        const card=document.createElement('div');card.className='selected-airport-card'+(airport?.members?' selected-airport-card--group':'');
         const heading=document.createElement('div');heading.className='selected-airport-heading';
         const title=document.createElement('strong');title.textContent=airport?.city || code;
         const badge=document.createElement('span');badge.className='selected-airport-code';badge.textContent=code;
@@ -88,6 +88,12 @@ export function airportPicker(catalog, form, { onChange } = {}) {
           for(const member of airport.members){const tag=document.createElement('span');const found=catalog.find(a=>a.code===member);tag.textContent=member+' · '+({GRU:'Guarulhos',CGH:'Congonhas',VCP:'Viracopos',GIG:'Galeão',SDU:'Santos Dumont'}[member]||found?.city||member);members.append(tag);}
           card.append(members);
           if(code==='SAO'){const note=document.createElement('p');note.className='selected-airport-note';note.textContent='Viracopos fica em Campinas. Considere o deslocamento até São Paulo.';card.append(note);}
+        } else {
+          const meta=document.createElement('div');meta.className='selected-airport-members selected-airport-meta';
+          const kind=document.createElement('span');kind.textContent='Aeroporto individual';
+          meta.append(kind);
+          if(airport?.country){const country=document.createElement('span');country.textContent='País: '+airport.country;meta.append(country);}
+          card.append(meta);
         }
         chips.append(card);
       }
