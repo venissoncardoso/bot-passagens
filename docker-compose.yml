@@ -1,0 +1,60 @@
+x-common: &common
+  build: .
+  image: bot-passagens:local
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 256m
+  pids_limit: 64
+  stop_grace_period: 15s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  dashboard:
+    <<: *common
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3210
+    ports:
+      - "127.0.0.1:3210:3210"
+    volumes:
+      - ./config.json:/app/config.json
+      - ./data:/app/data
+
+  monitor:
+    <<: *common
+    profiles: ["monitor"]
+    restart: unless-stopped
+    command: ["node", "src/cli.js"]
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./config.json:/app/config.json:ro
+      - ./data:/app/data
+    healthcheck:
+      disable: true
+
+  demo:
+    <<: *common
+    profiles: ["demo"]
+    restart: "no"
+    command: ["node", "src/dashboard.js", "--demo"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3210
+    ports:
+      - "127.0.0.1:3210:3210"
