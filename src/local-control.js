@@ -61,6 +61,9 @@ const cleanTime = value => (value === '' || value === undefined || value === nul
 export function cleanConfig(input) {
   const quietHoursStart = cleanTime(input.quietHoursStart);
   const quietHoursEnd = cleanTime(input.quietHoursEnd);
+  const quietHoursEnabled = input.quietHoursEnabled !== undefined
+    ? Boolean(input.quietHoursEnabled)
+    : Boolean(quietHoursStart && quietHoursEnd);
   if (input.routes !== undefined) {
     if (!Array.isArray(input.routes) || !input.routes.length || input.routes.length > 10) throw Error('Configure entre 1 e 10 rotas.');
     const routes = input.routes.map((r, index) => {
@@ -80,6 +83,7 @@ export function cleanConfig(input) {
       intervalMinutes: input.intervalMinutes,
       maxDetailsPerCycle: input.maxDetailsPerCycle,
       requestBudget: input.requestBudget,
+      quietHoursEnabled,
       quietHoursStart,
       quietHoursEnd,
       routes
@@ -96,6 +100,7 @@ export function cleanConfig(input) {
     intervalMinutes: input.intervalMinutes,
     maxDetailsPerCycle: input.maxDetailsPerCycle,
     requestBudget: input.requestBudget,
+    quietHoursEnabled,
     quietHoursStart,
     quietHoursEnd
   };

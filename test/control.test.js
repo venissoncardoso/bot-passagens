@@ -176,9 +176,13 @@ test('testTelegram envia mensagem sem gastar cota e salva horário de silêncio'
   assert.equal(sent.length,1);
   assert.match(sent[0],/Teste do Radar de Passagens/);
   assert.equal((await c.get()).usage.requests,0);
-  const {config}=await c.save({...f.config,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  const {config}=await c.save({...f.config,quietHoursEnabled:true,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  assert.equal(config.quietHoursEnabled,true);
   assert.equal(config.quietHoursStart,'23:00');
   assert.equal(config.quietHoursEnd,'07:00');
-  await assert.rejects(c.save({...f.config,quietHoursStart:'23:00',quietHoursEnd:''}),/início e fim/);
+  const {config:disabled}=await c.save({...f.config,quietHoursEnabled:false,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  assert.equal(disabled.quietHoursEnabled,false);
+  assert.equal(disabled.quietHoursStart,'23:00');
+  await assert.rejects(c.save({...f.config,quietHoursEnabled:true,quietHoursStart:'23:00',quietHoursEnd:''}),/início e fim/);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });

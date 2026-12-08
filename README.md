@@ -77,7 +77,7 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos |
 | maxDetailsPerCycle | Quantidade máxima de combinações confirmadas, padrão 3 |
 | requestBudget | Limite total de tentativas locais compartilhado entre todas as rotas, padrão 240 |
-| quietHoursStart / quietHoursEnd | Opcional: horário de silêncio no Telegram no formato `HH:MM` (ex.: `23:00` até `07:00`, no fuso de `timezone`); mantém o histórico salvo e adia alertas durante a janela |
+| quietHoursEnabled / quietHoursStart / quietHoursEnd | Opcional: ativa ou desativa o horário de silêncio no Telegram no formato `HH:MM` (ex.: `23:00` até `07:00`, no fuso de `timezone`); mantém o histórico salvo e adia alertas durante a janela |
 | routes | Opcional: lista de 1 a 10 perfis de rota independentes (`id`, `name`, `enabled`, `origin`, `destinations`, datas, tipo, adultos, teto e filtros); quando omitida, usa os campos da raiz |
 
 O arquivo `config.json` começa sem aeroportos ou datas pré-selecionados. Configure sua(s) rota(s) pelo painel local (`npm run dashboard` ou Docker) ou editando `config.json` diretamente. Viracopos (VCP) fica em Campinas: o transporte até São Paulo não está incluído.

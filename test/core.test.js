@@ -154,13 +154,16 @@ test('valida múltiplas rotas, rejeita IDs duplicados e inclui nome da rota na m
 
 test('valida e avalia horário de silêncio no fuso configurado (incluindo janela noturna)', async () => {
   const { isQuietHours } = await import('../src/core.js');
-  validate({ ...config, quietHoursStart: '23:00', quietHoursEnd: '07:00' });
-  validate({ ...config, quietHoursStart: null, quietHoursEnd: null });
+  validate({ ...config, quietHoursEnabled: true, quietHoursStart: '23:00', quietHoursEnd: '07:00' });
+  validate({ ...config, quietHoursEnabled: false, quietHoursStart: '23:00', quietHoursEnd: '07:00' });
+  validate({ ...config, quietHoursEnabled: false, quietHoursStart: null, quietHoursEnd: null });
+  assert.throws(() => validate({ ...config, quietHoursEnabled: true, quietHoursStart: null, quietHoursEnd: null }), /início e fim/);
   assert.throws(() => validate({ ...config, quietHoursStart: '23:00', quietHoursEnd: null }), /início e fim/);
   assert.throws(() => validate({ ...config, quietHoursStart: '25:00', quietHoursEnd: '07:00' }), /silêncio inválido/);
-  const night = { timezone: 'America/Fortaleza', quietHoursStart: '23:00', quietHoursEnd: '07:00' };
+  const night = { timezone: 'America/Fortaleza', quietHoursEnabled: true, quietHoursStart: '23:00', quietHoursEnd: '07:00' };
   // America/Fortaleza = UTC-3: 02:30Z = 23:30 local (silêncio), 09:59Z = 06:59 local (silêncio), 10:00Z = 07:00 local (fora)
   assert.equal(isQuietHours(night, new Date('2026-12-01T02:30:00Z')), true);
+  assert.equal(isQuietHours({ ...night, quietHoursEnabled: false }, new Date('2026-12-01T02:30:00Z')), false);
   assert.equal(isQuietHours(night, new Date('2026-12-01T09:59:00Z')), true);
   assert.equal(isQuietHours(night, new Date('2026-12-01T10:00:00Z')), false);
   assert.equal(isQuietHours(night, new Date('2026-12-01T15:00:00Z')), false);

@@ -32,6 +32,18 @@ const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','qu
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
 const endDateLabel = document.getElementById('end-date-label');
+const quietHoursFields = document.getElementById('quiet-hours-fields');
+function syncQuietHours() {
+  const enabled = Boolean(field('quietHoursEnabled')?.checked);
+  if (quietHoursFields) quietHoursFields.hidden = !enabled;
+  if (field('quietHoursStart')) field('quietHoursStart').disabled = !enabled;
+  if (field('quietHoursEnd')) field('quietHoursEnd').disabled = !enabled;
+  if (enabled && field('quietHoursStart') && !field('quietHoursStart').value && field('quietHoursEnd') && !field('quietHoursEnd').value) {
+    field('quietHoursStart').value = '23:00';
+    field('quietHoursEnd').value = '07:00';
+  }
+}
+field('quietHoursEnabled')?.addEventListener('change', syncQuietHours);
 function syncTripType() {
   const isRoundTrip = field('tripType').value === 'round_trip';
   if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
@@ -235,6 +247,12 @@ async function getControl(fill = false) {
     });
     if (activeRouteIndex >= routesDraft.length) activeRouteIndex = 0;
     for (const name of globalFields) field(name).value = lastConfig[name] ?? '';
+    if (field('quietHoursEnabled')) {
+      field('quietHoursEnabled').checked = lastConfig.quietHoursEnabled !== undefined
+        ? Boolean(lastConfig.quietHoursEnabled)
+        : Boolean(lastConfig.quietHoursStart && lastConfig.quietHoursEnd);
+    }
+    syncQuietHours();
     await loadRouteIntoForm(routesDraft[activeRouteIndex]);
     const hasConfigured = routesDraft.some(r => (r.origins?.length || r.origin) && r.destinations?.length);
     controlNotice.textContent = hasConfigured
@@ -326,6 +344,7 @@ controlForm.addEventListener('submit', async event => {
       intervalMinutes: Number(field('intervalMinutes').value),
       maxDetailsPerCycle: Number(field('maxDetailsPerCycle').value),
       requestBudget: Number(field('requestBudget').value),
+      quietHoursEnabled: Boolean(field('quietHoursEnabled')?.checked),
       quietHoursStart: field('quietHoursStart')?.value || null,
       quietHoursEnd: field('quietHoursEnd')?.value || null,
       routes

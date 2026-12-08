@@ -22,7 +22,11 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .destination-entry>button{flex-shrink:0}
 .field-caption{display:block;font-size:.9rem;font-weight:600;color:#36566a}
 .advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.advanced-quiet{display:grid;grid-template-columns:repeat(2,minmax(0,260px));gap:20px;margin-top:16px}
+.quiet-section{margin-top:18px;padding-top:16px;border-top:1px dashed #dce6ec}
+.quiet-toggle{display:inline-flex;flex-direction:row;align-items:center;gap:10px;min-width:0;cursor:pointer;font-weight:600;color:#213c50;font-size:.94rem}
+#search-config .quiet-toggle input{width:18px;height:18px;min-height:18px;margin:0;flex:0 0 auto}
+.advanced-quiet{display:grid;grid-template-columns:repeat(2,minmax(0,260px));gap:20px;margin-top:14px}
+.advanced-quiet[hidden]{display:none}
 .quiet-note{margin:8px 0 0}
 .trip-dates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .trip-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
