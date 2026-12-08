@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, diffDays, validate, normalize, message, isFutureDeparture, matchesFilters, filterSummary, resolveRoutes } from './core.js';
+import { dates, addDays, diffDays, validate, normalize, message, isFutureDeparture, matchesFilters, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -34,7 +34,7 @@ if (demo) {
       }
     }
   };
-  let runtime = { phase: 'starting', nextRunAt: null, lastCycle: null };
+  let runtime = { phase: 'starting', nextRunAt: null, lastCycle: null, lastError: null };
   const saveRuntime = () => writeJsonAtomic(new URL('data/runtime.tmp', root), new URL('data/runtime.json', root), runtime);
   try {
     try { const previous = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8')); runtime.lastCycle = previous.lastCycle ?? null; } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -55,6 +55,7 @@ if (demo) {
     process.on('message', msg => { if (msg === 'stop') abort.abort(); });
     const configuredRoutes = resolveRoutes(config);
     const hasCustomRoutes = Array.isArray(config.routes) && config.routes.length > 0;
+    const showRouteHeader = configuredRoutes.length > 1;
     for (const route of configuredRoutes) {
       const filters = filterSummary(route);
       const isRoundTrip = route.tripType === 'round_trip';
@@ -70,32 +71,52 @@ if (demo) {
       if (!activeRoutes.length) { console.log('Período encerrado.'); break; }
       if (usage.requests >= (config.requestBudget ?? 240)) { console.log('Limite local de consultas atingido. Monitor encerrado.'); break; }
       const startedAt = new Date().toISOString();
-      runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt };
+      runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
       let failures = 0, found = 0, alertFailures = 0, alertsSent = 0;
       let testSent = false;
       const eligible = [];
-      for (const { route, days } of activeRoutes) {
-        if (abort.signal.aborted) break;
-        const isRoundTrip = route.tripType === 'round_trip';
-        const effectiveRoundTripDays = isRoundTrip ? (route.roundTripDays ?? diffDays(route.startDate, route.endDate)) : null;
-        const routeLimit = testAlert ? Infinity : (route.maxPrice ?? Infinity);
-        for (const origin of route.origins) {
-          if (abort.signal.aborted) break;
-          for (const destination of route.destinations) {
-            if (abort.signal.aborted || origin === destination) continue;
-            try {
-              const prices = await search.calendar(route, destination, days[0], days.at(-1), origin);
-              await appendFile(new URL('data/calendar.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), routeId: route.id, routeName: route.name, origin, destination, tripType: route.tripType, ...(isRoundTrip ? { roundTripDays: effectiveRoundTripDays } : {}), prices }) + '\n');
-              eligible.push(...candidates(prices, destination, days, routeLimit, effectiveRoundTripDays, origin).map(item => ({ ...item, routeId: route.id, route })));
-            } catch { failures++; console.error(`Falha no calendário ${hasCustomRoutes ? `[${route.name}] ` : ''}${origin} → ${destination}; confira conexão, chave, cota e limite local.`); }
+      const detailsLimit = testAlert ? 1 : (config.maxDetailsPerCycle ?? 3);
+      const totalPairs = activeRoutes.reduce((sum, { route }) => sum + route.origins.reduce((acc, o) => acc + route.destinations.filter(d => d !== o).length, 0), 0);
+      const skipCalendar = !testAlert && activeRoutes.every(({ days }) => days.length === 1) && totalPairs <= detailsLimit;
+      let selected;
+      if (skipCalendar) {
+        selected = [];
+        for (const { route, days } of activeRoutes) {
+          const isRoundTrip = route.tripType === 'round_trip';
+          const returnDate = isRoundTrip ? (Number.isInteger(route.roundTripDays) ? addDays(days[0], route.roundTripDays) : route.endDate) : undefined;
+          for (const origin of route.origins) {
+            for (const destination of route.destinations) {
+              if (origin === destination) continue;
+              selected.push({ route, routeId: route.id, origin, destination, day: days[0], ...(returnDate ? { returnDate } : {}) });
+            }
           }
         }
+        console.log(`Busca direta (data única): ${selected.length} combinações enviadas sem consulta prévia de calendário.`);
+      } else {
+        for (const { route, days } of activeRoutes) {
+          if (abort.signal.aborted) break;
+          const isRoundTrip = route.tripType === 'round_trip';
+          const effectiveRoundTripDays = isRoundTrip ? (route.roundTripDays ?? diffDays(route.startDate, route.endDate)) : null;
+          const routeLimit = testAlert ? Infinity : (route.maxPrice ?? Infinity);
+          for (const origin of route.origins) {
+            if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
+            for (const destination of route.destinations) {
+              if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
+              if (origin === destination) continue;
+              try {
+                const prices = await search.calendar(route, destination, days[0], days.at(-1), origin);
+                await appendFile(new URL('data/calendar.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), routeId: route.id, routeName: route.name, origin, destination, tripType: route.tripType, ...(isRoundTrip ? { roundTripDays: effectiveRoundTripDays } : {}), prices }) + '\n');
+                eligible.push(...candidates(prices, destination, days, routeLimit, effectiveRoundTripDays, origin).map(item => ({ ...item, routeId: route.id, route })));
+              } catch { failures++; console.error(`Falha no calendário ${showRouteHeader ? `[${route.name}] ` : ''}${origin} → ${destination}; confira conexão, chave, cota e limite local.`); }
+            }
+          }
+        }
+        selected = prioritize(eligible, detailsLimit);
+        console.log(`Calendário: ${eligible.length} combinações elegíveis; ${selected.length} selecionadas para confirmação (menores preços).`);
       }
-      const selected = prioritize(eligible, testAlert ? 1 : (config.maxDetailsPerCycle ?? 3));
-      console.log(`Calendário: ${eligible.length} combinações elegíveis; ${selected.length} selecionadas para confirmação (menores preços).`);
       for (const { route, origin, day, destination, returnDate } of selected) {
-        if (abort.signal.aborted) break;
+        if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
         const routeLimit = testAlert ? Infinity : (route.maxPrice ?? Infinity);
         const searchOrigin = origin ?? route.origin;
         try {
@@ -106,7 +127,7 @@ if (demo) {
             await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
             if (offer.price > routeLimit || (!testAlert && !matchesFilters(offer, route))) continue;
             found++;
-            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(hasCustomRoutes ? { routeName: route.name } : {}) };
+            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}) };
             if (testAlert) {
               try {
                 await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted));
@@ -127,7 +148,7 @@ if (demo) {
               } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
             }
           }
-        } catch { failures++; console.error(`Falha na consulta ${hasCustomRoutes ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
+        } catch { failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
       }
       const once = testAlert || process.argv.includes('--once');
@@ -140,7 +161,7 @@ if (demo) {
       if (process.argv.includes('--once')) { if (failures || alertFailures || abort.signal.aborted) process.exitCode = 1; break; }
       try { await sleep(config.intervalMinutes * 60000, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
     }
-  } catch (error) { runtime.phase = 'error'; console.error(error.message); process.exitCode = 1; } finally {
+  } catch (error) { runtime.phase = 'error'; runtime.lastError = error.message; console.error(error.message); process.exitCode = 1; } finally {
     runtime = { ...runtime, phase: runtime.phase === 'error' ? 'error' : 'stopped', nextRunAt: null };
     try { await saveRuntime(); } catch { console.error('Falha ao salvar status do monitor.'); process.exitCode = 1; }
     await release();

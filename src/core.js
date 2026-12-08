@@ -69,7 +69,10 @@ function validateRoute(r, fallbackTimezone) {
   const tripType = r.tripType ?? 'one_way';
   if (tripType !== 'one_way' && tripType !== 'round_trip') throw new Error('Tipo de viagem inválido; use one_way ou round_trip.');
   if (r.roundTripDays !== undefined && r.roundTripDays !== null && (!Number.isInteger(r.roundTripDays) || r.roundTripDays < 1 || r.roundTripDays > 90)) throw new Error('Duração da viagem inválida; informe entre 1 e 90 dias.');
-  if (tripType === 'round_trip' && (r.roundTripDays === undefined || r.roundTripDays === null) && r.endDate <= r.startDate) throw new Error('Na opção ida e volta, a data de volta deve ser posterior à data de ida.');
+  if (tripType === 'round_trip' && (r.roundTripDays === undefined || r.roundTripDays === null)) {
+    if (r.endDate <= r.startDate) throw new Error('Na opção ida e volta, a data de volta deve ser posterior à data de ida.');
+    if (diffDays(r.startDate, r.endDate) > 330) throw new Error('Na opção ida e volta, o intervalo máximo entre ida e volta é de 330 dias.');
+  }
 }
 
 export function resolveRoutes(c) {
@@ -87,7 +90,7 @@ export function resolveRoutes(c) {
         destinations: [...(r.destinations ?? [])],
         ...(r.destinationSelection ? { destinationSelection: [...r.destinationSelection] } : {}),
         tripType: r.tripType ?? 'one_way',
-        roundTripDays: (r.tripType ?? 'one_way') === 'round_trip' ? r.roundTripDays : null,
+        roundTripDays: (r.tripType ?? 'one_way') === 'round_trip' ? (r.roundTripDays ?? null) : null,
         startDate: r.startDate,
         endDate: r.endDate,
         timezone: r.timezone ?? c.timezone,
@@ -115,7 +118,7 @@ export function resolveRoutes(c) {
     destinations: [...(c.destinations ?? [])],
     ...(c.destinationSelection ? { destinationSelection: [...c.destinationSelection] } : {}),
     tripType: c.tripType ?? 'one_way',
-    roundTripDays: (c.tripType ?? 'one_way') === 'round_trip' ? c.roundTripDays : null,
+    roundTripDays: (c.tripType ?? 'one_way') === 'round_trip' ? (c.roundTripDays ?? null) : null,
     startDate: c.startDate,
     endDate: c.endDate,
     timezone: c.timezone,
@@ -136,7 +139,15 @@ export function validate(c) {
     if (!Array.isArray(c.routes) || !c.routes.length || c.routes.length > 10) throw new Error('Configure entre 1 e 10 rotas.');
     const ids = new Set();
     for (const [index, route] of c.routes.entries()) {
-      validateRoute(route, c.timezone);
+      try {
+        validateRoute(route, c.timezone);
+      } catch (error) {
+        if (c.routes.length > 1) {
+          const label = typeof route?.name === 'string' && route.name.trim() ? route.name.trim() : `Viagem ${index + 1}`;
+          throw new Error(`${label}: ${error.message}`);
+        }
+        throw error;
+      }
       const id = (route.id ?? `rota-${index + 1}`).toLowerCase();
       if (ids.has(id)) throw new Error('Identificadores de rotas duplicados.');
       ids.add(id);

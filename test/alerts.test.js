@@ -29,7 +29,8 @@ test('painel preserva último resultado e esconde previsão de processo parado',
   assert.equal(active.nextRunAt, runtime.nextRunAt);
   assert.equal(active.lastCycle.alertFailures, 1);
   assert.equal(active.lastCycle.secret, undefined);
-  const stopped = monitorStatus(runtime, false);
+  const stopped = monitorStatus({ ...runtime, lastError: 'Configure o .env.' }, false);
   assert.equal(stopped.nextRunAt, null);
   assert.equal(stopped.lastCycle.result, 'error');
+  assert.equal(stopped.lastError, 'Configure o .env.');
 });

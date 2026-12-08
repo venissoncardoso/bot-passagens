@@ -113,19 +113,27 @@ async function load() {
     const r=await fetch('/api/dashboard', { cache: 'no-store', signal: AbortSignal.timeout(10000) });if(!r.ok)throw new Error();data=await r.json();
     $('monitor').textContent=data.monitor;
     let health = document.getElementById('cycle-health');
-    if (!health) { health = document.createElement('p'); health.id = 'cycle-health'; health.className = 'hint'; $('monitor').parentElement.after(health); }
+    if (!health) {
+      health = document.createElement('p');
+      health.id = 'cycle-health';
+      health.className = 'cycle-health';
+      if ($('monitor').parentElement.append) $('monitor').parentElement.append(health);
+      else $('monitor').parentElement.after(health);
+    }
     const cycle = data.health?.lastCycle;
+    const lastError = data.health?.lastError;
     const when = value => value ? new Date(value).toLocaleString('pt-BR') : 'Sem previsão';
     const resultLabels = { success: 'Concluído', error: 'Com falhas', interrupted: 'Interrompido' };
-    health.textContent = cycle ? `Último ciclo: ${when(cycle.finishedAt)} · ${resultLabels[cycle.result] ?? 'Desconhecido'} · Consultas com erro: ${cycle.queryFailures} · Falhas de alerta: ${cycle.alertFailures} · Alertas concluídos: ${cycle.alertsSent}. Próxima execução: ${when(data.health?.nextRunAt)}. Aceitação pelo Telegram não confirma leitura.` : 'Ainda não há resultado de ciclo registrado nesta versão do monitor.';
+    const summary = cycle ? `Último ciclo: ${when(cycle.finishedAt)} · ${resultLabels[cycle.result] ?? 'Desconhecido'} · Consultas com erro: ${cycle.queryFailures} · Falhas de alerta: ${cycle.alertFailures} · Alertas concluídos: ${cycle.alertsSent}. Próxima execução: ${when(data.health?.nextRunAt)}. Aceitação pelo Telegram não confirma leitura.` : 'Ainda não há resultado de ciclo registrado nesta versão do monitor.';
+    health.textContent = lastError ? `Último erro: ${lastError} · ${summary}` : summary;
     const routesList = Array.isArray(data.config.routes) && data.config.routes.length ? data.config.routes : [];
     const configuredRoutes = routesList.filter(r => r.origins?.length || r.origin || r.destinations?.length);
     const rootOrigins = Array.isArray(data.config.origins) && data.config.origins.length ? data.config.origins : (data.config.origin ? [data.config.origin] : []);
     if (configuredRoutes.length > 1) {
       const active = configuredRoutes.filter(r => r.enabled !== false);
-      $('route').textContent = `${active.length} de ${configuredRoutes.length} rotas ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | A cada ${data.config.intervalMinutes/60}h`;
+      $('route').textContent = `${active.length} de ${configuredRoutes.length} viagens ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | A cada ${data.config.intervalMinutes/60}h`;
     } else if (!rootOrigins.length && !configuredRoutes.length) {
-      $('route').textContent = 'Nenhuma rota configurada — selecione origem, destinos e datas abaixo.';
+      $('route').textContent = 'Nenhuma viagem configurada — selecione origem, destinos e datas abaixo.';
     } else {
       const activeFilters = describeFilters(data.config);
       const adults = data.config.adults ?? 1;
@@ -167,15 +175,23 @@ async function load() {
 }
 for(const id of filterIds){$(id).addEventListener('input',()=>{if(data)render();});$(id).addEventListener('change',()=>{if(data)render();});}
 $('clear').addEventListener('click',()=>{for(const id of filterIds)$(id).value='';if(data)render();});
-function setHistoryView(view) {
+function setHistoryView(view, focus = false) {
   const showChart = view === 'chart';
   if ($('tab-table')) $('tab-table').setAttribute('aria-selected', String(!showChart));
   if ($('tab-chart')) $('tab-chart').setAttribute('aria-selected', String(showChart));
   if ($('panel-table')) $('panel-table').hidden = showChart;
   if ($('panel-chart')) $('panel-chart').hidden = !showChart;
+  if (focus) $(showChart ? 'tab-chart' : 'tab-table')?.focus?.();
 }
 $('tab-table')?.addEventListener('click', () => setHistoryView('table'));
 $('tab-chart')?.addEventListener('click', () => setHistoryView('chart'));
+for (const [id, otherView] of [['tab-table', 'chart'], ['tab-chart', 'table']]) {
+  $(id)?.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setHistoryView(otherView, true); }
+    else if (event.key === 'Home') { event.preventDefault(); setHistoryView('table', true); }
+    else if (event.key === 'End') { event.preventDefault(); setHistoryView('chart', true); }
+  });
+}
 $('export-csv').addEventListener('click',()=>{
   if(!filteredRecords.length)return;
   const blob=new Blob([buildCsv(filteredRecords)],{type:'text/csv;charset=utf-8'});

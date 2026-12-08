@@ -1,4 +1,5 @@
 import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { validate, dates, resolveRoutes } from './core.js';
@@ -94,7 +95,29 @@ export function cleanConfig(input) {
   return config;
 }
 
-export function localControl(base, launch = (config, args = ['--once']) => spawn(process.execPath, ['--env-file-if-exists=' + fileURLToPath(new URL('.env', base)), fileURLToPath(new URL('src/cli.js', base)), ...args], { cwd: fileURLToPath(base), windowsHide: true, stdio: args.includes('--once') ? 'ignore' : ['ignore', 'ignore', 'ignore', 'ipc'] })) {
+export async function missingCredentials(base, env = process.env) {
+  const keys = ['SERPAPI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
+  const fileValues = {};
+  try {
+    const raw = await readFile(new URL('.env', base), 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+      if (!match) continue;
+      const rawValue = match[2].trim();
+      const quoted = rawValue.match(/^(['"])(.*)\1(?:\s+#.*)?$/);
+      fileValues[match[1]] = quoted ? quoted[2].trim() : rawValue.replace(/(?:^|\s+)#.*$/, '').trim();
+    }
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  return keys.filter(key => !(env[key]?.trim() || fileValues[key]));
+}
+
+export function localControl(base, customLaunch) {
+  const launch = customLaunch ?? ((config, args = ['--once']) => spawn(process.execPath, ['--env-file-if-exists=' + fileURLToPath(new URL('.env', base)), fileURLToPath(new URL('src/cli.js', base)), ...args], { cwd: fileURLToPath(base), windowsHide: true, stdio: args.includes('--once') ? 'ignore' : ['ignore', 'ignore', 'ignore', 'ipc'] }));
+  const verifyEnv = async () => {
+    if (customLaunch) return;
+    const missing = await missingCredentials(base);
+    if (missing.length) throw Error(`Configure ${missing.join(', ')} no arquivo .env antes de iniciar.`);
+  };
   let job = null, busy = false;
   let monitorProc = null, stoppingMonitor = false;
   let monitorInfo = { state: 'stopped', managed: false, pid: null, startedAt: null, stoppedAt: null, exitCode: null };
@@ -128,12 +151,18 @@ export function localControl(base, launch = (config, args = ['--once']) => spawn
       const config = await read();
       const usage = await readUsage();
       const routes = resolveRoutes(config);
-      const calendarCalls = routes.filter(r => r.enabled).reduce((sum, r) => sum + r.origins.length * r.destinations.length, 0);
+      const active = routes.filter(r => r.enabled);
+      const calendarCalls = active.reduce((sum, r) => sum + r.origins.length * r.destinations.length, 0);
+      const details = config.maxDetailsPerCycle ?? 3;
+      const allSingleDay = active.length > 0 && active.every(r => {
+        try { return dates(r).length === 1; } catch { return false; }
+      });
+      const maxCalls = calendarCalls === 0 ? 0 : (allSingleDay && calendarCalls <= details ? calendarCalls : calendarCalls + details);
       return {
         config, routes, job,
         monitor: await monitorSnapshot(),
         usage: { requests: usage.requests ?? 0, budget: config.requestBudget ?? 240 },
-        maxCalls: calendarCalls + (config.maxDetailsPerCycle ?? 3)
+        maxCalls
       };
     },
     async save(input) {
@@ -166,6 +195,7 @@ export function localControl(base, launch = (config, args = ['--once']) => spawn
       busy = true;
       let release;
       try {
+        await verifyEnv();
         const config = cleanConfig(await read());
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
@@ -184,6 +214,7 @@ export function localControl(base, launch = (config, args = ['--once']) => spawn
       busy = true;
       let release;
       try {
+        await verifyEnv();
         const config = cleanConfig(await read());
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
@@ -241,8 +272,20 @@ export function localControl(base, launch = (config, args = ['--once']) => spawn
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
         const next = { requests: 0, resetAt: new Date().toISOString() };
-        await writeFile(new URL('data/usage.tmp', base), JSON.stringify(next, null, 2));
-        await rename(new URL('data/usage.tmp', base), new URL('data/usage.json', base));
+        const tempPath = new URL('data/usage.tmp', base);
+        const usagePath = new URL('data/usage.json', base);
+        const body = JSON.stringify(next, null, 2);
+        for (let attempt = 0; attempt < 6; attempt++) {
+          await writeFile(tempPath, body);
+          try { await rename(tempPath, usagePath); break; }
+          catch (error) {
+            if ((error.code === 'EPERM' || error.code === 'EBUSY') && attempt < 5) {
+              await sleep(25 * (attempt + 1));
+              continue;
+            }
+            throw error;
+          }
+        }
         return { usage: { requests: 0, budget: config.requestBudget ?? 240 } };
       } finally { if (release) await release(); busy = false; }
     },

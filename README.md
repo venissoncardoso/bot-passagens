@@ -67,7 +67,7 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | origin / origins | Aeroporto(s) de origem (código IATA único em `origin` ou até 10 códigos em `origins`) |
 | destinations | Aeroportos de destino |
 | tripType | Opcional: `one_way` (padrão, só de ida) ou `round_trip` (ida e volta) |
-| startDate / endDate | Em `one_way`, intervalo inclusivo de partida (`YYYY-MM-DD`); em `round_trip`, data de ida (`startDate`) e data de volta (`endDate`) |
+| startDate / endDate | Em `one_way`, intervalo inclusivo de partida (`YYYY-MM-DD`); em `round_trip`, data de ida (`startDate`) e data de volta (`endDate`, até 330 dias após a ida) |
 | roundTripDays | Opcional avançado em `round_trip`: quando omitido/null, a duração é calculada automaticamente entre `startDate` e `endDate` |
 | timezone | Fuso para descartar dias passados |
 | adults | Quantidade de adultos (1 a 9); o teto `maxPrice` e as cotações referem-se ao valor total |
@@ -96,7 +96,7 @@ flowchart LR
   H --> D
 ```
 
-O calendário reduz chamadas, mas não garante cobertura completa. A prioridade pelos menores preços pode deixar outras datas sem confirmação. O link abre uma pesquisa, não uma reserva nem uma garantia de obter aquela tarifa.
+O calendário reduz chamadas em intervalos com vários dias, mas não garante cobertura completa. Quando todas as viagens ativas têm data única (por exemplo, ida e volta com datas fixas ou só de ida de 1 dia) e o total de pares `origens × destinos` não ultrapassa `maxDetailsPerCycle`, o monitor pula o calendário e faz a busca detalhada diretamente para economizar cota. A prioridade pelos menores preços pode deixar outras datas sem confirmação. O link abre uma pesquisa, não uma reserva nem uma garantia de obter aquela tarifa.
 
 ## Comandos
 
@@ -127,7 +127,7 @@ O contador local não reinicia mensalmente e não inclui consultas anteriores à
 
 JavaScript com módulos ES e APIs nativas de Node.js: fetch, AbortSignal, filesystem e node:test. A aplicação separa regras de domínio, seleção de candidatos, comunicação externa, trava e orquestração da CLI.
 
-O workflow GitHub Actions executa testes e demonstração em Linux e Windows com Node.js 22 e 24. Ele não usa credenciais nem chama os serviços externos. O workflow só será executado depois que o repositório for publicado no GitHub.
+O workflow GitHub Actions executa testes e demonstração em Linux e Windows com Node.js 22 e 24, além do build e smoke test do container Docker. Ele não usa credenciais nem chama serviços externos.
 
 ## Limitações conhecidas
 
@@ -151,11 +151,11 @@ O workflow GitHub Actions executa testes e demonstração em Linux e Windows com
 
 ## Painel local
 
-Execute `npm run dashboard` e abra http://127.0.0.1:3210. O painel mostra histórico, menor preço diário, filtros por destino/data/preço/escalas/horário/companhia, exportação em CSV das cotações filtradas, contador de API e presença do processo. Para apresentar sem dados pessoais, use `npm run dashboard:demo` (mesma porta; encerre o outro painel antes). Dados fictícios são identificados. A visualização não exige `.env` e não consome API até você acionar uma busca ou iniciar o monitor. Clique em Atualizar dados para reler os arquivos. A tabela mostra até 100 registros; o gráfico e o CSV consideram todas as cotações filtradas (até 5.000 válidas carregadas). Processo presente não garante que a última consulta foi bem-sucedida. O servidor aceita somente conexões em 127.0.0.1 e não oferece acesso remoto ou autenticação.
+Execute `npm run dashboard` e abra http://127.0.0.1:3210. O painel reúne o **Histórico de cotações** em uma seção única com abas (**Ofertas (tabela)** e **Evolução de preços (gráfico)**), painel recolhível de filtros por viagem/origem/destino/data/preço/escalas/horário/companhia, exportação em CSV das cotações filtradas, contador de API e presença do processo. Para apresentar sem dados pessoais, use `npm run dashboard:demo` (mesma porta; encerre o outro painel antes). Dados fictícios são identificados. A visualização não exige `.env` e não consome API até você acionar uma busca ou iniciar o monitor. Clique em Atualizar dados para reler os arquivos. A tabela mostra até 100 registros; o gráfico e o CSV consideram todas as cotações filtradas (até 5.000 válidas carregadas). Processo presente não garante que a última consulta foi bem-sucedida. O servidor aceita somente conexões em 127.0.0.1 e não oferece acesso remoto ou autenticação.
 
 ## Resultado dos ciclos e falhas de alerta
 
-O monitor grava `data/runtime.json` com fase atual, resultado do último ciclo, consultas com erro, falhas de envio ou persistência de alertas, alertas concluídos e próxima execução prevista. O painel mostra esses dados depois de Atualizar dados. Sem processo confirmado, não exibe uma próxima execução antiga. Versões anteriores à gravação de status aparecem sem resultado registrado até a primeira execução da nova versão.
+O monitor grava `data/runtime.json` com fase atual, resultado do último ciclo, último erro fatal (`lastError`, quando houver), consultas com erro, falhas de envio ou persistência de alertas, alertas concluídos e próxima execução prevista. O painel exibe esses dados (incluindo o último erro, se ocorrer) no cartão de status e valida previamente se as credenciais do `.env` estão preenchidas antes de iniciar buscas reais ou o monitor. Sem processo confirmado, não exibe uma próxima execução antiga. Versões anteriores à gravação de status aparecem sem resultado registrado até a primeira execução da nova versão.
 
 `--once` retorna código 1 se consultas ou alertas falharem. O estado de deduplicação em memória só avança depois da gravação bem-sucedida. Se o Telegram aceitar a mensagem e o disco falhar, a oferta poderá gerar uma repetição quando reaparecer. O contador de alertas concluídos exige envio aceito e gravação; não comprova leitura nem entrega no celular. Falhas fatais ao salvar o próprio status podem deixar o painel com dados antigos.
 

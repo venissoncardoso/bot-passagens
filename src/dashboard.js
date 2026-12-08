@@ -14,6 +14,7 @@ export function monitorStatus(runtime, processPresent) {
   return {
     label: processPresent ? labels[runtime?.phase] ?? 'Processo presente, sem status de execução' : 'Parado — sem processo confirmado',
     nextRunAt: processPresent && runtime?.phase === 'waiting' ? runtime.nextRunAt ?? null : null,
+    lastError: typeof runtime?.lastError === 'string' && runtime.lastError.trim() ? runtime.lastError.trim() : null,
     lastCycle: last ? { startedAt: last.startedAt, finishedAt: last.finishedAt, result: last.result, found: last.found, queryFailures: last.queryFailures, alertFailures: last.alertFailures, alertsSent: last.alertsSent } : null
   };
 }
@@ -79,7 +80,7 @@ export function dashboardServer({ base = root, demonstration = false, controller
         if (demonstration) { respond(403, { error: 'A demonstração não altera configurações nem executa buscas.' }); return; }
         if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
         let body = '';
-        for await (const chunk of req) { body += chunk; if (body.length > 10000) { respond(413, { error: 'Solicitação muito grande.' }); return; } }
+        for await (const chunk of req) { body += chunk; if (body.length > 50000) { respond(413, { error: 'Solicitação muito grande.' }); return; } }
         let input; try { input = JSON.parse(body); } catch { respond(400, { error: 'Configuração inválida.' }); return; }
         const [statusCode, run] = writeActions[path];
         try { respond(statusCode, await run(input)); }
@@ -107,14 +108,30 @@ export function dashboardServer({ base = root, demonstration = false, controller
       const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/control.js': ['control.js', 'text/javascript'], '/airport-search.js': ['airport-search.js', 'text/javascript'], '/airport-groups.js': ['airport-groups.js', 'text/javascript'], '/airports.json': ['airports.json', 'application/json'], '/style.css': ['style.css', 'text/css'] };
       if (!files[path]) { res.writeHead(404); res.end('Não encontrado'); return; }
       const [file, mime] = files[path]; res.setHeader('Content-Type', mime + '; charset=utf-8'); res.end(await readFile(new URL('web/' + file, root)));
-    } catch { res.writeHead(500); res.end('Não foi possível ler os dados locais. Confira os arquivos do projeto.'); }
+    } catch {
+      const msg = 'Não foi possível ler os dados locais. Confira os arquivos do projeto.';
+      if (req.url?.startsWith('/api/')) { res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: msg })); }
+      else { res.writeHead(500); res.end(msg); }
+    }
   });
   server.on('close', () => controller.dispose?.());
   return server;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = dashboardServer({ demonstration: process.argv.includes('--demo') });
-  const shutdown = () => { server.close(() => process.exit(0)); };
+  const controller = localControl(root);
+  const server = dashboardServer({ demonstration: process.argv.includes('--demo'), controller });
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    server.close();
+    server.closeIdleConnections?.();
+    await Promise.race([
+      controller.stopMonitor().catch(() => controller.dispose?.()),
+      new Promise(resolve => { const timer = setTimeout(resolve, 6000); timer.unref?.(); })
+    ]);
+    process.exit(0);
+  };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   const host = process.env.HOST || '127.0.0.1';

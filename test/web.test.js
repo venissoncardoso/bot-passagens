@@ -35,7 +35,7 @@ test('painel filtra cotações por escalas, horário e companhia e limpa filtros
     { origin:'AJU', destination:'VCP', price:640, departure:'2026-12-01T04:20:00', checkedAt:'2026-11-27T10:10:00Z', carrier:'Azul Linhas Aéreas', stops:2 }
   ];
   const context = vm.createContext({
-    document:{ getElementById:get, createElement:element, createElementNS:(_,tag)=>element(tag) },
+    document:{ getElementById: id => id === 'cycle-health' ? null : get(id), createElement:element, createElementNS:(_,tag)=>element(tag) },
     Intl, Date, URL, AbortSignal, Option:function(){},
     fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH','VCP'], endDate:'2026-12-08', intervalMinutes:720, maxStops:0, airlines:['GOL'] }, usage:{ requests:1, budget:240 } }) })
   });
@@ -80,14 +80,14 @@ test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas
     static revokeObjectURL() {}
   };
   const context = vm.createContext({
-    document:{ getElementById:get, createElement:element, createElementNS:(_,tag)=>element(tag) },
+    document:{ getElementById: id => id === 'cycle-health' ? null : get(id), createElement:element, createElementNS:(_,tag)=>element(tag) },
     Intl, Date, URL: FakeURL, Blob, AbortSignal, setTimeout: () => {}, Option:function(){},
     fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH'], tripType:'round_trip', roundTripDays:7, endDate:'2026-12-08', adults:2, intervalMinutes:720, routes:[{id:'sp-ferias',name:'Férias SP',enabled:true,destinations:['GRU']},{id:'rj-feriado',name:'Feriado RJ',enabled:false,destinations:['GIG']}] }, usage:{ requests:1, budget:240 } }) })
   });
   vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(get('export-csv').disabled, false);
-  assert.match(get('route').textContent, /1 de 2 rotas ativas \(Férias SP\)/);
+  assert.match(get('route').textContent, /1 de 2 viagens ativas \(Férias SP\)/);
 
   get('route-filter').value = 'sp-ferias';
   get('route-filter').listeners.input();
@@ -118,16 +118,29 @@ test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas
   assert.equal(get('export-csv').disabled, true);
 });
 
-test('painel exibe estado inicial limpo quando ainda não há aeroportos configurados', async () => {
+test('painel exibe estado inicial limpo quando ainda não há aeroportos configurados e alterna abas pelo teclado', async () => {
   const elements = new Map();
-  const element = () => ({ textContent:'', value:'', disabled:false, listeners:{}, append(){}, after(){}, replaceChildren(){}, setAttribute(){}, addEventListener(event, fn){this.listeners[event]=fn;}, parentElement:{after(){}} });
+  let appendedToAside = false;
+  const element = () => ({ textContent:'', value:'', disabled:false, hidden:false, attrs:{}, focused:false, listeners:{}, append(){}, after(){}, replaceChildren(){}, focus(){this.focused=true;}, setAttribute(k,v){this.attrs[k]=v;}, addEventListener(event, fn){this.listeners[event]=fn;}, parentElement:{append(){appendedToAside=true;},after(){}} });
   const get = id => { if(!elements.has(id))elements.set(id,element()); return elements.get(id); };
   const context = vm.createContext({
-    document:{ getElementById:get, createElement:element, createElementNS:(_,tag)=>element(tag) },
+    document:{ getElementById: id => id === 'cycle-health' ? null : get(id), createElement:element, createElementNS:(_,tag)=>element(tag) },
     Intl, Date, URL, AbortSignal, Option:function(){},
     fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records:[], config:{ origin:'', destinations:[], routes:[], endDate:'', intervalMinutes:720 }, usage:{ requests:0, budget:240 } }) })
   });
   vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
   await new Promise(resolve=>setImmediate(resolve));
-  assert.match(get('route').textContent, /Nenhuma rota configurada/);
+  assert.match(get('route').textContent, /Nenhuma viagem configurada/);
+  assert.equal(appendedToAside, true);
+  let prevented = false;
+  get('tab-table').listeners.keydown({ key:'ArrowRight', preventDefault(){prevented=true;} });
+  assert.equal(prevented, true);
+  assert.equal(get('tab-chart').attrs['aria-selected'], 'true');
+  assert.equal(get('panel-table').hidden, true);
+  assert.equal(get('panel-chart').hidden, false);
+  assert.equal(get('tab-chart').focused, true);
+  get('tab-chart').listeners.keydown({ key:'ArrowLeft', preventDefault(){} });
+  assert.equal(get('tab-table').attrs['aria-selected'], 'true');
+  assert.equal(get('panel-table').hidden, false);
+  assert.equal(get('tab-table').focused, true);
 });

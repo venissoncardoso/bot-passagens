@@ -201,7 +201,7 @@ test('busca e alerta para múltiplos adultos envia adults na SerpApi, grava no h
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
-test('ciclo ida e volta consulta calendário com round_trip_days, confirma com return_date e separa alerta', async () => {
+test('ciclo ida e volta exata faz busca direta sem gastar calendário, confirma com return_date e separa alerta', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'radar-cycle-rt-'));
   try {
     await copyTree(srcRoot, join(dir, 'src'));
@@ -217,21 +217,20 @@ test('ciclo ida e volta consulta calendário com round_trip_days, confirma com r
       const url = new URL(input);
       if (url.hostname === 'api.telegram.org') {
         const body = JSON.parse(opts.body);
-        if (!body.text.includes('Passagem ida e volta: AJU ⇄ GRU') || !body.text.includes('Volta: ${ret}')) throw Error('Mensagem inesperada: ' + body.text);
+        if (!body.text.startsWith('Passagem ida e volta: AJU ⇄ GRU') || !body.text.includes('Volta: ${ret}')) throw Error('Mensagem inesperada: ' + body.text);
         return { ok: true, json: async () => ({ ok: true }) };
       }
       if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
+      if (url.searchParams.get('engine') === 'google_flights_calendar') throw Error('Não deveria gastar calendário em data única direta');
       if (url.searchParams.get('type') !== '1') throw Error('type incorreto: ' + url.searchParams.get('type'));
-      if (url.searchParams.get('engine') === 'google_flights_calendar') {
-        if (url.searchParams.get('round_trip_days') !== '7') throw Error('round_trip_days ausente');
-        return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, prices: [{ outbound_date: '${day}', return_date: '${ret}', price: 2400 }] }) };
-      }
       if (url.searchParams.get('return_date') !== '${ret}') throw Error('return_date incorreto: ' + url.searchParams.get('return_date'));
       return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ price: 2400, flights: [{ flight_number: 'G3 77', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] }] }) };
     };`;
     await writeFile(join(dir, 'mock.mjs'), mock);
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' }, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
+    const usage = JSON.parse(await readFile(join(dir, 'data', 'usage.json'), 'utf8'));
+    assert.equal(usage.requests, 1);
     const historyItem = JSON.parse((await readFile(join(dir, 'data', 'history.jsonl'), 'utf8')).trim());
     assert.equal(historyItem.tripType, 'round_trip');
     assert.equal(historyItem.returnDate, ret);
@@ -328,5 +327,32 @@ test('ciclo com múltiplas origens consulta cada par origem × destino e confirm
     const historyItem = JSON.parse((await readFile(join(dir, 'data', 'history.jsonl'), 'utf8')).trim());
     assert.equal(historyItem.origin, 'CGH');
     assert.equal(historyItem.destination, 'REC');
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('interrompe novas consultas ao atingir requestBudget no meio do ciclo sem contar erro falso', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-cycle-budget-'));
+  try {
+    await copyTree(srcRoot, join(dir, 'src'));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    await writeFile(join(dir, 'config.json'), JSON.stringify({
+      origin: 'AJU', destinations: ['GRU', 'CGH'], startDate: day, endDate: day,
+      timezone: 'America/Fortaleza', adults: 1, maxPrice: null,
+      intervalMinutes: 720, maxDetailsPerCycle: 3, requestBudget: 1
+    }));
+    const mock = `globalThis.fetch = async input => {
+      const url = new URL(input);
+      if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [] }) };
+    };`;
+    await writeFile(join(dir, 'mock.mjs'), mock);
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' }, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    const usage = JSON.parse(await readFile(join(dir, 'data', 'usage.json'), 'utf8'));
+    assert.equal(usage.requests, 1);
+    const runtime = JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
+    assert.equal(runtime.lastCycle.queryFailures, 0);
+    assert.equal(runtime.lastCycle.result, 'success');
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

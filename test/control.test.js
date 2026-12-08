@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { localControl } from '../src/local-control.js';
+import { localControl, missingCredentials } from '../src/local-control.js';
 import { dashboardServer } from '../src/dashboard.js';
 
 async function fixture() {
@@ -140,9 +140,26 @@ test('salva múltiplas rotas com orçamento compartilhado e exige pelo menos uma
   const state=await c.get();
   assert.equal(state.routes.length,2);
   assert.equal(state.maxCalls,10);
+  await c.save({
+   timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
+   routes:[{id:'exata',name:'Exata',enabled:true,origin:'AJU',destinations:['GRU'],tripType:'round_trip',roundTripDays:null,startDate:f.config.startDate,endDate:new Date(Date.now()+6*86400000).toISOString().slice(0,10),adults:1,maxPrice:null}]
+  });
+  assert.equal((await c.get()).maxCalls,1);
   await assert.rejects(c.save({
    timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
    routes:[{id:'pausada',name:'Pausada',enabled:false,origin:'AJU',destinations:['GRU'],startDate:f.config.startDate,endDate:f.config.endDate,adults:1,maxPrice:null}]
   }),/pelo menos uma rota ativa/);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+
+test('missingCredentials detecta chaves ausentes e lê .env sem expor valores',async()=>{
+ const f=await fixture();
+ try{
+  assert.deepEqual(await missingCredentials(f.base,{}),['SERPAPI_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_CHAT_ID']);
+  await writeFile(join(f.dir,'.env'),'export SERPAPI_API_KEY=abc # comentario inline\nTELEGRAM_BOT_TOKEN="tok" # comentario\nTELEGRAM_CHAT_ID= # vazio\n');
+  assert.deepEqual(await missingCredentials(f.base,{}),['TELEGRAM_CHAT_ID']);
+  assert.deepEqual(await missingCredentials(f.base,{TELEGRAM_CHAT_ID:'123'}),[]);
+  await writeFile(join(f.dir,'config.json'),JSON.stringify({origin:'',origins:[],destinations:[],routes:[],timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240}));
+  assert.equal((await localControl(f.base).get()).maxCalls,0);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });

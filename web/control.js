@@ -49,9 +49,19 @@ function disableAll() {
   for (const button of [saveButton, searchButton, startMonitorButton, stopMonitorButton, resetUsageButton, addRouteButton, removeRouteButton]) if (button) button.disabled = true;
 }
 function updateCostEstimate() {
-  const calendarCalls = routesDraft.filter(r => r.enabled !== false).reduce((sum, r) => sum + ((r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0)), 0);
+  const active = routesDraft.filter(r => r.enabled !== false);
+  const pairs = active.reduce((sum, r) => sum + ((r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0)), 0);
+  if (pairs === 0) {
+    document.getElementById('search-cost').textContent = 'Selecione origem e destino para estimar as consultas por ciclo.';
+    return;
+  }
   const details = Number(field('maxDetailsPerCycle')?.value) || lastConfig?.maxDetailsPerCycle || 3;
-  document.getElementById('search-cost').textContent = `Até ${calendarCalls + details} tentativas por ciclo (${calendarCalls} calendários de origens × destinos ativos + até ${details} confirmações). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
+  const allSingleDay = active.length > 0 && active.every(r => (r.tripType === 'round_trip' && !r.roundTripDays) || (r.startDate && r.startDate === r.endDate));
+  if (allSingleDay && pairs <= details) {
+    document.getElementById('search-cost').textContent = `Até ${pairs} ${pairs === 1 ? 'tentativa' : 'tentativas'} por ciclo (busca direta de data única, sem consulta de calendário). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
+  } else {
+    document.getElementById('search-cost').textContent = `Até ${pairs + details} tentativas por ciclo (${pairs} calendários de origens × destinos ativos + até ${details} confirmações). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
+  }
 }
 function autoTripTitle(route, index) {
   const origs = (route.originSelection?.length ? route.originSelection : (route.origins?.length ? route.origins : (route.origin ? [route.origin] : []))).join(', ');
@@ -230,7 +240,7 @@ async function getControl(fill = false) {
       ? 'Configuração carregada. Edite os campos e salve antes de buscar ou iniciar o monitor.'
       : 'Nenhuma viagem configurada ainda. Escolha origem, destinos e datas e clique em Salvar configuração.';
   } else {
-    document.getElementById('search-cost').textContent = `Até ${result.maxCalls} tentativas por ciclo (calendários + confirmações). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
+    updateCostEstimate();
   }
   syncControls(result);
   if (result.job?.state === 'running') { showJob(result.job); watch(); }
@@ -241,7 +251,10 @@ function watch() {
 }
 async function mutate(path, body) {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Token': localToken }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
-  const result = await response.json(); if (!response.ok) throw Error(result.error ?? 'Falha na operação.'); return result;
+  let result = {};
+  try { result = await response.json(); } catch {}
+  if (!response.ok) throw Error(result.error ?? `Falha na operação (HTTP ${response.status}).`);
+  return result;
 }
 addRouteButton?.addEventListener('click', async () => {
   if (routesDraft.length >= 10) return;
@@ -296,6 +309,8 @@ field('routeEnabled')?.addEventListener('change', () => {
   routesDraft[activeRouteIndex].enabled = field('routeEnabled').checked;
   renderRouteTabs();
 });
+field('startDate')?.addEventListener('change', () => { if (routesDraft[activeRouteIndex]) { routesDraft[activeRouteIndex].startDate = field('startDate').value; updateCostEstimate(); } });
+field('endDate')?.addEventListener('change', () => { if (routesDraft[activeRouteIndex]) { routesDraft[activeRouteIndex].endDate = field('endDate').value; updateCostEstimate(); } });
 field('maxDetailsPerCycle')?.addEventListener('input', updateCostEstimate);
 controlForm.addEventListener('submit', async event => {
   event.preventDefault(); disableAll();
