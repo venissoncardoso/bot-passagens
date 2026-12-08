@@ -201,3 +201,16 @@ Atalhos e perfis disponíveis:
 | `docker compose --profile monitor up -d --build monitor` | Roda apenas o monitor contínuo headless em segundo plano |
 
 Não execute o monitor dedicado (`--profile monitor`) e o monitor iniciado pelo painel ao mesmo tempo — ambos compartilham a trava em `./data/monitor.lock`. O workflow GitHub Actions também valida o `docker-compose.yml`, constrói a imagem e executa um smoke test em container endurecido (`--read-only --cap-drop ALL`).
+
+## Acesso pelo celular na mesma rede Wi-Fi (opcional)
+
+Por padrão, o painel aceita apenas conexões locais (`127.0.0.1`). Para acessá-lo pelo celular na mesma rede Wi-Fi de casa com autenticação por senha (HTTP Basic Auth), adicione ao `.env`:
+
+```env
+DASHBOARD_BIND=0.0.0.0
+DASHBOARD_ALLOW_LAN=true
+DASHBOARD_USER=admin
+DASHBOARD_PASSWORD=sua-senha-forte
+```
+
+Recrie o container (`npm run docker:up`), libere a porta `3210` na rede privada do firewall e abra `http://<IP-DO-PC>:3210` no celular. O modo LAN recusa conexões externas se `DASHBOARD_PASSWORD` não estiver definida e aceita somente IPs privados (RFC 1918 / Tailscale / `.local`).

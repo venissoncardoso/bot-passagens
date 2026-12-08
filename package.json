@@ -12,7 +12,7 @@
     "test": "node --test",
     "test:alert": "node --env-file-if-exists=.env src/cli.js --test-alert",
     "doctor": "node --env-file-if-exists=.env src/doctor.js",
-    "dashboard": "node src/dashboard.js",
+    "dashboard": "node --env-file-if-exists=.env src/dashboard.js",
     "dashboard:demo": "node src/dashboard.js --demo",
     "docker:up": "docker compose up -d --build",
     "docker:down": "docker compose down",

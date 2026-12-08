@@ -29,7 +29,7 @@ services:
       HOST: 0.0.0.0
       PORT: 3210
     ports:
-      - "127.0.0.1:3210:3210"
+      - "${DASHBOARD_BIND:-127.0.0.1}:3210:3210"
     volumes:
       - ./config.json:/app/config.json
       - ./data:/app/data

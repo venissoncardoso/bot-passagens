@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl } from './local-control.js';
 import { resolveRoutes, resolveOrigins } from './core.js';
 
@@ -53,19 +53,47 @@ function demo() {
   const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
   return { mode: 'demo', config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
-export function dashboardServer({ base = root, demonstration = false, controller = localControl(base) } = {}) {
+function isPrivateLanHost(host) {
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/i.test(host)) return true;
+  const parts = host.split('.');
+  if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false;
+  const [a, b] = parts.map(Number);
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127);
+}
+function safeEqual(a, b) {
+  const ha = createHash('sha256').update(String(a)).digest();
+  const hb = createHash('sha256').update(String(b)).digest();
+  return timingSafeEqual(ha, hb);
+}
+function validBasicAuth(header, expectedUser, expectedPass) {
+  if (typeof header !== 'string' || !header.startsWith('Basic ')) return false;
+  let decoded;
+  try { decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8'); } catch { return false; }
+  const sep = decoded.indexOf(':');
+  if (sep < 0) return false;
+  return safeEqual(decoded.slice(0, sep), expectedUser) && safeEqual(decoded.slice(sep + 1), expectedPass);
+}
+export function dashboardServer({ base = root, demonstration = false, controller = localControl(base), allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true', username = process.env.DASHBOARD_USER || 'admin', password = process.env.DASHBOARD_PASSWORD || '' } = {}) {
   const token = randomBytes(32).toString('hex');
+  const authPass = String(password ?? '').trim();
+  const authUser = String(username || 'admin').trim() || 'admin';
+  const lanEnabled = Boolean(allowLan) && authPass.length > 0 && !demonstration;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'");
-    const allowedHosts = ['127.0.0.1', 'localhost'];
     const host = (req.headers.host ?? '').split(':')[0];
-    if (!allowedHosts.includes(host)) { res.writeHead(403); res.end('Host inválido'); return; }
+    const isLocalHost = host === '127.0.0.1' || host === 'localhost';
+    if (!isLocalHost && !(lanEnabled && isPrivateLanHost(host))) { res.writeHead(403); res.end('Host inválido'); return; }
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
       const respond = (code, value) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
       if (path === '/health' && req.method === 'GET') { respond(200, { ok: true }); return; }
+      if (authPass && !demonstration && !validBasicAuth(req.headers.authorization, authUser, authPass)) {
+        res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Radar de Passagens", charset="UTF-8"' });
+        res.end('Autenticação necessária.');
+        return;
+      }
       if (path === '/api/control' && req.method === 'GET') {
         respond(200, demonstration ? { disabled: true } : { ...await controller.get(), token }); return;
       }

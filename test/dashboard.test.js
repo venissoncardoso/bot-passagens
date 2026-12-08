@@ -15,3 +15,28 @@ test('servidor serve demo, bloqueia arquivos privados e métodos de escrita',asy
  const server=dashboardServer({demonstration:true});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try{const base=`http://127.0.0.1:${server.address().port}`;const health=await(await fetch(base+'/health')).json();assert.deepEqual(health,{ok:true});const r=await fetch(base+'/api/dashboard');const d=await r.json();assert.equal(d.mode,'demo');assert.equal(d.records.length,21);assert.equal(publicOffer({...record,adults:3}).adults,3);assert.equal(publicOffer(record).adults,1);assert.equal((await fetch(base+'/.env')).status,404);assert.equal((await fetch(base+'/api/dashboard',{method:'POST'})).status,405);assert.equal(await new Promise((resolve,reject)=>{get(base,{headers:{Host:'example.com'}},res=>{res.resume();resolve(res.statusCode);}).on('error',reject);}),403);assert.match(await (await fetch(base)).text(),/Radar/);}finally{await new Promise(resolve=>server.close(resolve));}
 });
+
+test('acesso LAN exige senha (Basic Auth), bloqueia hosts públicos e libera /health',async()=>{
+ const req=(port,path,headers)=>new Promise((resolve,reject)=>{get(`http://127.0.0.1:${port}${path}`,{headers},res=>{res.resume();resolve({status:res.statusCode,wwwAuth:res.headers['www-authenticate']});}).on('error',reject);});
+ const noPass=dashboardServer({allowLan:true,password:''});
+ await new Promise(resolve=>noPass.listen(0,'127.0.0.1',resolve));
+ try{
+  const port=noPass.address().port;
+  assert.equal((await req(port,'/',{Host:`192.168.0.10:${port}`})).status,403);
+ }finally{await new Promise(resolve=>noPass.close(resolve));}
+
+ const lan=dashboardServer({allowLan:true,username:'admin',password:'segredo123'});
+ await new Promise(resolve=>lan.listen(0,'127.0.0.1',resolve));
+ try{
+  const port=lan.address().port;
+  assert.equal((await req(port,'/health',{Host:`192.168.0.10:${port}`})).status,200);
+  assert.equal((await req(port,'/',{Host:`example.com:${port}`})).status,403);
+  const unauth=await req(port,'/',{Host:`192.168.0.10:${port}`});
+  assert.equal(unauth.status,401);
+  assert.match(unauth.wwwAuth,/Basic realm=/);
+  const wrong=await req(port,'/',{Host:`192.168.0.10:${port}`,Authorization:'Basic '+Buffer.from('admin:errada').toString('base64')});
+  assert.equal(wrong.status,401);
+  const ok=await req(port,'/',{Host:`192.168.0.10:${port}`,Authorization:'Basic '+Buffer.from('admin:segredo123').toString('base64')});
+  assert.equal(ok.status,200);
+ }finally{await new Promise(resolve=>lan.close(resolve));}
+});
