@@ -151,6 +151,7 @@ export function validate(c) {
   if (!Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; intervalo deve ser de pelo menos 1 minuto.');
   today(c.timezone);
   if (!Number.isInteger(c.maxDetailsPerCycle ?? 3) || (c.maxDetailsPerCycle ?? 3) < 1 || !Number.isInteger(c.requestBudget ?? 240) || (c.requestBudget ?? 240) < 1) throw new Error('Limites de consultas inválidos.');
+  if (c.maxAlertsPerCycle !== undefined && c.maxAlertsPerCycle !== null && (!Number.isInteger(c.maxAlertsPerCycle) || c.maxAlertsPerCycle < 1 || c.maxAlertsPerCycle > 50)) throw new Error('Limite de alertas por ciclo inválido; informe entre 1 e 50.');
   if (c.minPriceDrop !== undefined && c.minPriceDrop !== null && (!Number.isFinite(c.minPriceDrop) || c.minPriceDrop < 0)) throw new Error('Queda mínima para novo alerta inválida.');
   if (c.quietHoursEnabled !== undefined && typeof c.quietHoursEnabled !== 'boolean') throw new Error('Opção de horário de silêncio inválida.');
   const qs = c.quietHoursStart ?? null;

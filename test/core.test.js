@@ -31,8 +31,10 @@ test('alerta novo preço ou queda, sem repetir preço igual ou maior', () => {
   assert.equal(shouldAlert(undefined, 900, 20), true);
   assert.equal(shouldAlert(900, 885, 20), false);
   assert.equal(shouldAlert(900, 880, 20), true);
-  validate({ ...config, minPriceDrop: 25 });
+  validate({ ...config, minPriceDrop: 25, maxAlertsPerCycle: 5 });
   assert.throws(() => validate({ ...config, minPriceDrop: -5 }), /Queda mínima/);
+  assert.throws(() => validate({ ...config, maxAlertsPerCycle: 0 }), /1 e 50/);
+  assert.throws(() => validate({ ...config, maxAlertsPerCycle: 51 }), /1 e 50/);
 });
 
 test('permite teto nulo e gera link sem credenciais para a rota e data', async () => {

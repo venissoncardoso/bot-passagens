@@ -391,3 +391,49 @@ test('horário de silêncio grava histórico normalmente mas adia envio de alert
     await assert.rejects(readFile(join(dir, 'data', 'alerts.json')), { code: 'ENOENT' });
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+test('maxAlertsPerCycle prioriza ofertas até o valor ideal e mais baratas sem perder o histórico completo', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-cycle-maxalerts-'));
+  try {
+    await copyTree(srcRoot, join(dir, 'src'));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    await writeFile(join(dir, 'config.json'), JSON.stringify({
+      origin: 'AJU', destinations: ['GRU'], startDate: day, endDate: day,
+      timezone: 'America/Fortaleza', adults: 1, maxPrice: 800, maxAlertsPerCycle: 2,
+      intervalMinutes: 720, requestBudget: 240
+    }));
+    const mock = `const sent = [];
+    globalThis.fetch = async (input, opts) => {
+      const url = new URL(input);
+      if (url.hostname === 'api.telegram.org') {
+        const body = JSON.parse(opts.body);
+        sent.push(body.text);
+        const fs = await import('node:fs/promises');
+        await fs.writeFile('sent.json', JSON.stringify(sent));
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [
+        { price: 1200, flights: [{ flight_number: 'G3 1', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 08:00' }, arrival_airport: { id: 'GRU', time: '${day} 10:45' } }] },
+        { price: 950, flights: [{ flight_number: 'G3 2', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 09:00' }, arrival_airport: { id: 'GRU', time: '${day} 11:45' } }] },
+        { price: 780, flights: [{ flight_number: 'G3 3', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] },
+        { price: 1100, flights: [{ flight_number: 'G3 4', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 11:00' }, arrival_airport: { id: 'GRU', time: '${day} 13:45' } }] },
+        { price: 850, flights: [{ flight_number: 'G3 5', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 12:00' }, arrival_airport: { id: 'GRU', time: '${day} 14:45' } }] }
+      ] }) };
+    };`;
+    await writeFile(join(dir, 'mock.mjs'), mock);
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' }, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    const historyLines = (await readFile(join(dir, 'data', 'history.jsonl'), 'utf8')).trim().split('\n');
+    assert.equal(historyLines.length, 5);
+    const sent = JSON.parse(await readFile(join(dir, 'sent.json'), 'utf8'));
+    assert.equal(sent.length, 2);
+    assert.match(sent[0], /ÓTIMO PREÇO.*780\.00/s);
+    assert.match(sent[1], /850\.00/);
+    assert.match(sent[1], /\+3 outras ofertas deste ciclo foram salvas no painel local/);
+    const runtime = JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
+    assert.equal(runtime.lastCycle.found, 5);
+    assert.equal(runtime.lastCycle.alertsSent, 2);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});

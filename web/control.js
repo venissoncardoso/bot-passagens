@@ -29,7 +29,7 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
 }));
 pickerReady.catch(() => { controlNotice.textContent='Falha ao carregar o catálogo de aeroportos. Recarregue a página.'; disableAll(); });
 const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','departureTimeStart','departureTimeEnd'];
-const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','minPriceDrop','quietHoursStart','quietHoursEnd'];
+const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
 const endDateLabel = document.getElementById('end-date-label');
@@ -249,6 +249,7 @@ async function getControl(fill = false) {
     });
     if (activeRouteIndex >= routesDraft.length) activeRouteIndex = 0;
     for (const name of globalFields) field(name).value = lastConfig[name] ?? '';
+    if (field('maxAlertsPerCycle') && !field('maxAlertsPerCycle').value) field('maxAlertsPerCycle').value = '5';
     if (field('quietHoursEnabled')) {
       field('quietHoursEnabled').checked = lastConfig.quietHoursEnabled !== undefined
         ? Boolean(lastConfig.quietHoursEnabled)
@@ -346,6 +347,7 @@ controlForm.addEventListener('submit', async event => {
       intervalMinutes: Number(field('intervalMinutes').value),
       maxDetailsPerCycle: Number(field('maxDetailsPerCycle').value),
       requestBudget: Number(field('requestBudget').value),
+      maxAlertsPerCycle: Number(field('maxAlertsPerCycle')?.value) || 5,
       minPriceDrop: field('minPriceDrop')?.value === '' ? null : Number(field('minPriceDrop').value),
       quietHoursEnabled: Boolean(field('quietHoursEnabled')?.checked),
       quietHoursStart: field('quietHoursStart')?.value || null,

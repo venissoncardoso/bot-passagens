@@ -58,11 +58,13 @@ function cleanRouteFields(input) {
 
 const cleanTime = value => (value === '' || value === undefined || value === null ? null : typeof value === 'string' ? value.trim() : value);
 const cleanMinPriceDrop = value => (value === '' || value === undefined || value === null || value === 0 ? null : value);
+const cleanMaxAlerts = value => (value === '' || value === undefined || value === null ? 5 : value);
 
 export function cleanConfig(input) {
   const quietHoursStart = cleanTime(input.quietHoursStart);
   const quietHoursEnd = cleanTime(input.quietHoursEnd);
   const minPriceDrop = cleanMinPriceDrop(input.minPriceDrop);
+  const maxAlertsPerCycle = cleanMaxAlerts(input.maxAlertsPerCycle);
   const quietHoursEnabled = input.quietHoursEnabled !== undefined
     ? Boolean(input.quietHoursEnabled)
     : Boolean(quietHoursStart && quietHoursEnd);
@@ -85,6 +87,7 @@ export function cleanConfig(input) {
       intervalMinutes: input.intervalMinutes,
       maxDetailsPerCycle: input.maxDetailsPerCycle,
       requestBudget: input.requestBudget,
+      maxAlertsPerCycle,
       minPriceDrop,
       quietHoursEnabled,
       quietHoursStart,
@@ -103,6 +106,7 @@ export function cleanConfig(input) {
     intervalMinutes: input.intervalMinutes,
     maxDetailsPerCycle: input.maxDetailsPerCycle,
     requestBudget: input.requestBudget,
+    maxAlertsPerCycle,
     minPriceDrop,
     quietHoursEnabled,
     quietHoursStart,

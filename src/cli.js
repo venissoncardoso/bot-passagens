@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, addDays, diffDays, validate, normalize, message, isFutureDeparture, isQuietHours, matchesFilters, filterSummary, resolveRoutes } from './core.js';
+import { dates, addDays, diffDays, validate, normalize, message, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -73,8 +73,9 @@ if (demo) {
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
-      let failures = 0, found = 0, alertFailures = 0, alertsSent = 0, quietLogged = false;
+      let failures = 0, found = 0, alertFailures = 0, alertsSent = 0;
       let testSent = false;
+      const pendingAlerts = [];
       const eligible = [];
       const detailsLimit = testAlert ? 1 : (config.maxDetailsPerCycle ?? 3);
       const totalPairs = activeRoutes.reduce((sum, { route }) => sum + route.origins.reduce((acc, o) => acc + route.destinations.filter(d => d !== o).length, 0), 0);
@@ -134,24 +135,46 @@ if (demo) {
               } catch { alertFailures++; console.error('Falha no envio do teste ao Telegram.'); }
               break;
             }
-            if (isQuietHours(config)) {
-              if (!quietLogged) { quietLogged = true; console.log(`Horário de silêncio ativo (${config.quietHoursStart}–${config.quietHoursEnd}): alertas no Telegram adiados.`); }
-              continue;
-            }
-            const text = message(quoted);
             const routePrefix = hasCustomRoutes ? `r:${route.id}:` : '';
             const key = returnDate
               ? `serpapi:link-v1:${routePrefix}rt:${returnDate}:a${route.adults}:${offer.key}`
               : route.adults === 1 && !routePrefix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}a${route.adults}:${offer.key}`;
-            for (const [name, send] of Object.entries(available)) {
-              try {
-                const sent = await deliverAlert({ state, key, channel: name, price: offer.price, text, send, persist: save, minPriceDrop: config.minPriceDrop ?? 0 });
-                if (sent) { alertsSent++; console.log(`Alerta aceito pelo serviço ${name}: R$ ${offer.price}.`); }
-              } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
-            }
+            const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
+            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, quoted });
           }
         } catch { failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
+      }
+      if (!testAlert && pendingAlerts.length) {
+        if (isQuietHours(config)) {
+          console.log(`Horário de silêncio ativo (${config.quietHoursStart}–${config.quietHoursEnd}): ${pendingAlerts.length} alertas no Telegram adiados.`);
+        } else {
+          const minDrop = config.minPriceDrop ?? 0;
+          const maxAlerts = config.maxAlertsPerCycle ?? 5;
+          const uniquePending = new Map();
+          for (const item of pendingAlerts) {
+            if (!uniquePending.has(item.key) || item.price < uniquePending.get(item.key).price) uniquePending.set(item.key, item);
+          }
+          const actionable = [...uniquePending.values()]
+            .filter(item => Object.keys(available).some(ch => shouldAlert(state[item.key]?.[ch], item.price, minDrop)))
+            .sort((a, b) => Number(b.inTarget) - Number(a.inTarget) || a.price - b.price || a.departure.localeCompare(b.departure));
+          const toSend = actionable.slice(0, maxAlerts);
+          const omitted = actionable.length - toSend.length;
+          for (const [index, item] of toSend.entries()) {
+            if (abort.signal.aborted) break;
+            const suffix = omitted > 0 && index === toSend.length - 1
+              ? `\n\nℹ️ +${omitted} ${omitted === 1 ? 'outra oferta deste ciclo foi salva' : 'outras ofertas deste ciclo foram salvas'} no painel local.`
+              : '';
+            const text = message(item.quoted) + suffix;
+            for (const [name, send] of Object.entries(available)) {
+              try {
+                const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send, persist: save, minPriceDrop: minDrop });
+                if (sent) { alertsSent++; console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`); }
+              } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
+            }
+          }
+          if (omitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${omitted} ofertas adicionais mantidas apenas no painel.`);
+        }
       }
       const once = testAlert || process.argv.includes('--once');
       runtime.lastCycle = cycleResult({ startedAt, found, queryFailures: failures, alertFailures, alertsSent, interrupted: abort.signal.aborted });
