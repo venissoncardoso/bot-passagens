@@ -52,7 +52,7 @@ function describeFilters(c) {
   else if (c.departureTimeEnd) parts.push(`Até ${c.departureTimeEnd}`);
   return parts.join(' · ');
 }
-function cell(row, text) { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; }
+function cell(row, text, label) { const td = document.createElement('td'); td.textContent = text; if (label) td.setAttribute?.('data-label', label); row.append(td); return td; }
 function render() {
   const routeFilter = $('route-filter').value;
   const originFilter = $('origin-filter').value;
@@ -101,8 +101,8 @@ function render() {
   for (const o of sortRecords(records).slice(0,100)) {
     const row = document.createElement('tr');
     const target = targetFor(o);
-    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`); cell(row,o.carrier); cell(row,o.stops ?? '—');
-    const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price));
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, o.stops ?? '—', 'Escalas');
+    const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
     if (target !== null) {
       const within = o.price <= target;
       row.className = within ? 'offer-target' : 'offer-above';
@@ -113,12 +113,12 @@ function render() {
     }
     const a = document.createElement('a'); a.textContent='Ver voos'; a.target='_blank'; a.rel='noopener noreferrer';
     a.href=flightSearchUrl(o);
-    cell(row,'').append(a); $('rows').append(row);
+    cell(row, '', 'Consulta').append(a); $('rows').append(row);
   }
   $('table-count').textContent = inTargetCount + aboveTargetCount > 0
     ? `${records.length} REGISTROS · ${inTargetCount} EM DESTAQUE · ${aboveTargetCount} ACIMA`
     : `${records.length} REGISTROS`;
-  if (!records.length) { const row=document.createElement('tr'); const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
+  if (!records.length) { const row=document.createElement('tr'); row.className='empty-row'; const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
   const chartTarget = overrideTarget ?? (distinctTargets.size === 1 ? [...distinctTargets][0] : null);
   draw(records, chartTarget);
 }
