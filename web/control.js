@@ -6,6 +6,7 @@ const searchButton = document.getElementById('run-search');
 const startMonitorButton = document.getElementById('start-monitor');
 const stopMonitorButton = document.getElementById('stop-monitor');
 const resetUsageButton = document.getElementById('reset-usage');
+const testTelegramButton = document.getElementById('test-telegram');
 const routesBar = document.getElementById('routes-bar');
 const routeMeta = document.getElementById('route-meta');
 const routeTabs = document.getElementById('route-tabs');
@@ -27,7 +28,7 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
 }));
 pickerReady.catch(() => { controlNotice.textContent='Falha ao carregar o catálogo de aeroportos. Recarregue a página.'; disableAll(); });
 const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','departureTimeStart','departureTimeEnd'];
-const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget'];
+const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
 const endDateLabel = document.getElementById('end-date-label');
@@ -46,7 +47,7 @@ field('tripType')?.addEventListener('change', () => {
 });
 function disableAll() {
   controlsLocked = true;
-  for (const button of [saveButton, searchButton, startMonitorButton, stopMonitorButton, resetUsageButton, addRouteButton, removeRouteButton]) if (button) button.disabled = true;
+  for (const button of [saveButton, searchButton, startMonitorButton, stopMonitorButton, resetUsageButton, testTelegramButton, addRouteButton, removeRouteButton]) if (button) button.disabled = true;
 }
 function updateCostEstimate() {
   const active = routesDraft.filter(r => r.enabled !== false);
@@ -177,6 +178,7 @@ function syncControls(result) {
   saveButton.disabled = controlsLocked;
   searchButton.disabled = controlsLocked;
   if (resetUsageButton) resetUsageButton.disabled = controlsLocked;
+  if (testTelegramButton) testTelegramButton.disabled = demoDisabled || jobRunning;
   if (addRouteButton) addRouteButton.disabled = controlsLocked || routesDraft.length >= 10;
   if (removeRouteButton) removeRouteButton.disabled = controlsLocked || routesDraft.length <= 1;
   if (startMonitorButton && stopMonitorButton) {
@@ -324,6 +326,8 @@ controlForm.addEventListener('submit', async event => {
       intervalMinutes: Number(field('intervalMinutes').value),
       maxDetailsPerCycle: Number(field('maxDetailsPerCycle').value),
       requestBudget: Number(field('requestBudget').value),
+      quietHoursStart: field('quietHoursStart')?.value || null,
+      quietHoursEnd: field('quietHoursEnd')?.value || null,
       routes
     };
     await mutate('/api/config', config);
@@ -359,6 +363,15 @@ stopMonitorButton?.addEventListener('click', async () => {
     await getControl();
     document.getElementById('refresh').click();
     controlNotice.textContent = 'Monitor contínuo encerrado.';
+  } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
+});
+testTelegramButton?.addEventListener('click', async () => {
+  disableAll();
+  controlNotice.textContent = 'Enviando mensagem de teste para o Telegram…';
+  try {
+    await mutate('/api/telegram/test', {});
+    await getControl();
+    controlNotice.textContent = 'Mensagem de teste aceita pelo Telegram. Confira a conversa com o seu bot (0 consultas de voos usadas).';
   } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
 });
 resetUsageButton?.addEventListener('click', async () => {

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { validate, dates, resolveRoutes } from './core.js';
 import { acquireLock } from './lock.js';
+import { channels } from './services.js';
 import { expandDestinations } from '../web/airport-groups.js';
 
 function cleanAirlines(inputAirlines) {
@@ -55,7 +56,11 @@ function cleanRouteFields(input) {
   return fields;
 }
 
+const cleanTime = value => (value === '' || value === undefined || value === null ? null : typeof value === 'string' ? value.trim() : value);
+
 export function cleanConfig(input) {
+  const quietHoursStart = cleanTime(input.quietHoursStart);
+  const quietHoursEnd = cleanTime(input.quietHoursEnd);
   if (input.routes !== undefined) {
     if (!Array.isArray(input.routes) || !input.routes.length || input.routes.length > 10) throw Error('Configure entre 1 e 10 rotas.');
     const routes = input.routes.map((r, index) => {
@@ -75,6 +80,8 @@ export function cleanConfig(input) {
       intervalMinutes: input.intervalMinutes,
       maxDetailsPerCycle: input.maxDetailsPerCycle,
       requestBudget: input.requestBudget,
+      quietHoursStart,
+      quietHoursEnd,
       routes
     };
     validate(config);
@@ -88,16 +95,17 @@ export function cleanConfig(input) {
     timezone: input.timezone,
     intervalMinutes: input.intervalMinutes,
     maxDetailsPerCycle: input.maxDetailsPerCycle,
-    requestBudget: input.requestBudget
+    requestBudget: input.requestBudget,
+    quietHoursStart,
+    quietHoursEnd
   };
   validate(config);
   if (!dates(config).length) throw Error('O período da viagem já terminou.');
   return config;
 }
 
-export async function missingCredentials(base, env = process.env) {
-  const keys = ['SERPAPI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
-  const fileValues = {};
+async function readEnvValues(base, env = process.env) {
+  const values = {};
   try {
     const raw = await readFile(new URL('.env', base), 'utf8');
     for (const line of raw.split(/\r?\n/)) {
@@ -105,13 +113,22 @@ export async function missingCredentials(base, env = process.env) {
       if (!match) continue;
       const rawValue = match[2].trim();
       const quoted = rawValue.match(/^(['"])(.*)\1(?:\s+#.*)?$/);
-      fileValues[match[1]] = quoted ? quoted[2].trim() : rawValue.replace(/(?:^|\s+)#.*$/, '').trim();
+      values[match[1]] = quoted ? quoted[2].trim() : rawValue.replace(/(?:^|\s+)#.*$/, '').trim();
     }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  return keys.filter(key => !(env[key]?.trim() || fileValues[key]));
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === 'string' && value.trim()) values[key] = value.trim();
+  }
+  return values;
 }
 
-export function localControl(base, customLaunch) {
+export async function missingCredentials(base, env = process.env) {
+  const keys = ['SERPAPI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
+  const values = await readEnvValues(base, env);
+  return keys.filter(key => !values[key]);
+}
+
+export function localControl(base, customLaunch, customTelegram) {
   const launch = customLaunch ?? ((config, args = ['--once']) => spawn(process.execPath, ['--env-file-if-exists=' + fileURLToPath(new URL('.env', base)), fileURLToPath(new URL('src/cli.js', base)), ...args], { cwd: fileURLToPath(base), windowsHide: true, stdio: args.includes('--once') ? 'ignore' : ['ignore', 'ignore', 'ignore', 'ipc'] }));
   const verifyEnv = async () => {
     if (customLaunch) return;
@@ -288,6 +305,22 @@ export function localControl(base, customLaunch) {
         }
         return { usage: { requests: 0, budget: config.requestBudget ?? 240 } };
       } finally { if (release) await release(); busy = false; }
+    },
+    async testTelegram() {
+      if (busy) throw Error('Há uma operação em andamento. Aguarde o término.');
+      busy = true;
+      try {
+        const text = '✅ Teste do Radar de Passagens: sua integração com o Telegram está funcionando. Nenhuma consulta de voos foi consumida.';
+        if (customTelegram) {
+          await customTelegram(text);
+        } else {
+          const envValues = await readEnvValues(base);
+          const available = channels(envValues);
+          if (!available.telegram) throw Error('Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no arquivo .env antes de testar o Telegram.');
+          await available.telegram(text);
+        }
+        return { ok: true, sentAt: new Date().toISOString() };
+      } finally { busy = false; }
     },
     dispose() {
       if (!monitorProc) return;

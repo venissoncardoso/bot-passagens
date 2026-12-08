@@ -131,10 +131,29 @@ export function resolveRoutes(c) {
   }];
 }
 
+export function isQuietHours(config, now = new Date()) {
+  const start = config?.quietHoursStart ?? null;
+  const end = config?.quietHoursEnd ?? null;
+  if (!start || !end || start === end) return false;
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: config.timezone,
+      hour: '2-digit', minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(now).map(part => [part.type, part.value])
+  );
+  const current = `${parts.hour}:${parts.minute}`;
+  return start < end ? (current >= start && current < end) : (current >= start || current < end);
+}
+
 export function validate(c) {
   if (!Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; intervalo deve ser de pelo menos 1 minuto.');
   today(c.timezone);
   if (!Number.isInteger(c.maxDetailsPerCycle ?? 3) || (c.maxDetailsPerCycle ?? 3) < 1 || !Number.isInteger(c.requestBudget ?? 240) || (c.requestBudget ?? 240) < 1) throw new Error('Limites de consultas inválidos.');
+  const qs = c.quietHoursStart ?? null;
+  const qe = c.quietHoursEnd ?? null;
+  if ((qs !== null && (typeof qs !== 'string' || !timePattern.test(qs))) || (qe !== null && (typeof qe !== 'string' || !timePattern.test(qe)))) throw new Error('Horário de silêncio inválido.');
+  if (Boolean(qs) !== Boolean(qe)) throw new Error('Informe início e fim do horário de silêncio ou deixe ambos em branco.');
   if (c.routes !== undefined) {
     if (!Array.isArray(c.routes) || !c.routes.length || c.routes.length > 10) throw new Error('Configure entre 1 e 10 rotas.');
     const ids = new Set();

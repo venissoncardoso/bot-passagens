@@ -358,3 +358,36 @@ test('interrompe novas consultas ao atingir requestBudget no meio do ciclo sem c
     assert.equal(runtime.lastCycle.result, 'success');
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+test('horário de silêncio grava histórico normalmente mas adia envio de alertas no Telegram', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-cycle-quiet-'));
+  try {
+    await copyTree(srcRoot, join(dir, 'src'));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const nowHour = Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+    const pad = h => String((h + 24) % 24).padStart(2, '0') + ':00';
+    await writeFile(join(dir, 'config.json'), JSON.stringify({
+      origin: 'AJU', destinations: ['GRU'], startDate: day, endDate: day,
+      timezone: 'America/Fortaleza', adults: 1, maxPrice: 900,
+      quietHoursStart: pad(nowHour - 1), quietHoursEnd: pad(nowHour + 2),
+      intervalMinutes: 720, requestBudget: 240
+    }));
+    const mock = `globalThis.fetch = async input => {
+      const url = new URL(input);
+      if (url.hostname === 'api.telegram.org') throw Error('Não deveria enviar alerta durante horário de silêncio');
+      if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ price: 700, flights: [{ flight_number: 'G3 88', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] }] }) };
+    };`;
+    await writeFile(join(dir, 'mock.mjs'), mock);
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' }, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 0, result.stderr);
+    const historyLines = (await readFile(join(dir, 'data', 'history.jsonl'), 'utf8')).trim().split('\n');
+    assert.equal(historyLines.length, 1);
+    const runtime = JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
+    assert.equal(runtime.lastCycle.found, 1);
+    assert.equal(runtime.lastCycle.alertsSent, 0);
+    assert.equal(runtime.lastCycle.result, 'success');
+    await assert.rejects(readFile(join(dir, 'data', 'alerts.json')), { code: 'ENOENT' });
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});

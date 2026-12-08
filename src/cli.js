@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, addDays, diffDays, validate, normalize, message, isFutureDeparture, matchesFilters, filterSummary, resolveRoutes } from './core.js';
+import { dates, addDays, diffDays, validate, normalize, message, isFutureDeparture, isQuietHours, matchesFilters, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -73,7 +73,7 @@ if (demo) {
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
-      let failures = 0, found = 0, alertFailures = 0, alertsSent = 0;
+      let failures = 0, found = 0, alertFailures = 0, alertsSent = 0, quietLogged = false;
       let testSent = false;
       const eligible = [];
       const detailsLimit = testAlert ? 1 : (config.maxDetailsPerCycle ?? 3);
@@ -133,6 +133,10 @@ if (demo) {
                 console.log(`Teste aceito pelo Telegram: R$ ${offer.price.toFixed(2)}. Confira a conversa com o bot.`);
               } catch { alertFailures++; console.error('Falha no envio do teste ao Telegram.'); }
               break;
+            }
+            if (isQuietHours(config)) {
+              if (!quietLogged) { quietLogged = true; console.log(`Horário de silêncio ativo (${config.quietHoursStart}–${config.quietHoursEnd}): alertas no Telegram adiados.`); }
+              continue;
             }
             const text = message(quoted);
             const routePrefix = hasCustomRoutes ? `r:${route.id}:` : '';

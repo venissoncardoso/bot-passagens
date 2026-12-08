@@ -74,7 +74,8 @@ export function dashboardServer({ base = root, demonstration = false, controller
         '/api/search': [202, () => controller.search()],
         '/api/monitor/start': [202, () => controller.startMonitor()],
         '/api/monitor/stop': [200, () => controller.stopMonitor()],
-        '/api/usage/reset': [200, () => controller.resetUsage()]
+        '/api/usage/reset': [200, () => controller.resetUsage()],
+        '/api/telegram/test': [200, () => controller.testTelegram()]
       };
       if (writeActions[path] && req.method === 'POST') {
         if (demonstration) { respond(403, { error: 'A demonstração não altera configurações nem executa buscas.' }); return; }

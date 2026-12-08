@@ -98,7 +98,8 @@ test('rotas HTTP de monitor e reset exigem token local e ficam bloqueadas no mod
   search:async()=>({job:{state:'running'}}),
   startMonitor:async()=>{hits.push('start');return {monitor:{state:'running'}};},
   stopMonitor:async()=>{hits.push('stop');return {monitor:{state:'stopped'}};},
-  resetUsage:async()=>{hits.push('reset');return {usage:{requests:0}};}
+  resetUsage:async()=>{hits.push('reset');return {usage:{requests:0}};},
+  testTelegram:async()=>{hits.push('telegram-test');return {ok:true};}
  };
  const server=dashboardServer({base:f.base,controller});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -110,13 +111,14 @@ test('rotas HTTP de monitor e reset exigem token local e ficam bloqueadas no mod
   assert.equal((await fetch(base+'/api/monitor/start',{method:'POST',headers,body:'{}'})).status,202);
   assert.equal((await fetch(base+'/api/monitor/stop',{method:'POST',headers,body:'{}'})).status,200);
   assert.equal((await fetch(base+'/api/usage/reset',{method:'POST',headers,body:'{}'})).status,200);
-  assert.deepEqual(hits,['start','stop','reset']);
+  assert.equal((await fetch(base+'/api/telegram/test',{method:'POST',headers,body:'{}'})).status,200);
+  assert.deepEqual(hits,['start','stop','reset','telegram-test']);
  }finally{await new Promise(resolve=>server.close(resolve));await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
  const demo=dashboardServer({demonstration:true});
  await new Promise(resolve=>demo.listen(0,'127.0.0.1',resolve));
  try{
   const base=`http://127.0.0.1:${demo.address().port}`;
-  for(const path of ['/api/monitor/start','/api/monitor/stop','/api/usage/reset']){
+  for(const path of ['/api/monitor/start','/api/monitor/stop','/api/usage/reset','/api/telegram/test']){
    assert.equal((await fetch(base+path,{method:'POST'})).status,403);
   }
  }finally{await new Promise(resolve=>demo.close(resolve));}
@@ -161,5 +163,22 @@ test('missingCredentials detecta chaves ausentes e lê .env sem expor valores',a
   assert.deepEqual(await missingCredentials(f.base,{TELEGRAM_CHAT_ID:'123'}),[]);
   await writeFile(join(f.dir,'config.json'),JSON.stringify({origin:'',origins:[],destinations:[],routes:[],timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240}));
   assert.equal((await localControl(f.base).get()).maxCalls,0);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+
+test('testTelegram envia mensagem sem gastar cota e salva horário de silêncio',async()=>{
+ const f=await fixture();
+ try{
+  const sent=[];
+  const c=localControl(f.base,undefined,async text=>{sent.push(text);});
+  const res=await c.testTelegram();
+  assert.equal(res.ok,true);
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/Teste do Radar de Passagens/);
+  assert.equal((await c.get()).usage.requests,0);
+  const {config}=await c.save({...f.config,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  assert.equal(config.quietHoursStart,'23:00');
+  assert.equal(config.quietHoursEnd,'07:00');
+  await assert.rejects(c.save({...f.config,quietHoursStart:'23:00',quietHoursEnd:''}),/início e fim/);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
