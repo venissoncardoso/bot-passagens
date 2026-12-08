@@ -1,10 +1,67 @@
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
+const fold = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const filterIds = ['destination','departure','max','stops','time-start','time-end','carrier'];
 let data;
+let filteredRecords = [];
 let refreshCount = 0;
+function flightSearchUrl(o) {
+  const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : (data?.config?.adults ?? 1);
+  const passengers = `${adults} ${adults === 1 ? 'adult' : 'adults'}`;
+  const query = o.returnDate
+    ? `Round trip flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0,10)} returning ${o.returnDate} for ${passengers}`
+    : `One way flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0,10)} for ${passengers}`;
+  const url = new URL('https://www.google.com/travel/flights');
+  url.searchParams.set('q', query);
+  url.searchParams.set('curr', 'BRL');
+  url.searchParams.set('hl', 'pt-BR');
+  return url.href;
+}
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  return /[",\n\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+}
+function buildCsv(records) {
+  const header = ['origem','destino','tipo_viagem','partida','volta','companhia','escalas','adultos','preco_brl','consultado_em','link_google_flights'];
+  const rows = [...records].sort((a,b) => b.checkedAt.localeCompare(a.checkedAt)).map(o => [
+    o.origin, o.destination, o.returnDate ? 'ida_e_volta' : 'so_de_ida', o.departure.replace('T',' '), o.returnDate ?? '', o.carrier, o.stops ?? '', o.adults ?? 1, o.price.toFixed(2), o.checkedAt, flightSearchUrl(o)
+  ].map(csvCell).join(','));
+  return '\uFEFF' + [header.join(','), ...rows].join('\r\n') + '\r\n';
+}
+function inTimeWindow(departure, start, end) {
+  if (!start && !end) return true;
+  const time = typeof departure === 'string' ? departure.slice(11, 16) : '';
+  if (!/^\d{2}:\d{2}$/.test(time)) return false;
+  if (start && end) return start <= end ? (time >= start && time <= end) : (time >= start || time <= end);
+  return start ? time >= start : time <= end;
+}
+function describeFilters(c) {
+  const parts = [];
+  if (c.maxStops === 0) parts.push('Direto');
+  else if (Number.isInteger(c.maxStops) && c.maxStops > 0) parts.push(`Até ${c.maxStops} ${c.maxStops === 1 ? 'escala' : 'escalas'}`);
+  if (c.departureTimeStart && c.departureTimeEnd) parts.push(`${c.departureTimeStart}–${c.departureTimeEnd}`);
+  else if (c.departureTimeStart) parts.push(`A partir de ${c.departureTimeStart}`);
+  else if (c.departureTimeEnd) parts.push(`Até ${c.departureTimeEnd}`);
+  if (Array.isArray(c.airlines) && c.airlines.length) parts.push(c.airlines.join(', '));
+  return parts.join(' · ');
+}
 function cell(row, text) { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; }
 function render() {
-  const records = data.records.filter(o => (!$('destination').value || o.destination === $('destination').value) && (!$('departure').value || o.departure.slice(0,10) === $('departure').value) && (!$('max').value || o.price <= Number($('max').value)));
+  const maxStops = $('stops').value;
+  const timeStart = $('time-start').value;
+  const timeEnd = $('time-end').value;
+  const carriers = $('carrier').value.split(/[,;]/).map(fold).filter(Boolean);
+  const records = data.records.filter(o =>
+    (!$('destination').value || o.destination === $('destination').value) &&
+    (!$('departure').value || o.departure.slice(0,10) === $('departure').value) &&
+    (!$('max').value || o.price <= Number($('max').value)) &&
+    (maxStops === '' || (Number.isInteger(o.stops) && o.stops <= Number(maxStops))) &&
+    inTimeWindow(o.departure, timeStart, timeEnd) &&
+    (!carriers.length || carriers.some(c => fold(o.carrier).includes(c)))
+  );
+  filteredRecords = records;
+  $('export-csv').disabled = !records.length;
   $('count').textContent = records.length;
   $('lowest').textContent = records.length ? money(Math.min(...records.map(o => o.price))) : '—';
   const latest = records.reduce((max, o) => o.checkedAt > max ? o.checkedAt : max, '');
@@ -12,9 +69,9 @@ function render() {
   $('rows').replaceChildren();
   for (const o of [...records].sort((a,b) => b.checkedAt.localeCompare(a.checkedAt)).slice(0,100)) {
     const row = document.createElement('tr');
-    cell(row, `${o.origin} → ${o.destination}`); cell(row, o.departure.replace('T',' ')); cell(row,o.carrier); cell(row,o.stops ?? '—'); cell(row,money(o.price));
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`); cell(row,o.carrier); cell(row,o.stops ?? '—'); cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price));
     const a = document.createElement('a'); a.textContent='Ver voos'; a.target='_blank'; a.rel='noopener noreferrer';
-    const url = new URL('https://www.google.com/travel/flights'); url.searchParams.set('q',`One way flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0,10)} for 1 adult`); url.searchParams.set('curr','BRL'); url.searchParams.set('hl','pt-BR'); a.href=url.href;
+    a.href=flightSearchUrl(o);
     cell(row,'').append(a); $('rows').append(row);
   }
   $('table-count').textContent = `${records.length} REGISTROS`;
@@ -51,7 +108,11 @@ async function load() {
     const when = value => value ? new Date(value).toLocaleString('pt-BR') : 'Sem previsão';
     const resultLabels = { success: 'Concluído', error: 'Com falhas', interrupted: 'Interrompido' };
     health.textContent = cycle ? `Último ciclo: ${when(cycle.finishedAt)} · ${resultLabels[cycle.result] ?? 'Desconhecido'} · Consultas com erro: ${cycle.queryFailures} · Falhas de alerta: ${cycle.alertFailures} · Alertas concluídos: ${cycle.alertsSent}. Próxima execução: ${when(data.health?.nextRunAt)}. Aceitação pelo Telegram não confirma leitura.` : 'Ainda não há resultado de ciclo registrado nesta versão do monitor.';
-    $('route').textContent=`${data.config.origin} → ${(data.config.destinations??[]).join(' · ')} | Até ${data.config.endDate} | A cada ${data.config.intervalMinutes/60}h`;
+    const activeFilters = describeFilters(data.config);
+    const adults = data.config.adults ?? 1;
+    const isRoundTrip = data.config.tripType === 'round_trip';
+    const tripLabel = isRoundTrip ? `Ida e volta (${data.config.roundTripDays} ${data.config.roundTripDays === 1 ? 'dia' : 'dias'})` : 'Só de ida';
+    $('route').textContent=`${data.config.origin} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | Até ${data.config.endDate} | A cada ${data.config.intervalMinutes/60}h${activeFilters ? ' | ' + activeFilters : ''}`;
     $('budget').textContent=`${data.usage.requests} / ${data.usage.budget}`;
     const selected=$('destination').value;$('destination').replaceChildren(new Option('Todos os destinos',''));for(const d of data.config.destinations??[])$('destination').append(new Option(d,d));$('destination').value=selected;
     render();
@@ -64,6 +125,16 @@ async function load() {
   }
   finally {$('refresh').disabled=false;$('refresh').textContent='Atualizar dados';}
 }
-for(const id of ['destination','departure','max'])$(id).addEventListener('input',()=>{if(data)render();});
-$('clear').addEventListener('click',()=>{for(const id of ['destination','departure','max'])$(id).value='';if(data)render();});
+for(const id of filterIds){$(id).addEventListener('input',()=>{if(data)render();});$(id).addEventListener('change',()=>{if(data)render();});}
+$('clear').addEventListener('click',()=>{for(const id of filterIds)$(id).value='';if(data)render();});
+$('export-csv').addEventListener('click',()=>{
+  if(!filteredRecords.length)return;
+  const blob=new Blob([buildCsv(filteredRecords)],{type:'text/csv;charset=utf-8'});
+  const href=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=href;
+  a.download=`radar-passagens-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(href),1000);
+});
 $('refresh').addEventListener('click',load);load();

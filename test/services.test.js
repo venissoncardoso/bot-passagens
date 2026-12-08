@@ -49,3 +49,27 @@ test('distingue erro do serviço de pesquisa bem sucedida sem voos', async t => 
   payload = { search_metadata: { status: 'Success' } };
   assert.deepEqual(await search({ origin: 'AJU', adults: 1 }, 'GRU', '2026-12-01'), []);
 });
+
+test('ida e volta envia type=1, round_trip_days no calendário e return_date na busca detalhada', async t => {
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const u = new URL(url);
+    seen.push(Object.fromEntries(u.searchParams));
+    if (u.searchParams.get('engine') === 'google_flights_calendar') {
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, prices: [{ outbound_date: '2026-12-01', return_date: '2026-12-08', price: 1350 }] }) };
+    }
+    return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ price: 1350 }] }) };
+  });
+  const search = provider({ SERPAPI_API_KEY: 'fake' });
+  const cfg = { origin: 'AJU', adults: 2, tripType: 'round_trip', roundTripDays: 7 };
+  const cal = await search.calendar(cfg, 'GRU', '2026-12-01', '2026-12-10');
+  assert.equal(cal[0].return_date, '2026-12-08');
+  const offers = await search(cfg, 'GRU', '2026-12-01', '2026-12-08');
+  assert.equal(offers.length, 1);
+  assert.equal(seen[0].type, '1');
+  assert.equal(seen[0].round_trip_days, '7');
+  assert.equal(seen[0].adults, '2');
+  assert.equal(seen[1].type, '1');
+  assert.equal(seen[1].outbound_date, '2026-12-01');
+  assert.equal(seen[1].return_date, '2026-12-08');
+});

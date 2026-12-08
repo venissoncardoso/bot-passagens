@@ -1,3 +1,5 @@
+import { addDays } from './core.js';
+
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30000) });
   // Não registrar URLs, respostas ou cabeçalhos que possam conter credenciais.
@@ -7,8 +9,15 @@ async function request(url, options = {}) {
 
 export function provider(env, beforeRequest = async () => {}) {
   if (!env.SERPAPI_API_KEY) throw new Error('Preencha SERPAPI_API_KEY no arquivo .env. Crie sua conta em https://serpapi.com/');
-  const search = async (config, destination, date) => {
-    const query = new URLSearchParams({ engine: 'google_flights', departure_id: config.origin, arrival_id: destination, outbound_date: date, type: '2', adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY });
+  const search = async (config, destination, date, returnDate = null) => {
+    const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
+    const params = { engine: 'google_flights', departure_id: config.origin, arrival_id: destination, outbound_date: date, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY };
+    if (isRoundTrip) {
+      const resolvedReturn = returnDate ?? (Number.isInteger(config.roundTripDays) ? addDays(date, config.roundTripDays) : null);
+      if (!resolvedReturn) throw new Error('Data de volta ausente para busca de ida e volta.');
+      params.return_date = resolvedReturn;
+    }
+    const query = new URLSearchParams(params);
     await beforeRequest();
     const data = await request('https://serpapi.com/search.json?' + query);
     if (data.error || data.search_metadata?.status === 'Error') throw new Error('SerpApi não concluiu a pesquisa; confira chave, cota e parâmetros no painel.');
@@ -17,7 +26,10 @@ export function provider(env, beforeRequest = async () => {}) {
     return [...(data.best_flights ?? []), ...(data.other_flights ?? [])].map(offer => ({ ...offer, searchUrl: data.search_metadata.google_flights_url }));
   };
   search.calendar = async (config, destination, start, end) => {
-    const query = new URLSearchParams({ engine: 'google_flights_calendar', departure_id: config.origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY });
+    const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
+    const params = { engine: 'google_flights_calendar', departure_id: config.origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY };
+    if (isRoundTrip) params.round_trip_days = String(config.roundTripDays);
+    const query = new URLSearchParams(params);
     await beforeRequest();
     const data = await request('https://serpapi.com/search.json?' + query);
     if (data.error || data.search_metadata?.status !== 'Success' || !Array.isArray(data.prices)) throw new Error('Calendário SerpApi indisponível ou inválido; confira chave e cota no painel.');

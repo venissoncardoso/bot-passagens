@@ -6,7 +6,7 @@ O projeto resolve uma tarefa concreta: acompanhar preços em um intervalo de dat
 
 ## Funcionalidades
 
-- Viagens de ida para um adulto, com preços em reais.
+- Viagens só de ida ou ida e volta (com duração configurável) para 1 a 9 adultos, com preços em reais.
 - Vários aeroportos de destino e intervalo configurável.
 - Alertas de novas ofertas e quedas de preço pelo Telegram.
 - Link para pesquisar a mesma rota e data no Google Flights.
@@ -65,10 +65,15 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | --- | --- |
 | origin | Aeroporto de origem, código IATA |
 | destinations | Aeroportos de destino |
+| tripType | Opcional: `one_way` (padrão, só de ida) ou `round_trip` (ida e volta) |
+| roundTripDays | Obrigatório quando `tripType` é `round_trip`: duração da viagem em dias (1 a 90) |
 | startDate / endDate | Intervalo inclusivo no formato YYYY-MM-DD |
 | timezone | Fuso para descartar dias passados |
-| adults | Nesta versão, deve ser 1 |
+| adults | Quantidade de adultos (1 a 9); o teto `maxPrice` e as cotações referem-se ao valor total |
 | maxPrice | null aceita qualquer preço; número positivo define o teto |
+| maxStops | Opcional: null aceita qualquer quantidade; 0 exige voo direto; inteiro positivo define o limite de escalas |
+| departureTimeStart / departureTimeEnd | Opcional: faixa de horário local de partida no formato HH:MM (aceita janelas noturnas, ex.: 22:00 até 06:00) |
+| airlines | Opcional: lista de companhias desejadas (ex.: `["GOL", "Azul"]`); vazio aceita todas |
 | intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos |
 | maxDetailsPerCycle | Quantidade máxima de combinações confirmadas, padrão 3 |
 | requestBudget | Limite total de tentativas locais, padrão 240 |
@@ -124,12 +129,12 @@ O workflow GitHub Actions executa testes e demonstração em Linux e Windows com
 
 ## Limitações conhecidas
 
-- Apenas ida, um adulto e moeda BRL.
+- Preços cotados em BRL; em viagens de ida e volta, os detalhes do voo mostram o trecho de ida e a data de volta com o preço total cotado de ida e volta.
 - Preços dependem da cobertura e disponibilidade do provedor; bagagens podem ter custo adicional.
 - Há possibilidade de alerta duplicado se o processo cair entre envio e gravação.
-- Histórico em arquivos locais, sem rotação, banco de dados ou painel web.
+- Histórico em arquivos locais, sem rotação ou banco de dados.
 - Falhas são tentadas no próximo ciclo; não há fila durável de mensagens.
-- O horário de partida é interpretado como UTC−03 para esta rota brasileira.
+- O horário de partida é interpretado no fuso horário configurado em `timezone` (`config.json`).
 - O projeto não realiza compras ou reservas.
 
 ## Credenciais
@@ -144,24 +149,51 @@ O workflow GitHub Actions executa testes e demonstração em Linux e Windows com
 
 ## Painel local
 
-Execute `npm run dashboard` e abra http://127.0.0.1:3210. O painel mostra histórico, menor preço diário, filtros por destino/data/preço, contador de API e presença do processo. Para apresentar sem dados pessoais, use `npm run dashboard:demo` (mesma porta; encerre o outro painel antes). Dados fictícios são identificados. O painel é somente leitura, não exige .env, não consome API e pode rodar junto do monitor. Clique em Atualizar dados para reler os arquivos. A tabela mostra até 100 registros; o gráfico considera as últimas 5.000 cotações válidas. Processo presente não garante que a última consulta foi bem-sucedida. O servidor aceita somente conexões em 127.0.0.1 e não oferece acesso remoto ou autenticação.
+Execute `npm run dashboard` e abra http://127.0.0.1:3210. O painel mostra histórico, menor preço diário, filtros por destino/data/preço/escalas/horário/companhia, exportação em CSV das cotações filtradas, contador de API e presença do processo. Para apresentar sem dados pessoais, use `npm run dashboard:demo` (mesma porta; encerre o outro painel antes). Dados fictícios são identificados. A visualização não exige `.env` e não consome API até você acionar uma busca ou iniciar o monitor. Clique em Atualizar dados para reler os arquivos. A tabela mostra até 100 registros; o gráfico e o CSV consideram todas as cotações filtradas (até 5.000 válidas carregadas). Processo presente não garante que a última consulta foi bem-sucedida. O servidor aceita somente conexões em 127.0.0.1 e não oferece acesso remoto ou autenticação.
 
 ## Resultado dos ciclos e falhas de alerta
 
-O monitor grava `data/runtime.json` com fase atual, resultado do ?ltimo ciclo, consultas com erro, falhas de envio ou persist?ncia de alertas, alertas conclu?dos e pr?xima execu??o prevista. O painel mostra esses dados depois de Atualizar dados. Sem processo confirmado, n?o exibe uma pr?xima execu??o antiga. Vers?es anteriores ? grava??o de status aparecem sem resultado registrado at? a primeira execu??o da nova vers?o.
+O monitor grava `data/runtime.json` com fase atual, resultado do último ciclo, consultas com erro, falhas de envio ou persistência de alertas, alertas concluídos e próxima execução prevista. O painel mostra esses dados depois de Atualizar dados. Sem processo confirmado, não exibe uma próxima execução antiga. Versões anteriores à gravação de status aparecem sem resultado registrado até a primeira execução da nova versão.
 
-`--once` retorna c?digo 1 se consultas ou alertas falharem. O estado de deduplica??o em mem?ria s? avan?a depois da grava??o bem sucedida. Se o Telegram aceitar a mensagem e o disco falhar, a oferta poder? gerar uma repeti??o quando reaparecer. O contador de alertas conclu?dos exige envio aceito e grava??o; n?o comprova leitura nem entrega no celular. Falhas fatais ao salvar o pr?prio status podem deixar o painel com dados antigos.
+`--once` retorna código 1 se consultas ou alertas falharem. O estado de deduplicação em memória só avança depois da gravação bem-sucedida. Se o Telegram aceitar a mensagem e o disco falhar, a oferta poderá gerar uma repetição quando reaparecer. O contador de alertas concluídos exige envio aceito e gravação; não comprova leitura nem entrega no celular. Falhas fatais ao salvar o próprio status podem deixar o painel com dados antigos.
 
-## Opera??o local pelo painel
+## Operação local pelo painel
 
-A se??o Configurar busca local permite editar origem, at? dez destinos separados por v?rgula, datas, teto de pre?o opcional, intervalo, confirma??es e or?amento. Pare o monitor cont?nuo com Ctrl+C antes de salvar ou executar a busca manual. O monitor l? a configura??o ao iniciar; reinicie-o ap?s salvar. Buscar agora executa um ciclo com a configura??o salva, consome cota e pode enviar alertas; Atualizar dados s? rel? o hist?rico. O painel exibe a estimativa m?xima de consultas e solicita confirma??o antes da busca real. A execu??o manual continua no processo filho se a p?gina for fechada; n?o encerre o servidor durante a busca. A p?gina consulta o resultado a cada dois segundos enquanto aguarda.
+A seção Configurar busca local permite editar origem, até dez destinos, datas, teto de preço opcional, filtros de voo (máximo de escalas, faixa de horário de partida e companhias), intervalo, confirmações e orçamento. Também é possível **Iniciar monitor** e **Parar monitor** diretamente no cartão de status do painel (mantendo o terminal do painel aberto) e **Zerar contador local** nas configurações avançadas após conferir sua cota real no provedor. Se o monitor tiver sido iniciado fora do painel, encerre-o no terminal com Ctrl+C antes de salvar, zerar o contador ou executar uma busca manual. Buscar agora executa um ciclo com a configuração salva, consome cota e pode enviar alertas; Atualizar dados só relê o histórico. O painel exibe a estimativa máxima de consultas e solicita confirmação antes de buscas reais, do início do monitor e do reset do contador. A execução manual continua no processo filho se a página for fechada; não encerre o servidor durante a busca ou enquanto o monitor gerenciado estiver ativo. A página consulta o resultado a cada dois segundos enquanto aguarda.
 
-A API de escrita exige origem local, JSON e token ef?mero do painel. O modo demo n?o permite altera??es ou consultas reais. As credenciais continuam exclusivamente no .env e n?o s?o expostas pela API. A vers?o local deve permanecer em 127.0.0.1; uma implanta??o na AWS ainda precisa de autentica??o, HTTPS, persist?ncia e gerenciamento dos processos. Nenhum recurso AWS foi criado.
+A API de escrita exige origem local, JSON e token efêmero do painel. O modo demo não permite alterações ou consultas reais. As credenciais continuam exclusivamente no .env e não são expostas pela API. A versão local deve permanecer em 127.0.0.1; uma implantação na AWS ainda precisa de autenticação, HTTPS, persistência e gerenciamento dos processos. Nenhum recurso AWS foi criado.
 
-## Sele??o de cidades e aeroportos
+## Seleção de cidades e aeroportos
 
-No formul?rio, digite cidade, nome do aeroporto ou sigla IATA. As sugest?es mostram cidade, aeroporto, c?digo e pa?s. A origem aceita um aeroporto; os destinos s?o adicionados individualmente e podem ser removidos pelas etiquetas. Cidades amb?guas exigem escolher o aeroporto. A configura??o salva continua usando c?digos IATA, preservando compatibilidade com o bot. A busca ? local, ignora acentos e n?o consome API. O cat?logo inclui 4.571 aeroportos m?dios e grandes; a presen?a no cat?logo n?o garante oferta de voos. Fonte e condi??es est?o em web/AIRPORTS-SOURCE.md.
+No formulário, digite cidade, nome do aeroporto ou sigla IATA. As sugestões mostram cidade, aeroporto, código e país. A origem aceita um aeroporto; os destinos são adicionados individualmente e podem ser removidos pelas etiquetas. Cidades ambíguas exigem escolher o aeroporto. A configuração salva continua usando códigos IATA, preservando compatibilidade com o bot. A busca é local, ignora acentos e não consome API. O catálogo inclui 4.571 aeroportos médios e grandes; a presença no catálogo não garante oferta de voos. Fonte e condições estão em web/AIRPORTS-SOURCE.md.
 
 ## Grupos de aeroportos no destino
 
-O destino oferece grupos expl?citos: SAO (GRU, CGH, VCP) e RIO (GIG, SDU). Selecionar um grupo substitui os aeroportos individuais j? selecionados que ele cont?m, sem duplicar consultas. A etiqueta mostra os membros; VCP ? identificado como Campinas. A sele??o visual fica em destinationSelection; destinations armazena os aeroportos reais usados pela API. O or?amento considera a lista expandida. N?o agrupamos automaticamente por dist?ncia, pois proximidade n?o garante equival?ncia de acesso. Nesta vers?o a origem continua sendo um aeroporto individual.
+O destino oferece grupos explícitos: SAO (GRU, CGH, VCP) e RIO (GIG, SDU). Selecionar um grupo substitui os aeroportos individuais já selecionados que ele contém, sem duplicar consultas. A etiqueta mostra os membros; VCP é identificado como Campinas. A seleção visual fica em destinationSelection; destinations armazena os aeroportos reais usados pela API. O orçamento considera a lista expandida. Não agrupamos automaticamente por distância, pois proximidade não garante equivalência de acesso. Nesta versão a origem continua sendo um aeroporto individual.
+
+## Executar com Docker
+
+O projeto inclui `Dockerfile`, `.dockerignore` e `docker-compose.yml` baseados em `node:22-alpine` com hardening de container (`USER node`, filesystem raiz `read_only`, `cap_drop: ALL`, `no-new-privileges`, `init: true`, limite de memória/PIDs, rotação de logs e `HEALTHCHECK` em `/health`) e persistência local via volumes (`./config.json` e `./data`).
+
+1. Garanta que `.env` (com `SERPAPI_API_KEY`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`) e `config.json` existam na raiz do projeto.
+2. Suba o painel local (porta vinculada apenas em `127.0.0.1:3210` no host):
+
+```sh
+npm run docker:up
+# ou: docker compose up -d --build
+```
+
+Abra http://127.0.0.1:3210 para editar a configuração, executar buscas manuais ou iniciar/parar o monitor contínuo pela própria interface.
+
+Atalhos e perfis disponíveis:
+
+| Comando | Finalidade |
+| --- | --- |
+| `npm run docker:up` | Constrói e sobe o painel em segundo plano (`127.0.0.1:3210`) |
+| `npm run docker:demo` | Sobe o painel em modo demonstração sem `.env` nem volumes |
+| `npm run docker:doctor` | Executa o diagnóstico local dentro do container |
+| `npm run docker:logs` | Acompanha os logs dos containers |
+| `npm run docker:down` | Encerra e remove os containers (mantém `./data` e `./config.json`) |
+| `docker compose --profile monitor up -d --build monitor` | Roda apenas o monitor contínuo headless em segundo plano |
+
+Não execute o monitor dedicado (`--profile monitor`) e o monitor iniciado pelo painel ao mesmo tempo — ambos compartilham a trava em `./data/monitor.lock`. O workflow GitHub Actions também valida o `docker-compose.yml`, constrói a imagem e executa um smoke test em container endurecido (`--read-only --cap-drop ALL`).

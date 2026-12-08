@@ -15,7 +15,7 @@ test('registra dono, impede execução simultânea e libera ao encerrar', async 
     await release();
     const second = await acquireLock(path);
     await second();
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('não remove trava antiga vazia sem identificação', async () => {
@@ -25,5 +25,5 @@ test('não remove trava antiga vazia sem identificação', async () => {
     await writeFile(path, '');
     await assert.rejects(acquireLock(path), /sem identificação/);
     assert.equal(await readFile(path, 'utf8'), '');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

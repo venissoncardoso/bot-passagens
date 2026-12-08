@@ -18,15 +18,17 @@ async function fixture() {
 test('salva configuração validada sem campos extras e bloqueia monitor ativo',async()=>{
  const f=await fixture();
  try {const c=localControl(f.base);await c.save({...f.config,origin:'SSA',secret:'não salvar'});const saved=JSON.parse(await readFile(join(f.dir,'config.json')));assert.equal(saved.origin,'SSA');assert.equal(saved.secret,undefined);
+ await assert.rejects(readFile(join(f.dir,'config.tmp')),{code:'ENOENT'});
+ await assert.rejects(readFile(join(f.dir,'data','config.tmp')),{code:'ENOENT'});
  await assert.rejects(c.save({...f.config,destinations:['GRU','GRU']}));
  await writeFile(join(f.dir,'data/monitor.lock'),JSON.stringify({pid:process.pid}));
  await assert.rejects(c.save(f.config),/monitor ativo/);
- }finally{await rm(f.dir,{recursive:true,force:true});}
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
 test('busca manual impede duplicação e respeita orçamento sem rede',async()=>{
  const f=await fixture();let launched=0;const child=new EventEmitter();
  try{const c=localControl(f.base,()=>{launched++;return child;});await c.search();assert.equal(launched,1);await assert.rejects(c.search(),/andamento/);child.emit('exit',1);assert.equal((await c.get()).job.state,'error');await writeFile(join(f.dir,'data/usage.json'),'{"requests":240}');await assert.rejects(c.search(),/esgotado/);assert.equal(launched,1);}
- finally{await rm(f.dir,{recursive:true,force:true});}
+ finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
 test('API exige origem e token local e modo demo não permite mutações',async()=>{
  const f=await fixture();let saves=0;
@@ -37,7 +39,83 @@ test('API exige origem e token local e modo demo não permite mutações',async(
  assert.equal((await fetch(base+'/api/config',{method:'POST',headers,body:'{}'})).status,403);
  assert.equal((await fetch(base+'/api/config',{method:'POST',headers:{...headers,'X-Local-Token':control.token},body:'{}'})).status,200);assert.equal(saves,1);
  assert.equal((await fetch(base+'/api/config',{method:'POST',headers:{...headers,Origin:'https://example.com','X-Local-Token':control.token},body:'{}'})).status,403);
- }finally{await new Promise(resolve=>server.close(resolve));await rm(f.dir,{recursive:true,force:true});}
+ }finally{await new Promise(resolve=>server.close(resolve));await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
  const demo=dashboardServer({demonstration:true});await new Promise(resolve=>demo.listen(0,'127.0.0.1',resolve));
  try{assert.equal((await fetch(`http://127.0.0.1:${demo.address().port}/api/search`,{method:'POST'})).status,403);}finally{await new Promise(resolve=>demo.close(resolve));}
+});
+
+test('salva filtros de voo normalizados e rejeita filtros inválidos',async()=>{
+ const f=await fixture();
+ try{const c=localControl(f.base);
+ const {config}=await c.save({...f.config,tripType:'round_trip',roundTripDays:5,adults:3,maxStops:0,departureTimeStart:'07:00',departureTimeEnd:'19:00',airlines:[' GOL ','gol','Azul']});
+ assert.equal(config.tripType,'round_trip');assert.equal(config.roundTripDays,5);
+ assert.equal(config.adults,3);assert.equal(config.maxStops,0);assert.equal(config.departureTimeStart,'07:00');assert.equal(config.departureTimeEnd,'19:00');assert.deepEqual(config.airlines,['GOL','Azul']);
+ await assert.rejects(c.save({...f.config,tripType:'round_trip',roundTripDays:null}),/Duração/);
+ await assert.rejects(c.save({...f.config,adults:0}),/adultos/);
+ await assert.rejects(c.save({...f.config,adults:10}),/adultos/);
+ await assert.rejects(c.save({...f.config,maxStops:-2}),/escalas/);
+ await assert.rejects(c.save({...f.config,departureTimeStart:'99:00'}),/horário/);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+
+test('inicia e encerra monitor contínuo via IPC, bloqueia ações concorrentes e zera contador local',async()=>{
+ const f=await fixture();
+ const calls=[];let stopMessages=0;
+ try{
+  const child=Object.assign(new EventEmitter(),{pid:43210,connected:true,send(msg){if(msg==='stop'){stopMessages++;setImmediate(()=>child.emit('exit',0));}}});
+  const c=localControl(f.base,(cfg,args)=>{calls.push(args);return child;});
+  await mkdir(join(f.dir,'data'),{recursive:true});
+  await writeFile(join(f.dir,'data/usage.json'),JSON.stringify({requests:75}));
+  const started=await c.startMonitor();
+  assert.deepEqual(calls,[[]]);
+  assert.equal(started.monitor.managed,true);
+  assert.equal(started.monitor.state,'running');
+  await assert.rejects(c.startMonitor(),/execução/);
+  await assert.rejects(c.save(f.config),/Pare o monitor/);
+  await assert.rejects(c.search(),/Pare o monitor/);
+  await assert.rejects(c.resetUsage(),/Pare o monitor/);
+  const stopped=await c.stopMonitor();
+  assert.equal(stopMessages,1);
+  assert.equal(stopped.monitor.active,false);
+  assert.equal(stopped.monitor.state,'stopped');
+  const reset=await c.resetUsage();
+  assert.equal(reset.usage.requests,0);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage.json'),'utf8')).requests,0);
+  await writeFile(join(f.dir,'data/monitor.lock'),JSON.stringify({pid:process.pid}));
+  await assert.rejects(c.stopMonitor(),/fora do painel/);
+  await assert.rejects(c.resetUsage(),/monitor ativo/);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+
+test('rotas HTTP de monitor e reset exigem token local e ficam bloqueadas no modo demo',async()=>{
+ const f=await fixture();
+ const hits=[];
+ const controller={
+  get:async()=>({config:f.config}),
+  save:async()=>({ok:true}),
+  search:async()=>({job:{state:'running'}}),
+  startMonitor:async()=>{hits.push('start');return {monitor:{state:'running'}};},
+  stopMonitor:async()=>{hits.push('stop');return {monitor:{state:'stopped'}};},
+  resetUsage:async()=>{hits.push('reset');return {usage:{requests:0}};}
+ };
+ const server=dashboardServer({base:f.base,controller});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ try{
+  const base=`http://127.0.0.1:${server.address().port}`;
+  const {token}=await(await fetch(base+'/api/control')).json();
+  const headers={'Content-Type':'application/json','Origin':base,'X-Local-Token':token};
+  assert.equal((await fetch(base+'/api/monitor/start',{method:'POST',headers:{'Content-Type':'application/json','Origin':base},body:'{}'})).status,403);
+  assert.equal((await fetch(base+'/api/monitor/start',{method:'POST',headers,body:'{}'})).status,202);
+  assert.equal((await fetch(base+'/api/monitor/stop',{method:'POST',headers,body:'{}'})).status,200);
+  assert.equal((await fetch(base+'/api/usage/reset',{method:'POST',headers,body:'{}'})).status,200);
+  assert.deepEqual(hits,['start','stop','reset']);
+ }finally{await new Promise(resolve=>server.close(resolve));await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+ const demo=dashboardServer({demonstration:true});
+ await new Promise(resolve=>demo.listen(0,'127.0.0.1',resolve));
+ try{
+  const base=`http://127.0.0.1:${demo.address().port}`;
+  for(const path of ['/api/monitor/start','/api/monitor/stop','/api/usage/reset']){
+   assert.equal((await fetch(base+path,{method:'POST'})).status,403);
+  }
+ }finally{await new Promise(resolve=>demo.close(resolve));}
 });

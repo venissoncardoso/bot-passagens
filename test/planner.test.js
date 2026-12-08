@@ -26,3 +26,18 @@ test('reserva consultas antes do envio e bloqueia acima do orçamento', async ()
 test('falha ao persistir reserva impede prosseguir', async () => {
   await assert.rejects(reserveUsage({ requests: 0 }, 240, async () => { throw new Error('disco'); }), /disco/);
 });
+
+test('candidatos de ida e volta preservam return_date da API ou calculam pela duração', () => {
+  const result = candidates(
+    [{ outbound_date: '2026-12-01', return_date: '2026-12-08', price: 1200 }, { outbound_date: '2026-12-02', price: 1100 }],
+    'GRU',
+    ['2026-12-01', '2026-12-02'],
+    1500,
+    7
+  );
+  assert.deepEqual(result, [
+    { day: '2026-12-01', returnDate: '2026-12-08', destination: 'GRU', price: 1200 },
+    { day: '2026-12-02', returnDate: '2026-12-09', destination: 'GRU', price: 1100 }
+  ]);
+  assert.deepEqual(prioritize(result, 1), [{ day: '2026-12-02', returnDate: '2026-12-09', destination: 'GRU', price: 1100 }]);
+});

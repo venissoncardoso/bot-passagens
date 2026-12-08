@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, validate, normalize, message } from './core.js';
+import { dates, validate, normalize, message, isFutureDeparture, matchesFilters, filterSummary } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -47,7 +47,12 @@ if (demo) {
     const abort = new AbortController();
     process.once('SIGINT', () => abort.abort());
     process.once('SIGTERM', () => abort.abort());
-    console.log(`Monitor SerpApi com calendário: ${config.origin} → ${config.destinations.join(', ')} até ${config.endDate}; ${config.maxPrice === null ? 'qualquer preço' : 'limite R$ ' + config.maxPrice}.`);
+    process.on('message', msg => { if (msg === 'stop') abort.abort(); });
+    const filters = filterSummary(config);
+    const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
+    const tripLabel = isRoundTrip ? `ida e volta (${config.roundTripDays} ${config.roundTripDays === 1 ? 'dia' : 'dias'})` : 'só de ida';
+    const passengers = `${config.adults} ${config.adults === 1 ? 'adulto' : 'adultos'}`;
+    console.log(`Monitor SerpApi com calendário (${tripLabel}): ${config.origin} ${isRoundTrip ? '⇄' : '→'} ${config.destinations.join(', ')} até ${config.endDate} (${passengers}); ${config.maxPrice === null ? 'qualquer preço' : 'limite R$ ' + config.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
     if (testAlert) console.log('TESTE: qualquer preço, no máximo uma mensagem, sem alterar os alertas normais.');
     while (!abort.signal.aborted) {
       const days = dates(config);
@@ -63,32 +68,35 @@ if (demo) {
         if (abort.signal.aborted) break;
         try {
           const prices = await search.calendar(config, destination, days[0], days.at(-1));
-          await appendFile(new URL('data/calendar.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), destination, prices }) + '\n');
-          eligible.push(...candidates(prices, destination, days, priceLimit));
+          await appendFile(new URL('data/calendar.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), destination, tripType: config.tripType ?? 'one_way', ...(isRoundTrip ? { roundTripDays: config.roundTripDays } : {}), prices }) + '\n');
+          eligible.push(...candidates(prices, destination, days, priceLimit, isRoundTrip ? config.roundTripDays : null));
         } catch { failures++; console.error(`Falha no calendário ${destination}; confira conexão, chave, cota e limite local.`); }
       }
       const selected = prioritize(eligible, testAlert ? 1 : (config.maxDetailsPerCycle ?? 3));
       console.log(`Calendário: ${eligible.length} combinações elegíveis; ${selected.length} selecionadas para confirmação (menores preços).`);
-      for (const { day, destination } of selected) {
+      for (const { day, destination, returnDate } of selected) {
         if (abort.signal.aborted) break;
         try {
-          const offers = await search(config, destination, day);
+          const offers = await search(config, destination, day, returnDate ?? null);
           for (const raw of offers) {
             const offer = normalize(raw);
-            if (!offer || offer.origin !== config.origin || !config.destinations.includes(offer.destination) || offer.departure.slice(0, 10) !== day || new Date(offer.departure + '-03:00') <= new Date()) continue;
-            await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), environment: 'serpapi', ...offer }) + '\n');
-            if (offer.price > priceLimit) continue;
+            if (!offer || offer.origin !== config.origin || !config.destinations.includes(offer.destination) || offer.departure.slice(0, 10) !== day || !isFutureDeparture(offer.departure, config.timezone)) continue;
+            await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), environment: 'serpapi', tripType: config.tripType ?? 'one_way', ...(returnDate ? { returnDate } : {}), adults: config.adults, ...offer }) + '\n');
+            if (offer.price > priceLimit || (!testAlert && !matchesFilters(offer, config))) continue;
             found++;
+            const quoted = { ...offer, adults: config.adults, ...(returnDate ? { returnDate } : {}) };
             if (testAlert) {
               try {
-                await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(offer));
+                await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted));
                 testSent = true; alertsSent++;
                 console.log(`Teste aceito pelo Telegram: R$ ${offer.price.toFixed(2)}. Confira a conversa com o bot.`);
               } catch { alertFailures++; console.error('Falha no envio do teste ao Telegram.'); }
               break;
             }
-            const text = message(offer);
-            const key = `serpapi:link-v1:${offer.key}`;
+            const text = message(quoted);
+            const key = returnDate
+              ? `serpapi:link-v1:rt:${returnDate}:a${config.adults}:${offer.key}`
+              : config.adults === 1 ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:a${config.adults}:${offer.key}`;
             for (const [name, send] of Object.entries(available)) {
               try {
                 const sent = await deliverAlert({ state, key, channel: name, price: offer.price, text, send, persist: save });
@@ -96,7 +104,7 @@ if (demo) {
               } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
             }
           }
-        } catch { failures++; console.error(`Falha na consulta ${day} AJU → ${destination}; será tentada no próximo ciclo.`); }
+        } catch { failures++; console.error(`Falha na consulta ${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${config.origin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
       }
       const once = testAlert || process.argv.includes('--once');
@@ -113,6 +121,7 @@ if (demo) {
     runtime = { ...runtime, phase: runtime.phase === 'error' ? 'error' : 'stopped', nextRunAt: null };
     try { await saveRuntime(); } catch { console.error('Falha ao salvar status do monitor.'); process.exitCode = 1; }
     await release();
+    if (process.connected) process.disconnect();
   }
   }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dates, validate, normalize, shouldAlert } from '../src/core.js';
+import { dates, validate, normalize, shouldAlert, isFutureDeparture, matchesFilters, filterSummary } from '../src/core.js';
 const config = { origin: 'AJU', destinations: ['GRU', 'CGH', 'VCP'], startDate: '2026-11-21', endDate: '2026-12-08', timezone: 'America/Fortaleza', adults: 1, maxPrice: 800, intervalMinutes: 360 };
 test('inclui as 18 datas e o último dia', () => {
   const result = dates(config, new Date('2026-11-21T15:00:00Z'));
@@ -42,4 +42,80 @@ test('permite teto nulo e gera link sem credenciais para a rota e data', async (
  assert.ok(message(o).includes(url.href));
  const original='https://www.google.com/travel/flights?tfs=example&curr=BRL';
  assert.equal(flightLink({ ...o, searchUrl: original }), original);
+});
+
+test('verifica horário futuro de partida no fuso configurado, incluindo meia-noite', () => {
+  // 2026-12-01T14:00:00Z = 10:00 em America/Manaus (UTC-4), 11:00 em America/Fortaleza (UTC-3), 14:00 em Europe/Lisbon (UTC+0)
+  const ref = new Date('2026-12-01T14:00:00Z');
+  assert.equal(isFutureDeparture('2026-12-01T10:01', 'America/Manaus', ref), true);
+  assert.equal(isFutureDeparture('2026-12-01T10:00', 'America/Manaus', ref), false);
+  assert.equal(isFutureDeparture('2026-12-01T10:30', 'America/Fortaleza', ref), false);
+  assert.equal(isFutureDeparture('2026-12-01T14:05', 'Europe/Lisbon', ref), true);
+  // Meia-noite exata em America/Fortaleza: 2026-12-02T03:00:00Z = 2026-12-02T00:00:00
+  const midnight = new Date('2026-12-02T03:00:00Z');
+  assert.equal(isFutureDeparture('2026-12-02T00:01', 'America/Fortaleza', midnight), true);
+  assert.equal(isFutureDeparture('2026-12-02T00:00', 'America/Fortaleza', midnight), false);
+});
+
+test('valida e aplica filtros de escalas, faixa de horário e companhias', () => {
+  validate({ ...config, maxStops: 0, departureTimeStart: '06:00', departureTimeEnd: '18:30', airlines: ['GOL', 'Azul'] });
+  assert.throws(() => validate({ ...config, maxStops: -1 }), /escalas/);
+  assert.throws(() => validate({ ...config, departureTimeStart: '25:00' }), /horário/);
+  assert.throws(() => validate({ ...config, departureTimeEnd: '8:00' }), /horário/);
+  assert.throws(() => validate({ ...config, airlines: [''] }), /companhias/);
+  assert.throws(() => validate({ ...config, airlines: Array(11).fill('GOL') }), /companhias/);
+
+  const directMorningGol = { stops: 0, departure: '2026-12-01T09:30', carrier: 'GOL' };
+  const oneStopNightAzul = { stops: 1, departure: '2026-12-01T23:15', carrier: 'Azul Linhas Aéreas' };
+  const twoStopDawnLatam = { stops: 2, departure: '2026-12-01T04:45', carrier: 'LATAM' };
+
+  assert.equal(matchesFilters(directMorningGol, { maxStops: 0 }), true);
+  assert.equal(matchesFilters(oneStopNightAzul, { maxStops: 0 }), false);
+  assert.equal(matchesFilters(oneStopNightAzul, { maxStops: 1 }), true);
+
+  assert.equal(matchesFilters(directMorningGol, { departureTimeStart: '08:00', departureTimeEnd: '12:00' }), true);
+  assert.equal(matchesFilters(oneStopNightAzul, { departureTimeStart: '08:00', departureTimeEnd: '12:00' }), false);
+  // Faixa noturna atravessando a meia-noite (22:00–06:00)
+  assert.equal(matchesFilters(oneStopNightAzul, { departureTimeStart: '22:00', departureTimeEnd: '06:00' }), true);
+  assert.equal(matchesFilters(twoStopDawnLatam, { departureTimeStart: '22:00', departureTimeEnd: '06:00' }), true);
+  assert.equal(matchesFilters(directMorningGol, { departureTimeStart: '22:00', departureTimeEnd: '06:00' }), false);
+  // Limite único
+  assert.equal(matchesFilters(directMorningGol, { departureTimeStart: '10:00' }), false);
+  assert.equal(matchesFilters(directMorningGol, { departureTimeEnd: '09:30' }), true);
+
+  assert.equal(matchesFilters(oneStopNightAzul, { airlines: ['azul'] }), true);
+  assert.equal(matchesFilters(twoStopDawnLatam, { airlines: ['GOL', 'Azul'] }), false);
+  assert.equal(filterSummary({ maxStops: 0, departureTimeStart: '06:00', departureTimeEnd: '18:00', airlines: ['GOL'] }), 'somente voo direto · saída 06:00–18:00 · companhias: GOL');
+});
+
+test('suporta de 1 a 9 adultos na validação, link e mensagem', async () => {
+  const { flightLink, message } = await import('../src/core.js');
+  validate({ ...config, adults: 1 });
+  validate({ ...config, adults: 9 });
+  assert.throws(() => validate({ ...config, adults: 0 }), /1 e 9 adultos/);
+  assert.throws(() => validate({ ...config, adults: 10 }), /1 e 9 adultos/);
+  assert.throws(() => validate({ ...config, adults: 2.5 }), /1 e 9 adultos/);
+  const o = { origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T13:00', price: 2100, carrier: 'GOL', stops: 0, adults: 3 };
+  const url = new URL(flightLink(o));
+  assert.match(url.searchParams.get('q'), /for 3 adults/);
+  const text = message(o);
+  assert.match(text, /R\$ 2100\.00 para 3 adultos \(total cotado; ~R\$ 700\.00 por adulto\)/);
+  assert.ok(text.includes(url.href));
+});
+
+test('valida ida e volta, calcula retorno e formata link e mensagem', async () => {
+  const { addDays, flightLink, message } = await import('../src/core.js');
+  assert.equal(addDays('2026-12-28', 7), '2027-01-04');
+  validate({ ...config, tripType: 'round_trip', roundTripDays: 7 });
+  assert.throws(() => validate({ ...config, tripType: 'multi_city' }), /Tipo de viagem/);
+  assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: null }), /Duração/);
+  assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: 0 }), /Duração/);
+  assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: 91 }), /Duração/);
+  const o = { origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T12:45', returnDate: '2026-12-08', price: 1450, carrier: 'GOL', stops: 0, adults: 2 };
+  const url = new URL(flightLink(o));
+  assert.match(url.searchParams.get('q'), /Round trip flights from AJU to GRU on 2026-12-01 returning 2026-12-08 for 2 adults/);
+  const text = message(o);
+  assert.match(text, /Passagem ida e volta: AJU ⇄ GRU/);
+  assert.match(text, /Volta: 2026-12-08/);
+  assert.ok(text.includes(url.href));
 });

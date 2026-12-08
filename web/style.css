@@ -6,13 +6,15 @@
 
 .airport-destination{flex:2;min-width:260px}.airport-destination label{margin-bottom:10px}.airport-destination small{color:#697f90;display:block;margin-top:8px}#selected-destinations{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.airport-chip{font-size:.85rem;line-height:1.5;background:#e5f4f0;color:#12685e;text-align:left;white-space:normal;padding:8px 12px}
 
-#search-config input{width:100%;min-width:0}
+#search-config input,#search-config select{width:100%;min-width:0}
 .airport-destination{min-width:0}
 #selected-destinations:empty{display:none}
 
 #search-config{display:grid;gap:24px;margin-top:24px}
+.trip-mode{display:grid;grid-template-columns:repeat(2,minmax(0,260px));gap:20px;align-items:end}
+#round-trip-days-wrap[hidden]{display:none}
 .trip-route{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
-.trip-route label,.trip-dates label,.advanced-fields label{min-width:0;font-size:.95rem}
+.trip-mode label,.trip-route label,.trip-dates label,.trip-filters label,.advanced-fields label{min-width:0;font-size:.95rem}
 .trip-destination{min-width:0}
 .destination-entry{display:flex;gap:8px;align-items:stretch}
 .destination-entry input{flex:1;min-width:0}
@@ -21,13 +23,15 @@
 .field-caption{display:block;font-size:.9rem;font-weight:600;color:#36566a}
 .trip-selected small{display:block;margin-top:10px;color:#697f90;font-size:.85rem;line-height:1.5}
 .trip-selected #selected-destinations{margin-top:10px}
-.trip-dates,.advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.trip-dates,.trip-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .advanced-options{border-top:1px solid #e2ebef;border-bottom:1px solid #e2ebef;padding:18px 0}
 .advanced-options summary{cursor:pointer;font-size:.95rem;font-weight:600;color:#36566a}
 .advanced-options[open] .advanced-fields{margin:18px 0 6px}
 #search-config .control-actions{margin-top:0;padding-top:2px}
-@media(max-width:700px){.trip-route{grid-template-columns:1fr}.trip-dates{grid-template-columns:1fr 1fr}.trip-dates>label:last-child{grid-column:1/-1}.advanced-fields{grid-template-columns:1fr}}
-@media(max-width:420px){.trip-dates{grid-template-columns:1fr}.trip-dates>label:last-child{grid-column:auto}.destination-entry{flex-wrap:wrap}.destination-entry input{flex-basis:100%}}
+@media(max-width:900px){.trip-dates,.trip-filters{grid-template-columns:1fr 1fr}}
+@media(max-width:700px){.trip-mode,.trip-route{grid-template-columns:1fr}.advanced-fields{grid-template-columns:1fr}}
+@media(max-width:420px){.trip-dates,.trip-filters{grid-template-columns:1fr}.destination-entry{flex-wrap:wrap}.destination-entry input{flex-basis:100%}}
 
 .airport-input-wrap{position:relative}.airport-suggestions{position:absolute;top:100%;left:0;right:0;z-index:30;margin-top:6px;background:#fff;border:1px solid #c4d8df;border-radius:10px;box-shadow:0 12px 30px #16384b26;max-height:300px;overflow-y:auto}.airport-suggestions[hidden]{display:none}.airport-suggestions button{display:block;width:100%;background:white;color:#17394b;text-align:left;border-radius:0;padding:13px 15px;border-bottom:1px solid #eef3f5}.airport-suggestions button:hover,.airport-suggestions button[aria-selected=true]{background:#e6f5f1}.airport-suggestions strong{display:block;font-size:.95rem}.airport-suggestions small{display:block;font-size:.85rem;color:#657e8c;line-height:1.5;margin-top:4px}.airport-suggestions p{padding:12px;font-size:.9rem;color:#657e8c}
 
@@ -49,3 +53,11 @@
 .selected-airport-note{font-size:.85rem;color:#6b6657;line-height:1.6;border-top:1px solid #e8eff1;margin:16px 0 0;padding-top:12px}
 .selection-empty{font-size:.95rem;line-height:1.6;color:#647f8f;margin:0;padding:12px 0}
 @media(max-width:480px){.trip-selected{padding:15px}.trip-selected #selected-destinations{grid-template-columns:1fr}.selection-heading{align-items:flex-start;flex-direction:column}.selected-airport-card{padding:14px}}
+.monitor-actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.monitor-actions button{background:#189b8d;color:white;font-weight:600;padding:10px 16px}
+.monitor-actions button.danger{background:#c5463b;color:white}
+.monitor-actions button[hidden]{display:none}
+.advanced-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px dashed #dce6ec}
+.advanced-footer .hint{margin:0;flex:1;min-width:220px}
+.table-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.table-actions button{padding:9px 14px;font-size:.85rem}
