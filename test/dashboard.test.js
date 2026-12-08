@@ -38,5 +38,7 @@ test('acesso LAN exige senha (Basic Auth), bloqueia hosts públicos e libera /he
   assert.equal(wrong.status,401);
   const ok=await req(port,'/',{Host:`192.168.0.10:${port}`,Authorization:'Basic '+Buffer.from('admin:segredo123').toString('base64')});
   assert.equal(ok.status,200);
+  const ts=await req(port,'/',{Host:`radar.tail1234.ts.net:${port}`,Authorization:'Basic '+Buffer.from('admin:segredo123').toString('base64')});
+  assert.equal(ts.status,200);
  }finally{await new Promise(resolve=>lan.close(resolve));}
 });

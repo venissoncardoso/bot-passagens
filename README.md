@@ -213,4 +213,8 @@ DASHBOARD_USER=admin
 DASHBOARD_PASSWORD=sua-senha-forte
 ```
 
-Recrie o container (`npm run docker:up`), libere a porta `3210` na rede privada do firewall e abra `http://<IP-DO-PC>:3210` no celular. O modo LAN recusa conexões externas se `DASHBOARD_PASSWORD` não estiver definida e aceita somente IPs privados (RFC 1918 / Tailscale / `.local`).
+Recrie o container (`npm run docker:up`), libere a porta `3210` na rede privada do firewall e abra `http://<IP-DO-PC>:3210` no celular. O modo LAN recusa conexões externas se `DASHBOARD_PASSWORD` não estiver definida e aceita somente IPs privados (RFC 1918 / Tailscale / `.local` / `.ts.net`).
+
+## Deploy 24/7 na AWS (EC2 + Tailscale)
+
+Para rodar o monitor e o painel 24 horas por dia sem manter o computador ligado, siga o guia passo a passo e o script de instalação automática em [deploy/aws/README.md](deploy/aws/README.md) (com [deploy/aws/setup-ec2.sh](deploy/aws/setup-ec2.sh)).

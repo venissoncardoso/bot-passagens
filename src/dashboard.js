@@ -54,7 +54,7 @@ function demo() {
   return { mode: 'demo', config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
 function isPrivateLanHost(host) {
-  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/i.test(host)) return true;
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.(?:local|ts\.net)$/i.test(host)) return true;
   const parts = host.split('.');
   if (parts.length !== 4 || parts.some(p => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return false;
   const [a, b] = parts.map(Number);
@@ -108,7 +108,8 @@ export function dashboardServer({ base = root, demonstration = false, controller
       };
       if (writeActions[path] && req.method === 'POST') {
         if (demonstration) { respond(403, { error: 'A demonstração não altera configurações nem executa buscas.' }); return; }
-        if (req.headers.origin !== 'http://' + req.headers.host || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
+        const validOrigin = req.headers.origin === 'http://' + req.headers.host || req.headers.origin === 'https://' + req.headers.host;
+        if (!validOrigin || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
         let body = '';
         for await (const chunk of req) { body += chunk; if (body.length > 50000) { respond(413, { error: 'Solicitação muito grande.' }); return; } }
         let input; try { input = JSON.parse(body); } catch { respond(400, { error: 'Configuração inválida.' }); return; }
