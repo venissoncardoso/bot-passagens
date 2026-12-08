@@ -116,7 +116,6 @@ async function loadRouteIntoForm(route) {
   field('tripType').value = route.tripType ?? 'one_way';
   syncTripType();
   field('adults').value = route.adults ?? 1;
-  field('airlines').value = Array.isArray(route.airlines) ? route.airlines.join(', ') : '';
   renderRouteTabs();
 }
 async function captureActiveRoute(strict = true) {
@@ -150,7 +149,7 @@ async function captureActiveRoute(strict = true) {
     maxStops: field('maxStops').value === '' ? null : Number(field('maxStops').value),
     departureTimeStart: field('departureTimeStart').value || null,
     departureTimeEnd: field('departureTimeEnd').value || null,
-    airlines: field('airlines').value.split(/[,;]/).map(s => s.trim()).filter(Boolean)
+    airlines: []
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
   routesDraft[activeRouteIndex] = next;

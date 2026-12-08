@@ -1,7 +1,6 @@
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
-const fold = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-const filterIds = ['route-filter','origin-filter','destination','departure','max','stops','time-start','time-end','carrier'];
+const filterIds = ['route-filter','origin-filter','destination','departure','max','stops','time-start','time-end'];
 let data;
 let filteredRecords = [];
 let refreshCount = 0;
@@ -38,12 +37,12 @@ function inTimeWindow(departure, start, end) {
 }
 function describeFilters(c) {
   const parts = [];
+  if (Number.isFinite(c.maxPrice) && c.maxPrice > 0) parts.push(`Alvo ${money(c.maxPrice)}`);
   if (c.maxStops === 0) parts.push('Direto');
   else if (Number.isInteger(c.maxStops) && c.maxStops > 0) parts.push(`Até ${c.maxStops} ${c.maxStops === 1 ? 'escala' : 'escalas'}`);
   if (c.departureTimeStart && c.departureTimeEnd) parts.push(`${c.departureTimeStart}–${c.departureTimeEnd}`);
   else if (c.departureTimeStart) parts.push(`A partir de ${c.departureTimeStart}`);
   else if (c.departureTimeEnd) parts.push(`Até ${c.departureTimeEnd}`);
-  if (Array.isArray(c.airlines) && c.airlines.length) parts.push(c.airlines.join(', '));
   return parts.join(' · ');
 }
 function cell(row, text) { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; }
@@ -53,16 +52,21 @@ function render() {
   const maxStops = $('stops').value;
   const timeStart = $('time-start').value;
   const timeEnd = $('time-end').value;
-  const carriers = $('carrier').value.split(/[,;]/).map(fold).filter(Boolean);
+  const rawTarget = $('max')?.value ?? '';
+  const overrideTarget = rawTarget !== '' && Number(rawTarget) > 0 ? Number(rawTarget) : null;
+  const routeTargets = new Map();
+  for (const r of (Array.isArray(data.config.routes) ? data.config.routes : [])) {
+    if (r?.id && Number.isFinite(r.maxPrice) && r.maxPrice > 0) routeTargets.set(r.id, r.maxPrice);
+  }
+  const fallbackTarget = Number.isFinite(data.config.maxPrice) && data.config.maxPrice > 0 ? data.config.maxPrice : null;
+  const targetFor = o => overrideTarget ?? routeTargets.get(o.routeId) ?? fallbackTarget;
   const records = data.records.filter(o =>
     (!routeFilter || o.routeId === routeFilter) &&
     (!originFilter || o.origin === originFilter) &&
     (!$('destination').value || o.destination === $('destination').value) &&
     (!$('departure').value || o.departure.slice(0,10) === $('departure').value) &&
-    (!$('max').value || o.price <= Number($('max').value)) &&
     (maxStops === '' || (Number.isInteger(o.stops) && o.stops <= Number(maxStops))) &&
-    inTimeWindow(o.departure, timeStart, timeEnd) &&
-    (!carriers.length || carriers.some(c => fold(o.carrier).includes(c)))
+    inTimeWindow(o.departure, timeStart, timeEnd)
   );
   filteredRecords = records;
   $('export-csv').disabled = !records.length;
@@ -76,19 +80,42 @@ function render() {
   $('lowest').textContent = records.length ? money(Math.min(...records.map(o => o.price))) : '—';
   const latest = records.reduce((max, o) => o.checkedAt > max ? o.checkedAt : max, '');
   $('latest').textContent = latest ? new Date(latest).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+  let inTargetCount = 0, aboveTargetCount = 0;
+  const distinctTargets = new Set();
+  for (const o of records) {
+    const t = targetFor(o);
+    if (t !== null) {
+      distinctTargets.add(t);
+      if (o.price <= t) inTargetCount++;
+      else aboveTargetCount++;
+    }
+  }
   $('rows').replaceChildren();
   for (const o of [...records].sort((a,b) => b.checkedAt.localeCompare(a.checkedAt)).slice(0,100)) {
     const row = document.createElement('tr');
-    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`); cell(row,o.carrier); cell(row,o.stops ?? '—'); cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price));
+    const target = targetFor(o);
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`); cell(row,o.carrier); cell(row,o.stops ?? '—');
+    const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price));
+    if (target !== null) {
+      const within = o.price <= target;
+      row.className = within ? 'offer-target' : 'offer-above';
+      const tag = document.createElement('span');
+      tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
+      tag.textContent = within ? `★ Até ${money(target)}` : `Acima (+${money(o.price - target)})`;
+      priceTd.append(tag);
+    }
     const a = document.createElement('a'); a.textContent='Ver voos'; a.target='_blank'; a.rel='noopener noreferrer';
     a.href=flightSearchUrl(o);
     cell(row,'').append(a); $('rows').append(row);
   }
-  $('table-count').textContent = `${records.length} REGISTROS`;
+  $('table-count').textContent = inTargetCount + aboveTargetCount > 0
+    ? `${records.length} REGISTROS · ${inTargetCount} NO ALVO · ${aboveTargetCount} ACIMA`
+    : `${records.length} REGISTROS`;
   if (!records.length) { const row=document.createElement('tr'); const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
-  draw(records);
+  const chartTarget = overrideTarget ?? (distinctTargets.size === 1 ? [...distinctTargets][0] : null);
+  draw(records, chartTarget);
 }
-function draw(records) {
+function draw(records, chartTarget = null) {
   const daily = new Map();
   for (const o of records) { const d = new Date(o.checkedAt).toLocaleDateString('sv-SE'); daily.set(d, Math.min(daily.get(d) ?? Infinity, o.price)); }
   const entries = [...daily].sort(([a],[b]) => a.localeCompare(b));
@@ -96,11 +123,25 @@ function draw(records) {
   if (!entries.length) { $('chart').textContent='O histórico aparecerá aqui após a primeira cotação.'; return; }
   const ns='http://www.w3.org/2000/svg'; const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox','0 0 1000 250'); svg.setAttribute('role','img'); svg.setAttribute('aria-label','Menor preço diário das cotações filtradas');
   function el(tag,attrs,text) {const e=document.createElementNS(ns,tag);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text)e.textContent=text;svg.append(e);return e;}
-  const min=Math.min(...entries.map(e=>e[1])),max=Math.max(...entries.map(e=>e[1])); const spread=Math.max(max-min,100);
+  const scaleValues = entries.map(e => e[1]);
+  if (chartTarget !== null) scaleValues.push(chartTarget);
+  const min=Math.min(...scaleValues),max=Math.max(...scaleValues); const spread=Math.max(max-min,100);
   for(let i=0;i<4;i++){const y=25+i*55;el('line',{x1:85,y1:y,x2:970,y2:y,stroke:'#e2ebef'});el('text',{x:0,y:y+5,fill:'#6b8293','font-size':14},money(min+spread-i*spread/3));}
+  if (chartTarget !== null) {
+    const ty = 190 - (chartTarget - min) * 165 / spread;
+    el('line',{x1:85,y1:ty,x2:970,y2:ty,stroke:'#087d73','stroke-width':2,'stroke-dasharray':'7 5'});
+    el('text',{x:965,y:Math.max(18,ty-6),fill:'#06665d','text-anchor':'end','font-size':13,'font-weight':'700'},`Preço-alvo: ${money(chartTarget)}`);
+  }
   const pts=entries.map((e,i)=>[85+(entries.length===1?440:i*885/(entries.length-1)),190-(e[1]-min)*165/spread]);
   el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#0c9488','stroke-width':3});
-  pts.forEach(([x,y],i)=>{const c=el('circle',{cx:x,cy:y,r:5,fill:'#0c9488'});const title=document.createElementNS(ns,'title');title.textContent=`${entries[i][0]}: ${money(entries[i][1])}`;c.append(title);});
+  pts.forEach(([x,y],i)=>{
+    const within = chartTarget !== null && entries[i][1] <= chartTarget;
+    const above = chartTarget !== null && entries[i][1] > chartTarget;
+    const c=el('circle',{cx:x,cy:y,r:within?6.5:(above?4.5:5),fill:within?'#067a6f':(above?'#7a95a6':'#0c9488'),...(within?{stroke:'#ffffff','stroke-width':2}:{})});
+    const title=document.createElementNS(ns,'title');
+    title.textContent=`${entries[i][0]}: ${money(entries[i][1])}${within?' (dentro do preço-alvo)':(above?' (acima do preço-alvo)':'')}`;
+    c.append(title);
+  });
   for(const i of new Set([0,Math.floor((entries.length-1)/2),entries.length-1]))el('text',{x:pts[i][0],y:235,fill:'#6b8293','text-anchor':'middle','font-size':14},entries[i][0].split('-').reverse().join('/'));
   $('chart').append(svg);
 }

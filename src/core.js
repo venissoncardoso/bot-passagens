@@ -219,16 +219,20 @@ export function shouldAlert(previous, price) { return previous === undefined || 
 export function message(o) {
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
   const roundTrip = Boolean(o.returnDate);
+  const hasTarget = Number.isFinite(o.targetPrice) && o.targetPrice > 0;
+  const inTarget = hasTarget && o.price <= o.targetPrice;
+  const targetBanner = inTarget ? `🔥 DENTRO DO PREÇO-ALVO (até R$ ${o.targetPrice.toFixed(2)})!\n` : '';
   const routeHeader = o.routeName ? `📌 ${o.routeName}\n` : '';
   const title = roundTrip
     ? `Passagem ida e volta: ${o.origin} ⇄ ${o.destination}`
     : `Passagem só de ida: ${o.origin} → ${o.destination}`;
-  const priceLine = adults === 1
+  const targetNote = hasTarget && !inTarget ? ` — acima do preço-alvo de R$ ${o.targetPrice.toFixed(2)}` : '';
+  const priceLine = (adults === 1
     ? `R$ ${o.price.toFixed(2)} por adulto (total cotado)`
-    : `R$ ${o.price.toFixed(2)} para ${adults} adultos (total cotado; ~R$ ${(o.price / adults).toFixed(2)} por adulto)`;
+    : `R$ ${o.price.toFixed(2)} para ${adults} adultos (total cotado; ~R$ ${(o.price / adults).toFixed(2)} por adulto)`) + targetNote;
   const returnLine = roundTrip ? `\nVolta: ${o.returnDate}` : '';
   const linkLabel = roundTrip
     ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
     : 'Consultar voos no Google Flights (mesma rota e data):';
-  return `${routeHeader}${title}\n${priceLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  return `${targetBanner}${routeHeader}${title}\n${priceLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

@@ -50,8 +50,8 @@ function demo() {
     const checkedAt = new Date(Date.now() - (6 - day) * 86400000).toISOString();
     records.push({ origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
   }
-  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: null, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
-  return { mode: 'demo', config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: null, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
+  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
+  return { mode: 'demo', config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
 export function dashboardServer({ base = root, demonstration = false, controller = localControl(base) } = {}) {
   const token = randomBytes(32).toString('hex');

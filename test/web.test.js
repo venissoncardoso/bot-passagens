@@ -25,10 +25,15 @@ test('atualização mostra carregamento, confirma leitura e restaura botão apó
   assert.equal(get('refresh').textContent,'Atualizar dados');
 });
 
-test('painel filtra cotações por escalas, horário e companhia e limpa filtros', async () => {
+test('painel filtra por escalas e horário e destaca ofertas pelo preço-alvo sem ocultar as que passam do valor', async () => {
   const elements = new Map();
-  const element = () => ({ textContent:'', value:'', disabled:false, listeners:{}, append(){}, after(){}, replaceChildren(){}, setAttribute(){}, addEventListener(event, fn){this.listeners[event]=fn;}, parentElement:{after(){}} });
-  const get = id => { if(!elements.has(id))elements.set(id,element()); return elements.get(id); };
+  const rows = [];
+  const element = tag => {
+    const el = { tag, textContent:'', className:'', value:'', disabled:false, children:[], listeners:{}, append(...args){this.children.push(...args);}, after(){}, replaceChildren(){this.children=[];}, setAttribute(){}, addEventListener(event, fn){this.listeners[event]=fn;}, parentElement:{after(){}} };
+    if (tag === 'tr') rows.push(el);
+    return el;
+  };
+  const get = id => { if(!elements.has(id))elements.set(id,element(id)); return elements.get(id); };
   const records = [
     { origin:'AJU', destination:'GRU', price:700, departure:'2026-12-01T08:30:00', checkedAt:'2026-11-27T10:00:00Z', carrier:'GOL', stops:0 },
     { origin:'AJU', destination:'CGH', price:820, departure:'2026-12-01T23:15:00', checkedAt:'2026-11-27T10:05:00Z', carrier:'LATAM', stops:1 },
@@ -37,12 +42,20 @@ test('painel filtra cotações por escalas, horário e companhia e limpa filtros
   const context = vm.createContext({
     document:{ getElementById: id => id === 'cycle-health' ? null : get(id), createElement:element, createElementNS:(_,tag)=>element(tag) },
     Intl, Date, URL, AbortSignal, Option:function(){},
-    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH','VCP'], endDate:'2026-12-08', intervalMinutes:720, maxStops:0, airlines:['GOL'] }, usage:{ requests:1, budget:240 } }) })
+    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH','VCP'], endDate:'2026-12-08', intervalMinutes:720, maxPrice:700, maxStops:0 }, usage:{ requests:1, budget:240 } }) })
   });
   vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(get('count').textContent, 3);
-  assert.match(get('route').textContent, /Direto · GOL/);
+  assert.match(get('route').textContent, /Alvo R\$\s*700,00 · Direto/);
+  assert.match(get('table-count').textContent, /3 REGISTROS · 2 NO ALVO · 1 ACIMA/);
+  assert.deepEqual(get('rows').children.map(r => r.className), ['offer-target', 'offer-above', 'offer-target']);
+
+  get('max').value = '650';
+  get('max').listeners.input();
+  assert.equal(get('count').textContent, 3);
+  assert.match(get('table-count').textContent, /3 REGISTROS · 1 NO ALVO · 2 ACIMA/);
+  assert.deepEqual(get('rows').children.map(r => r.className), ['offer-target', 'offer-above', 'offer-above']);
 
   get('stops').value = '0';
   get('stops').listeners.input();
@@ -54,15 +67,11 @@ test('painel filtra cotações por escalas, horário e companhia e limpa filtros
   get('time-end').listeners.input();
   assert.equal(get('count').textContent, 2);
 
-  get('carrier').value = 'azul';
-  get('carrier').listeners.input();
-  assert.equal(get('count').textContent, 1);
-
   get('clear').listeners.click();
   assert.equal(get('count').textContent, 3);
   assert.equal(get('stops').value, '');
   assert.equal(get('time-start').value, '');
-  assert.equal(get('carrier').value, '');
+  assert.equal(get('max').value, '');
 });
 
 test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas', async () => {
@@ -115,6 +124,11 @@ test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas
 
   get('max').value = '100';
   get('max').listeners.input();
+  assert.equal(get('export-csv').disabled, false);
+
+  get('stops').value = '0';
+  get('route-filter').value = 'rj-feriado';
+  get('route-filter').listeners.input();
   assert.equal(get('export-csv').disabled, true);
 });
 

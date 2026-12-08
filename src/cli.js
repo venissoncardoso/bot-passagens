@@ -63,7 +63,7 @@ if (demo) {
       const tripLabel = isRoundTrip ? `ida e volta (${route.roundTripDays ? `${tripDays} ${tripDays === 1 ? 'dia' : 'dias'}` : `${route.startDate} → ${route.endDate}`})` : 'só de ida';
       const passengers = `${route.adults} ${route.adults === 1 ? 'adulto' : 'adultos'}`;
       const prefix = hasCustomRoutes ? `[${route.name}${route.enabled ? '' : ' · pausada'}] ` : '';
-      console.log(`Monitor SerpApi com calendário ${prefix}(${tripLabel}): ${route.origins.join(', ')} ${isRoundTrip ? '⇄' : '→'} ${route.destinations.join(', ')} até ${route.endDate} (${passengers}); ${route.maxPrice === null ? 'qualquer preço' : 'limite R$ ' + route.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
+      console.log(`Monitor SerpApi com calendário ${prefix}(${tripLabel}): ${route.origins.join(', ')} ${isRoundTrip ? '⇄' : '→'} ${route.destinations.join(', ')} até ${route.endDate} (${passengers}); ${route.maxPrice === null ? 'sem preço-alvo' : 'preço-alvo R$ ' + route.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
     }
     if (testAlert) console.log('TESTE: qualquer preço, no máximo uma mensagem, sem alterar os alertas normais.');
     while (!abort.signal.aborted) {
@@ -98,7 +98,6 @@ if (demo) {
           if (abort.signal.aborted) break;
           const isRoundTrip = route.tripType === 'round_trip';
           const effectiveRoundTripDays = isRoundTrip ? (route.roundTripDays ?? diffDays(route.startDate, route.endDate)) : null;
-          const routeLimit = testAlert ? Infinity : (route.maxPrice ?? Infinity);
           for (const origin of route.origins) {
             if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
             for (const destination of route.destinations) {
@@ -107,7 +106,7 @@ if (demo) {
               try {
                 const prices = await search.calendar(route, destination, days[0], days.at(-1), origin);
                 await appendFile(new URL('data/calendar.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), routeId: route.id, routeName: route.name, origin, destination, tripType: route.tripType, ...(isRoundTrip ? { roundTripDays: effectiveRoundTripDays } : {}), prices }) + '\n');
-                eligible.push(...candidates(prices, destination, days, routeLimit, effectiveRoundTripDays, origin).map(item => ({ ...item, routeId: route.id, route })));
+                eligible.push(...candidates(prices, destination, days, Infinity, effectiveRoundTripDays, origin).map(item => ({ ...item, routeId: route.id, route })));
               } catch { failures++; console.error(`Falha no calendário ${showRouteHeader ? `[${route.name}] ` : ''}${origin} → ${destination}; confira conexão, chave, cota e limite local.`); }
             }
           }
@@ -117,7 +116,6 @@ if (demo) {
       }
       for (const { route, origin, day, destination, returnDate } of selected) {
         if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
-        const routeLimit = testAlert ? Infinity : (route.maxPrice ?? Infinity);
         const searchOrigin = origin ?? route.origin;
         try {
           const offers = await search(route, destination, day, returnDate ?? null, searchOrigin);
@@ -125,9 +123,9 @@ if (demo) {
             const offer = normalize(raw);
             if (!offer || offer.origin !== searchOrigin || offer.destination !== destination || offer.departure.slice(0, 10) !== day || !isFutureDeparture(offer.departure, route.timezone)) continue;
             await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
-            if (offer.price > routeLimit || (!testAlert && !matchesFilters(offer, route))) continue;
+            if (!testAlert && !matchesFilters(offer, route)) continue;
             found++;
-            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}) };
+            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}) };
             if (testAlert) {
               try {
                 await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted));

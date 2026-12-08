@@ -20,7 +20,8 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .trip-selected small{display:block;margin-top:10px;color:#697f90;font-size:.85rem;line-height:1.5}
 .trip-selected #selected-destinations{margin-top:10px}
 .advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.trip-dates,.trip-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+.trip-dates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+.trip-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
 .advanced-options{border-top:1px solid #e2ebef;border-bottom:1px solid #e2ebef;padding:18px 0}
 .advanced-options summary{cursor:pointer;font-size:.95rem;font-weight:600;color:#36566a}
 .advanced-options[open] .advanced-fields{margin:18px 0 6px}
@@ -80,4 +81,11 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .history-filters .filters{border-top:0;padding-top:16px}
 .filter-badge{font-size:.75rem;font-weight:700;background:#e4f4ef;color:#08766b;padding:3px 8px;border-radius:999px}
 .filter-badge[hidden],#panel-table[hidden],#panel-chart[hidden]{display:none}
+tr.offer-target{background:#eaf8f4}
+tr.offer-target td:first-child{box-shadow:inset 4px 0 0 #087d73}
+tr.offer-target td:nth-child(5){color:#05665d;font-size:.98rem}
+tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
+.price-badge{display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;font-size:.75rem;font-weight:700;vertical-align:middle}
+.price-badge.in-target{background:#087d73;color:#ffffff}
+.price-badge.above-target{background:#f0f4f7;color:#5a7182;font-weight:600}
 @media(max-width:700px){.route-meta{grid-template-columns:1fr}.route-tab{max-width:none}}

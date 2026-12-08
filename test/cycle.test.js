@@ -252,7 +252,7 @@ test('ciclo multi-rota consulta apenas rotas ativas, ignora pausadas e isola ale
       timezone: 'America/Fortaleza', intervalMinutes: 720, maxDetailsPerCycle: 5, requestBudget: 240,
       routes: [
         { id: 'sp-ferias', name: 'Férias SP', enabled: true, origin: 'AJU', destinations: ['GRU'], startDate: day, endDate: day, adults: 1, maxPrice: 900 },
-        { id: 'rj-feriado', name: 'Feriado RJ', enabled: true, origin: 'SSA', destinations: ['GIG'], tripType: 'round_trip', roundTripDays: 5, startDate: day, endDate: day, adults: 2, maxPrice: 2500 },
+        { id: 'rj-feriado', name: 'Feriado RJ', enabled: true, origin: 'SSA', destinations: ['GIG'], tripType: 'round_trip', roundTripDays: 5, startDate: day, endDate: day, adults: 2, maxPrice: 1500 },
         { id: 'bsb-pausada', name: 'Pausada', enabled: false, origin: 'REC', destinations: ['BSB'], startDate: day, endDate: day, adults: 1, maxPrice: null }
       ]
     }));
@@ -260,7 +260,9 @@ test('ciclo multi-rota consulta apenas rotas ativas, ignora pausadas e isola ale
       const url = new URL(input);
       if (url.hostname === 'api.telegram.org') {
         const body = JSON.parse(opts.body);
-        if (!body.text.startsWith('📌 ')) throw Error('Sem identificação da rota: ' + body.text);
+        if (!body.text.includes('📌 ')) throw Error('Sem identificação da rota: ' + body.text);
+        if (body.text.includes('Férias SP') && !body.text.startsWith('🔥 DENTRO DO PREÇO-ALVO (até R$ 900.00)!')) throw Error('Sem destaque de preço-alvo: ' + body.text);
+        if (body.text.includes('Feriado RJ') && !body.text.includes('acima do preço-alvo de R$ 1500.00')) throw Error('Oferta acima do alvo deveria ser alertada com aviso: ' + body.text);
         return { ok: true, json: async () => ({ ok: true }) };
       }
       if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
