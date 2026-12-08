@@ -8,9 +8,10 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 #search-config input,#search-config select{width:100%;min-width:0}
 
 #search-config{display:grid;gap:24px;margin-top:24px}
-.trip-mode{display:grid;grid-template-columns:minmax(0,260px);gap:20px;align-items:end}
-.trip-route{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
-.trip-mode label,.trip-route label,.trip-dates label,.trip-filters label,.advanced-fields label{min-width:0;font-size:.95rem}
+.trip-route-inputs{display:grid;grid-template-columns:minmax(160px,200px) 1fr 1fr;gap:20px;align-items:end}
+.trip-field-wrap{min-width:0}
+.trip-route-selected{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+.trip-route-inputs label,.trip-dates label,.trip-filters label,.advanced-fields label{min-width:0;font-size:.95rem}
 .trip-destination{min-width:0}
 .destination-entry{display:flex;gap:8px;align-items:stretch}
 .destination-entry input{flex:1;min-width:0}
@@ -27,8 +28,9 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .advanced-options[open] .advanced-fields{margin:18px 0 6px}
 #search-config .control-actions{margin-top:0;padding-top:2px}
 #search-config .field-note{margin:-14px 0 0}
+@media(max-width:960px){.trip-route-inputs{grid-template-columns:1fr 1fr}.trip-route-inputs>label:first-child{grid-column:1/-1;max-width:260px}}
 @media(max-width:900px){.trip-dates,.trip-filters{grid-template-columns:1fr 1fr}}
-@media(max-width:700px){.trip-mode,.trip-route{grid-template-columns:1fr}.advanced-fields{grid-template-columns:1fr}}
+@media(max-width:700px){.trip-route-inputs,.trip-route-selected{grid-template-columns:1fr}.trip-route-inputs>label:first-child{max-width:none}.advanced-fields{grid-template-columns:1fr}}
 @media(max-width:420px){.trip-dates,.trip-filters{grid-template-columns:1fr}.destination-entry{flex-wrap:wrap}.destination-entry input{flex-basis:100%}}
 
 .airport-input-wrap{position:relative}.airport-suggestions{position:absolute;top:100%;left:0;right:0;z-index:30;margin-top:6px;background:#fff;border:1px solid #c4d8df;border-radius:10px;box-shadow:0 12px 30px #16384b26;max-height:300px;overflow-y:auto}.airport-suggestions[hidden]{display:none}.airport-suggestions button{display:block;width:100%;background:white;color:#17394b;text-align:left;border-radius:0;padding:13px 15px;border-bottom:1px solid #eef3f5}.airport-suggestions button:hover,.airport-suggestions button[aria-selected=true]{background:#e6f5f1}.airport-suggestions strong{display:block;font-size:.95rem}.airport-suggestions small{display:block;font-size:.85rem;color:#657e8c;line-height:1.5;margin-top:4px}.airport-suggestions p{padding:12px;font-size:.9rem;color:#657e8c}
@@ -36,8 +38,7 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .trip-selected{background:#f7fafb;padding:20px;border-radius:12px}
 .selection-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 #origin-summary,#selection-summary{font-size:.85rem;color:#607c8b}
-.trip-airport-col{display:grid;gap:14px;min-width:0;align-content:start}
-.trip-airport-col .trip-selected{padding:16px}
+.trip-route-selected .trip-selected{padding:16px}
 .trip-selected #selected-origins,.trip-selected #selected-destinations{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:0}
 .selected-airport-card{background:#fff;border:1px solid #cfe1e3;border-left:4px solid #138c80;border-radius:10px;padding:18px;min-width:0}
 .selected-airport-heading{display:flex;align-items:center;gap:10px}
