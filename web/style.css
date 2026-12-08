@@ -24,10 +24,12 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .advanced-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
 .trip-dates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
 .trip-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.advanced-options{border-top:1px solid #e2ebef;border-bottom:1px solid #e2ebef;padding:18px 0}
+.advanced-options{border-top:1px solid #e2ebef;padding:18px 0 0}
 .advanced-options summary{cursor:pointer;font-size:.95rem;font-weight:600;color:#36566a}
 .advanced-options[open] .advanced-fields{margin:18px 0 6px}
 #search-config .control-actions{margin-top:0;padding-top:2px}
+.control-feedback{display:grid;gap:6px;margin-top:-10px}
+.control-feedback p{margin:0}
 #search-config .field-note{margin:-14px 0 0}
 @media(max-width:960px){.trip-route-inputs{grid-template-columns:1fr 1fr}.trip-route-inputs>label:first-child{grid-column:1/-1;max-width:260px}}
 @media(max-width:900px){.trip-dates,.trip-filters{grid-template-columns:1fr 1fr}}
