@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
 const fold = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-const filterIds = ['destination','departure','max','stops','time-start','time-end','carrier'];
+const filterIds = ['route-filter','origin-filter','destination','departure','max','stops','time-start','time-end','carrier'];
 let data;
 let filteredRecords = [];
 let refreshCount = 0;
@@ -23,9 +23,9 @@ function csvCell(value) {
   return /[",\n\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
 }
 function buildCsv(records) {
-  const header = ['origem','destino','tipo_viagem','partida','volta','companhia','escalas','adultos','preco_brl','consultado_em','link_google_flights'];
+  const header = ['origem','destino','rota','tipo_viagem','partida','volta','companhia','escalas','adultos','preco_brl','consultado_em','link_google_flights'];
   const rows = [...records].sort((a,b) => b.checkedAt.localeCompare(a.checkedAt)).map(o => [
-    o.origin, o.destination, o.returnDate ? 'ida_e_volta' : 'so_de_ida', o.departure.replace('T',' '), o.returnDate ?? '', o.carrier, o.stops ?? '', o.adults ?? 1, o.price.toFixed(2), o.checkedAt, flightSearchUrl(o)
+    o.origin, o.destination, o.routeName ?? o.routeId ?? '', o.returnDate ? 'ida_e_volta' : 'so_de_ida', o.departure.replace('T',' '), o.returnDate ?? '', o.carrier, o.stops ?? '', o.adults ?? 1, o.price.toFixed(2), o.checkedAt, flightSearchUrl(o)
   ].map(csvCell).join(','));
   return '\uFEFF' + [header.join(','), ...rows].join('\r\n') + '\r\n';
 }
@@ -48,11 +48,15 @@ function describeFilters(c) {
 }
 function cell(row, text) { const td = document.createElement('td'); td.textContent = text; row.append(td); return td; }
 function render() {
+  const routeFilter = $('route-filter').value;
+  const originFilter = $('origin-filter').value;
   const maxStops = $('stops').value;
   const timeStart = $('time-start').value;
   const timeEnd = $('time-end').value;
   const carriers = $('carrier').value.split(/[,;]/).map(fold).filter(Boolean);
   const records = data.records.filter(o =>
+    (!routeFilter || o.routeId === routeFilter) &&
+    (!originFilter || o.origin === originFilter) &&
     (!$('destination').value || o.destination === $('destination').value) &&
     (!$('departure').value || o.departure.slice(0,10) === $('departure').value) &&
     (!$('max').value || o.price <= Number($('max').value)) &&
@@ -62,6 +66,12 @@ function render() {
   );
   filteredRecords = records;
   $('export-csv').disabled = !records.length;
+  const activeCount = filterIds.filter(id => $(id).value !== '').length;
+  const badge = $('active-filters-badge');
+  if (badge) {
+    badge.hidden = activeCount === 0;
+    badge.textContent = activeCount ? `${activeCount} ${activeCount === 1 ? 'ativo' : 'ativos'}` : '';
+  }
   $('count').textContent = records.length;
   $('lowest').textContent = records.length ? money(Math.min(...records.map(o => o.price))) : '—';
   const latest = records.reduce((max, o) => o.checkedAt > max ? o.checkedAt : max, '');
@@ -108,13 +118,43 @@ async function load() {
     const when = value => value ? new Date(value).toLocaleString('pt-BR') : 'Sem previsão';
     const resultLabels = { success: 'Concluído', error: 'Com falhas', interrupted: 'Interrompido' };
     health.textContent = cycle ? `Último ciclo: ${when(cycle.finishedAt)} · ${resultLabels[cycle.result] ?? 'Desconhecido'} · Consultas com erro: ${cycle.queryFailures} · Falhas de alerta: ${cycle.alertFailures} · Alertas concluídos: ${cycle.alertsSent}. Próxima execução: ${when(data.health?.nextRunAt)}. Aceitação pelo Telegram não confirma leitura.` : 'Ainda não há resultado de ciclo registrado nesta versão do monitor.';
-    const activeFilters = describeFilters(data.config);
-    const adults = data.config.adults ?? 1;
-    const isRoundTrip = data.config.tripType === 'round_trip';
-    const tripLabel = isRoundTrip ? `Ida e volta (${data.config.roundTripDays} ${data.config.roundTripDays === 1 ? 'dia' : 'dias'})` : 'Só de ida';
-    $('route').textContent=`${data.config.origin} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | Até ${data.config.endDate} | A cada ${data.config.intervalMinutes/60}h${activeFilters ? ' | ' + activeFilters : ''}`;
+    const routesList = Array.isArray(data.config.routes) && data.config.routes.length ? data.config.routes : [];
+    const configuredRoutes = routesList.filter(r => r.origins?.length || r.origin || r.destinations?.length);
+    const rootOrigins = Array.isArray(data.config.origins) && data.config.origins.length ? data.config.origins : (data.config.origin ? [data.config.origin] : []);
+    if (configuredRoutes.length > 1) {
+      const active = configuredRoutes.filter(r => r.enabled !== false);
+      $('route').textContent = `${active.length} de ${configuredRoutes.length} rotas ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | A cada ${data.config.intervalMinutes/60}h`;
+    } else if (!rootOrigins.length && !configuredRoutes.length) {
+      $('route').textContent = 'Nenhuma rota configurada — selecione origem, destinos e datas abaixo.';
+    } else {
+      const activeFilters = describeFilters(data.config);
+      const adults = data.config.adults ?? 1;
+      const isRoundTrip = data.config.tripType === 'round_trip';
+      const tripLabel = isRoundTrip
+        ? (data.config.roundTripDays ? `Ida e volta (${data.config.roundTripDays} ${data.config.roundTripDays === 1 ? 'dia' : 'dias'})` : 'Ida e volta')
+        : 'Só de ida';
+      const dateSummary = isRoundTrip && !data.config.roundTripDays && data.config.startDate
+        ? `Ida ${data.config.startDate} · Volta ${data.config.endDate}`
+        : `Até ${data.config.endDate}`;
+      $('route').textContent=`${rootOrigins.join(' · ')} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | ${dateSummary} | A cada ${data.config.intervalMinutes/60}h${activeFilters ? ' | ' + activeFilters : ''}`;
+    }
     $('budget').textContent=`${data.usage.requests} / ${data.usage.budget}`;
-    const selected=$('destination').value;$('destination').replaceChildren(new Option('Todos os destinos',''));for(const d of data.config.destinations??[])$('destination').append(new Option(d,d));$('destination').value=selected;
+    const routeMap = new Map();
+    for (const r of routesList) routeMap.set(r.id, r.name + (r.enabled === false ? ' (pausada)' : ''));
+    for (const o of data.records) if (o.routeId && !routeMap.has(o.routeId)) routeMap.set(o.routeId, o.routeName || o.routeId);
+    const routeFilterWrap = $('route-filter-wrap');
+    if (routeFilterWrap) routeFilterWrap.hidden = routeMap.size <= 1;
+    const selectedRoute = $('route-filter').value;
+    $('route-filter').replaceChildren(new Option('Todas as viagens',''));
+    for (const [id, label] of routeMap) $('route-filter').append(new Option(label, id));
+    $('route-filter').value = routeMap.size > 1 ? selectedRoute : '';
+    const allOrigins = [...new Set([...routesList.flatMap(r => r.origins ?? (r.origin ? [r.origin] : [])), ...rootOrigins, ...data.records.map(o => o.origin)])].filter(Boolean).sort();
+    const selectedOrigin = $('origin-filter').value;
+    $('origin-filter').replaceChildren(new Option('Todas as origens',''));
+    for (const o of allOrigins) $('origin-filter').append(new Option(o, o));
+    $('origin-filter').value = selectedOrigin;
+    const allDestinations = [...new Set([...routesList.flatMap(r => r.destinations ?? []), ...(data.config.destinations ?? []), ...data.records.map(o => o.destination)])].filter(Boolean).sort();
+    const selected=$('destination').value;$('destination').replaceChildren(new Option('Todos os destinos',''));for(const d of allDestinations)$('destination').append(new Option(d,d));$('destination').value=selected;
     render();
     refreshCount++;
     $('refresh-status').textContent=`✓ Atualização ${refreshCount} concluída às ${new Date().toLocaleTimeString('pt-BR')}`;
@@ -127,6 +167,15 @@ async function load() {
 }
 for(const id of filterIds){$(id).addEventListener('input',()=>{if(data)render();});$(id).addEventListener('change',()=>{if(data)render();});}
 $('clear').addEventListener('click',()=>{for(const id of filterIds)$(id).value='';if(data)render();});
+function setHistoryView(view) {
+  const showChart = view === 'chart';
+  if ($('tab-table')) $('tab-table').setAttribute('aria-selected', String(!showChart));
+  if ($('tab-chart')) $('tab-chart').setAttribute('aria-selected', String(showChart));
+  if ($('panel-table')) $('panel-table').hidden = showChart;
+  if ($('panel-chart')) $('panel-chart').hidden = !showChart;
+}
+$('tab-table')?.addEventListener('click', () => setHistoryView('table'));
+$('tab-chart')?.addEventListener('click', () => setHistoryView('chart'));
 $('export-csv').addEventListener('click',()=>{
   if(!filteredRecords.length)return;
   const blob=new Blob([buildCsv(filteredRecords)],{type:'text/csv;charset=utf-8'});

@@ -1,44 +1,95 @@
 import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { validate, dates } from './core.js';
+import { validate, dates, resolveRoutes } from './core.js';
 import { acquireLock } from './lock.js';
 import { expandDestinations } from '../web/airport-groups.js';
 
-export function cleanConfig(input) {
+function cleanAirlines(inputAirlines) {
   let airlines = [];
-  if (input.airlines !== undefined && input.airlines !== null) {
-    if (!Array.isArray(input.airlines) || input.airlines.some(a => typeof a !== 'string')) airlines = input.airlines;
-    else {
-      const seen = new Set();
-      for (const raw of input.airlines) {
-        const name = raw.trim();
-        const key = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-        if (!name || !seen.has(key)) { seen.add(key); airlines.push(name); }
-      }
+  if (inputAirlines !== undefined && inputAirlines !== null) {
+    if (!Array.isArray(inputAirlines) || inputAirlines.some(a => typeof a !== 'string')) return inputAirlines;
+    const seen = new Set();
+    for (const raw of inputAirlines) {
+      const name = raw.trim();
+      const key = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (!name || !seen.has(key)) { seen.add(key); airlines.push(name); }
     }
   }
+  return airlines;
+}
+
+function cleanRouteFields(input) {
   const tripType = input.tripType === undefined || input.tripType === '' ? 'one_way' : input.tripType;
   const roundTripDays = tripType === 'round_trip'
     ? (input.roundTripDays === undefined || input.roundTripDays === '' ? null : input.roundTripDays)
     : null;
-  const config = {
-    origin: input.origin, destinations: input.destinations,
-    tripType, roundTripDays,
-    startDate: input.startDate, endDate: input.endDate,
-    timezone: input.timezone, adults: input.adults === undefined ? 1 : input.adults, maxPrice: input.maxPrice,
+  const origins = input.origins !== undefined ? input.origins : (typeof input.origin === 'string' && input.origin ? [input.origin] : []);
+  const fields = {
+    origin: Array.isArray(origins) && origins.length ? origins[0] : input.origin,
+    origins,
+    destinations: input.destinations,
+    tripType,
+    roundTripDays,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    adults: input.adults === undefined ? 1 : input.adults,
+    maxPrice: input.maxPrice === undefined || input.maxPrice === '' ? null : input.maxPrice,
     maxStops: input.maxStops === undefined || input.maxStops === '' ? null : input.maxStops,
     departureTimeStart: input.departureTimeStart === undefined || input.departureTimeStart === '' ? null : input.departureTimeStart,
     departureTimeEnd: input.departureTimeEnd === undefined || input.departureTimeEnd === '' ? null : input.departureTimeEnd,
-    airlines,
-    intervalMinutes: input.intervalMinutes, maxDetailsPerCycle: input.maxDetailsPerCycle, requestBudget: input.requestBudget
+    airlines: cleanAirlines(input.airlines)
+  };
+  if (input.originSelection !== undefined) {
+    if (!Array.isArray(input.originSelection) || input.originSelection.some(c => typeof c !== 'string' || !/^[A-Z]{3}$/.test(c)) || JSON.stringify([...expandDestinations(input.originSelection)].sort()) !== JSON.stringify([...(Array.isArray(fields.origins) ? fields.origins : [])].sort())) throw Error('Seleção de origens inconsistente. Selecione os aeroportos novamente.');
+    fields.originSelection = [...input.originSelection];
+  }
+  if (input.destinationSelection !== undefined) {
+    if (!Array.isArray(input.destinationSelection) || input.destinationSelection.some(c => typeof c !== 'string' || !/^[A-Z]{3}$/.test(c)) || JSON.stringify([...expandDestinations(input.destinationSelection)].sort()) !== JSON.stringify([...(fields.destinations ?? [])].sort())) throw Error('Seleção de destinos inconsistente. Selecione os aeroportos novamente.');
+    fields.destinationSelection = [...input.destinationSelection];
+  }
+  if (Array.isArray(fields.origins) && (fields.origins.length > 10 || new Set(fields.origins).size !== fields.origins.length)) throw Error('Use até 10 origens distintas.');
+  if (Array.isArray(fields.destinations) && (fields.destinations.length > 10 || new Set(fields.destinations).size !== fields.destinations.length)) throw Error('Use até 10 destinos distintos e diferentes da origem.');
+  if (Array.isArray(fields.origins) && Array.isArray(fields.destinations) && fields.origins.some(o => fields.destinations.includes(o))) throw Error('Use até 10 destinos distintos e diferentes da origem.');
+  return fields;
+}
+
+export function cleanConfig(input) {
+  if (input.routes !== undefined) {
+    if (!Array.isArray(input.routes) || !input.routes.length || input.routes.length > 10) throw Error('Configure entre 1 e 10 rotas.');
+    const routes = input.routes.map((r, index) => {
+      const fields = cleanRouteFields(r ?? {});
+      return {
+        id: typeof r?.id === 'string' && r.id.trim() ? r.id.trim() : `rota-${index + 1}`,
+        name: typeof r?.name === 'string' && r.name.trim() ? r.name.trim() : `${(fields.origins ?? []).join(', ')} ${fields.tripType === 'round_trip' ? '⇄' : '→'} ${(fields.destinations ?? []).join(', ')}`,
+        enabled: r?.enabled !== false,
+        ...fields
+      };
+    });
+    const primary = routes.find(r => r.enabled) ?? routes[0];
+    const { id: _id, name: _name, enabled: _enabled, ...primaryFields } = primary;
+    const config = {
+      ...primaryFields,
+      timezone: input.timezone,
+      intervalMinutes: input.intervalMinutes,
+      maxDetailsPerCycle: input.maxDetailsPerCycle,
+      requestBudget: input.requestBudget,
+      routes
+    };
+    validate(config);
+    if (!routes.some(r => r.enabled)) throw Error('Mantenha pelo menos uma rota ativa.');
+    if (!routes.some(r => r.enabled && dates({ ...r, timezone: config.timezone }).length > 0)) throw Error('O período da viagem já terminou em todas as rotas ativas.');
+    return config;
+  }
+  const fields = cleanRouteFields(input);
+  const config = {
+    ...fields,
+    timezone: input.timezone,
+    intervalMinutes: input.intervalMinutes,
+    maxDetailsPerCycle: input.maxDetailsPerCycle,
+    requestBudget: input.requestBudget
   };
   validate(config);
-  if (input.destinationSelection !== undefined) {
-    if (!Array.isArray(input.destinationSelection) || input.destinationSelection.some(c=>typeof c!=='string'||!/^[A-Z]{3}$/.test(c)) || JSON.stringify([...expandDestinations(input.destinationSelection)].sort()) !== JSON.stringify([...config.destinations].sort())) throw Error('Seleção de destinos inconsistente. Selecione os aeroportos novamente.');
-    config.destinationSelection = [...input.destinationSelection];
-  }
-  if (config.destinations.length > 10 || new Set(config.destinations).size !== config.destinations.length || config.destinations.includes(config.origin)) throw Error('Use até 10 destinos distintos e diferentes da origem.');
   if (!dates(config).length) throw Error('O período da viagem já terminou.');
   return config;
 }
@@ -76,11 +127,13 @@ export function localControl(base, launch = (config, args = ['--once']) => spawn
     async get() {
       const config = await read();
       const usage = await readUsage();
+      const routes = resolveRoutes(config);
+      const calendarCalls = routes.filter(r => r.enabled).reduce((sum, r) => sum + r.origins.length * r.destinations.length, 0);
       return {
-        config, job,
+        config, routes, job,
         monitor: await monitorSnapshot(),
         usage: { requests: usage.requests ?? 0, budget: config.requestBudget ?? 240 },
-        maxCalls: config.destinations.length + (config.maxDetailsPerCycle ?? 3)
+        maxCalls: calendarCalls + (config.maxDetailsPerCycle ?? 3)
       };
     },
     async save(input) {

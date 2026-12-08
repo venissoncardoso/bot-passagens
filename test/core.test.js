@@ -104,11 +104,15 @@ test('suporta de 1 a 9 adultos na validação, link e mensagem', async () => {
 });
 
 test('valida ida e volta, calcula retorno e formata link e mensagem', async () => {
-  const { addDays, flightLink, message } = await import('../src/core.js');
+  const { addDays, diffDays, flightLink, message } = await import('../src/core.js');
   assert.equal(addDays('2026-12-28', 7), '2027-01-04');
+  assert.equal(diffDays('2026-12-28', '2027-01-04'), 7);
+  validate({ ...config, tripType: 'round_trip', roundTripDays: null, startDate: '2026-12-01', endDate: '2026-12-08' });
+  assert.deepEqual(dates({ ...config, tripType: 'round_trip', roundTripDays: null, startDate: '2026-12-01', endDate: '2026-12-08' }, new Date('2026-11-30T12:00:00Z')), ['2026-12-01']);
+  assert.deepEqual(dates({ ...config, tripType: 'round_trip', roundTripDays: null, startDate: '2026-12-01', endDate: '2026-12-08' }, new Date('2026-12-02T12:00:00Z')), []);
   validate({ ...config, tripType: 'round_trip', roundTripDays: 7 });
   assert.throws(() => validate({ ...config, tripType: 'multi_city' }), /Tipo de viagem/);
-  assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: null }), /Duração/);
+  assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: null, startDate: '2026-12-08', endDate: '2026-12-08' }), /posterior à data de ida/);
   assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: 0 }), /Duração/);
   assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: 91 }), /Duração/);
   const o = { origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T12:45', returnDate: '2026-12-08', price: 1450, carrier: 'GOL', stops: 0, adults: 2 };
@@ -118,4 +122,24 @@ test('valida ida e volta, calcula retorno e formata link e mensagem', async () =
   assert.match(text, /Passagem ida e volta: AJU ⇄ GRU/);
   assert.match(text, /Volta: 2026-12-08/);
   assert.ok(text.includes(url.href));
+});
+
+test('valida múltiplas rotas, rejeita IDs duplicados e inclui nome da rota na mensagem', async () => {
+  const { resolveRoutes, message } = await import('../src/core.js');
+  const multi = {
+    timezone: 'America/Fortaleza', intervalMinutes: 360, maxDetailsPerCycle: 4, requestBudget: 240,
+    routes: [
+      { id: 'sp-ferias', name: 'Férias SP', enabled: true, origin: 'AJU', destinations: ['GRU', 'CGH'], startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: 800 },
+      { id: 'rj-feriado', name: 'Feriado RJ', enabled: false, origin: 'AJU', destinations: ['GIG'], tripType: 'round_trip', roundTripDays: 4, startDate: '2026-11-21', endDate: '2026-12-08', adults: 2, maxPrice: null }
+    ]
+  };
+  validate(multi);
+  const resolved = resolveRoutes(multi);
+  assert.equal(resolved.length, 2);
+  assert.equal(resolved[0].timezone, 'America/Fortaleza');
+  assert.equal(resolved[1].enabled, false);
+  assert.throws(() => validate({ ...multi, routes: [] }), /1 e 10 rotas/);
+  assert.throws(() => validate({ ...multi, routes: [multi.routes[0], { ...multi.routes[1], id: 'SP-FERIAS' }] }), /duplicados/);
+  const text = message({ origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T12:45', price: 750, carrier: 'GOL', stops: 0, routeName: 'Férias SP' });
+  assert.match(text, /^📌 Férias SP\n/);
 });

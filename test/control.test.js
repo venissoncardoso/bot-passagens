@@ -50,7 +50,9 @@ test('salva filtros de voo normalizados e rejeita filtros inválidos',async()=>{
  const {config}=await c.save({...f.config,tripType:'round_trip',roundTripDays:5,adults:3,maxStops:0,departureTimeStart:'07:00',departureTimeEnd:'19:00',airlines:[' GOL ','gol','Azul']});
  assert.equal(config.tripType,'round_trip');assert.equal(config.roundTripDays,5);
  assert.equal(config.adults,3);assert.equal(config.maxStops,0);assert.equal(config.departureTimeStart,'07:00');assert.equal(config.departureTimeEnd,'19:00');assert.deepEqual(config.airlines,['GOL','Azul']);
- await assert.rejects(c.save({...f.config,tripType:'round_trip',roundTripDays:null}),/Duração/);
+ await assert.rejects(c.save({...f.config,tripType:'round_trip',roundTripDays:null}),/posterior à data de ida/);
+ const rtExact=await c.save({...f.config,tripType:'round_trip',roundTripDays:null,startDate:f.config.startDate,endDate:new Date(Date.now()+5*86400000).toISOString().slice(0,10)});
+ assert.equal(rtExact.config.tripType,'round_trip');assert.equal(rtExact.config.roundTripDays,null);
  await assert.rejects(c.save({...f.config,adults:0}),/adultos/);
  await assert.rejects(c.save({...f.config,adults:10}),/adultos/);
  await assert.rejects(c.save({...f.config,maxStops:-2}),/escalas/);
@@ -118,4 +120,29 @@ test('rotas HTTP de monitor e reset exigem token local e ficam bloqueadas no mod
    assert.equal((await fetch(base+path,{method:'POST'})).status,403);
   }
  }finally{await new Promise(resolve=>demo.close(resolve));}
+});
+
+test('salva múltiplas rotas com orçamento compartilhado e exige pelo menos uma rota ativa',async()=>{
+ const f=await fixture();
+ try{
+  const c=localControl(f.base);
+  const {config}=await c.save({
+   timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:4,requestBudget:240,
+   routes:[
+    {id:'sp',name:'Férias SP',enabled:true,origins:['GRU','CGH','VCP'],originSelection:['SAO'],destinations:['GIG','SDU'],destinationSelection:['RIO'],startDate:f.config.startDate,endDate:f.config.endDate,adults:1,maxPrice:900},
+    {id:'rj',name:'Feriado RJ',enabled:false,origin:'AJU',destinations:['GIG','SDU'],tripType:'round_trip',roundTripDays:5,startDate:f.config.startDate,endDate:f.config.endDate,adults:2,maxPrice:null}
+   ]
+  });
+  assert.equal(config.routes.length,2);
+  assert.equal(config.origin,'GRU');
+  assert.deepEqual(config.origins,['GRU','CGH','VCP']);
+  assert.deepEqual(config.destinations,['GIG','SDU']);
+  const state=await c.get();
+  assert.equal(state.routes.length,2);
+  assert.equal(state.maxCalls,10);
+  await assert.rejects(c.save({
+   timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
+   routes:[{id:'pausada',name:'Pausada',enabled:false,origin:'AJU',destinations:['GRU'],startDate:f.config.startDate,endDate:f.config.endDate,adults:1,maxPrice:null}]
+  }),/pelo menos uma rota ativa/);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });

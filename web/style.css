@@ -11,8 +11,7 @@
 #selected-destinations:empty{display:none}
 
 #search-config{display:grid;gap:24px;margin-top:24px}
-.trip-mode{display:grid;grid-template-columns:repeat(2,minmax(0,260px));gap:20px;align-items:end}
-#round-trip-days-wrap[hidden]{display:none}
+.trip-mode{display:grid;grid-template-columns:minmax(0,260px);gap:20px;align-items:end}
 .trip-route{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
 .trip-mode label,.trip-route label,.trip-dates label,.trip-filters label,.advanced-fields label{min-width:0;font-size:.95rem}
 .trip-destination{min-width:0}
@@ -40,7 +39,9 @@
 .trip-selected{background:#f7fafb;padding:20px;border-radius:12px}
 .selection-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 #selection-summary{font-size:.85rem;color:#607c8b}
-.trip-selected #selected-destinations{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:0}
+.trip-airport-col{display:grid;gap:14px;min-width:0;align-content:start}
+.trip-airport-col .trip-selected{padding:16px}
+.trip-selected #selected-origins,.trip-selected #selected-destinations{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:0}
 .selected-airport-card{background:#fff;border:1px solid #cfe1e3;border-left:4px solid #138c80;border-radius:10px;padding:18px;min-width:0}
 .selected-airport-heading{display:flex;align-items:center;gap:10px}
 .selected-airport-heading strong{font-size:1.1rem;color:#173b4c;line-height:1.4}
@@ -52,7 +53,7 @@
 .selected-airport-members span{font-size:.85rem;color:#32576a;background:#f0f5f7;border:1px solid #e1eaef;border-radius:5px;padding:7px 9px}
 .selected-airport-note{font-size:.85rem;color:#6b6657;line-height:1.6;border-top:1px solid #e8eff1;margin:16px 0 0;padding-top:12px}
 .selection-empty{font-size:.95rem;line-height:1.6;color:#647f8f;margin:0;padding:12px 0}
-@media(max-width:480px){.trip-selected{padding:15px}.trip-selected #selected-destinations{grid-template-columns:1fr}.selection-heading{align-items:flex-start;flex-direction:column}.selected-airport-card{padding:14px}}
+@media(max-width:480px){.trip-selected{padding:15px}.trip-selected #selected-origins,.trip-selected #selected-destinations{grid-template-columns:1fr}.selection-heading{align-items:flex-start;flex-direction:column}.selected-airport-card{padding:14px}}
 .monitor-actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
 .monitor-actions button{background:#189b8d;color:white;font-weight:600;padding:10px 16px}
 .monitor-actions button.danger{background:#c5463b;color:white}
@@ -61,3 +62,27 @@
 .advanced-footer .hint{margin:0;flex:1;min-width:220px}
 .table-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .table-actions button{padding:9px 14px;font-size:.85rem}
+.routes-bar[hidden],.route-meta[hidden],#route-filter-wrap[hidden]{display:none}
+.routes-bar{margin-top:20px;padding:16px 18px;background:#f7fafb;border:1px solid #e1eaef;border-radius:12px}
+.routes-bar-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.routes-bar-head button{padding:8px 14px;font-size:.85rem;font-weight:600}
+.route-tabs{display:flex;gap:10px;flex-wrap:wrap}
+.route-tab{background:white;color:#173b4c;border:1px solid #cfe0e6;border-radius:10px;padding:10px 14px;text-align:left;min-width:190px;flex:1 1 210px;max-width:320px}
+.route-tab strong{display:block;font-size:.92rem;color:#143849}
+.route-tab small{display:block;font-size:.8rem;color:#5f7989;margin-top:4px}
+.route-tab[aria-selected=true]{border-color:#0e8b7e;background:#eaf7f4;box-shadow:0 0 0 2px #0e8b7e33}
+.route-tab.paused{opacity:.72}
+.route-meta{display:grid;grid-template-columns:minmax(200px,1.5fr) auto auto;gap:16px;align-items:end;padding-bottom:16px;border-bottom:1px solid #e8eef2}
+.route-toggle{flex-direction:row;align-items:center;gap:10px;min-width:0;min-height:43px;padding:0 4px;cursor:pointer;font-weight:500;color:#213c50}
+.route-toggle input{width:18px;height:18px;min-height:18px;margin:0}
+.danger-outline{color:#a63c31;background:#fdf1f0;border:1px solid #f0cbc7}
+.history-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:6px 0 18px;padding-bottom:16px;border-bottom:1px solid #e8eef2}
+.view-tabs{display:inline-flex;gap:6px;background:#eef4f6;padding:4px;border-radius:10px}
+.view-tab{background:transparent;color:#3c5b6e;padding:9px 14px;border-radius:7px;font-weight:600;font-size:.88rem}
+.view-tab[aria-selected=true]{background:white;color:#123e4c;box-shadow:0 1px 4px #16384b1f}
+.history-filters{border:1px solid #e2ebef;border-radius:10px;padding:12px 16px;margin-bottom:18px;background:#f9fbfc}
+.history-filters summary{cursor:pointer;font-size:.92rem;font-weight:600;color:#36566a;display:flex;align-items:center;gap:10px}
+.history-filters .filters{border-top:0;padding-top:16px}
+.filter-badge{font-size:.75rem;font-weight:700;background:#e4f4ef;color:#08766b;padding:3px 8px;border-radius:999px}
+.filter-badge[hidden],#panel-table[hidden],#panel-chart[hidden]{display:none}
+@media(max-width:700px){.route-meta{grid-template-columns:1fr}.route-tab{max-width:none}}

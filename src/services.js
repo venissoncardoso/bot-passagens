@@ -1,4 +1,4 @@
-import { addDays } from './core.js';
+import { addDays, diffDays } from './core.js';
 
 async function request(url, options = {}) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30000) });
@@ -9,11 +9,11 @@ async function request(url, options = {}) {
 
 export function provider(env, beforeRequest = async () => {}) {
   if (!env.SERPAPI_API_KEY) throw new Error('Preencha SERPAPI_API_KEY no arquivo .env. Crie sua conta em https://serpapi.com/');
-  const search = async (config, destination, date, returnDate = null) => {
+  const search = async (config, destination, date, returnDate = null, origin = config.origin) => {
     const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
-    const params = { engine: 'google_flights', departure_id: config.origin, arrival_id: destination, outbound_date: date, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY };
+    const params = { engine: 'google_flights', departure_id: origin, arrival_id: destination, outbound_date: date, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY };
     if (isRoundTrip) {
-      const resolvedReturn = returnDate ?? (Number.isInteger(config.roundTripDays) ? addDays(date, config.roundTripDays) : null);
+      const resolvedReturn = returnDate ?? (Number.isInteger(config.roundTripDays) ? addDays(date, config.roundTripDays) : config.endDate);
       if (!resolvedReturn) throw new Error('Data de volta ausente para busca de ida e volta.');
       params.return_date = resolvedReturn;
     }
@@ -25,10 +25,13 @@ export function provider(env, beforeRequest = async () => {}) {
     if (data.best_flights !== undefined && !Array.isArray(data.best_flights) || data.other_flights !== undefined && !Array.isArray(data.other_flights)) throw new Error('Resposta SerpApi inválida.');
     return [...(data.best_flights ?? []), ...(data.other_flights ?? [])].map(offer => ({ ...offer, searchUrl: data.search_metadata.google_flights_url }));
   };
-  search.calendar = async (config, destination, start, end) => {
+  search.calendar = async (config, destination, start, end, origin = config.origin) => {
     const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
-    const params = { engine: 'google_flights_calendar', departure_id: config.origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY };
-    if (isRoundTrip) params.round_trip_days = String(config.roundTripDays);
+    const params = { engine: 'google_flights_calendar', departure_id: origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY };
+    if (isRoundTrip) {
+      const tripDays = Number.isInteger(config.roundTripDays) ? config.roundTripDays : diffDays(start, config.endDate);
+      params.round_trip_days = String(tripDays);
+    }
     const query = new URLSearchParams(params);
     await beforeRequest();
     const data = await request('https://serpapi.com/search.json?' + query);

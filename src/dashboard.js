@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { localControl } from './local-control.js';
+import { resolveRoutes, resolveOrigins } from './core.js';
 
 const root = new URL('../', import.meta.url);
 export function monitorStatus(runtime, processPresent) {
@@ -23,7 +24,9 @@ export function publicOffer(o) {
   if (!o || !Number.isFinite(o.price) || o.price <= 0 || !/^[A-Z]{3}$/.test(o.origin) || !/^[A-Z]{3}$/.test(o.destination) || !Number.isFinite(Date.parse(o.checkedAt)) || !Number.isFinite(Date.parse(o.departure))) return null;
   const returnDate = typeof o.returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.returnDate) ? o.returnDate : null;
   const tripType = returnDate || o.tripType === 'round_trip' ? 'round_trip' : 'one_way';
-  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate };
+  const routeId = typeof o.routeId === 'string' && o.routeId.trim() ? o.routeId.trim() : null;
+  const routeName = typeof o.routeName === 'string' && o.routeName.trim() ? o.routeName.trim() : null;
+  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
 }
 export async function history(path) {
   const records = [];
@@ -44,9 +47,10 @@ function demo() {
   const records = [];
   for (let day = 0; day < 7; day++) for (const [i, destination] of ['GRU', 'CGH', 'VCP'].entries()) {
     const checkedAt = new Date(Date.now() - (6 - day) * 86400000).toISOString();
-    records.push({ origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i });
+    records.push({ origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
   }
-  return { mode: 'demo', config: { origin: 'AJU', destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: null, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
+  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: null, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
+  return { mode: 'demo', config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: null, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
 export function dashboardServer({ base = root, demonstration = false, controller = localControl(base) } = {}) {
   const token = randomBytes(32).toString('hex');
@@ -94,7 +98,9 @@ export function dashboardServer({ base = root, demonstration = false, controller
           if (Number.isInteger(lock?.pid) && lock.pid > 0) { try { process.kill(lock.pid, 0); processPresent = true; } catch {} }
           const runtime = await json(new URL('data/runtime.json', base), null);
           const health = monitorStatus(runtime, processPresent);
-          data = { mode: 'live', config: { origin: c.origin, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [] }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, ...await history(new URL('data/history.jsonl', base)) };
+          const origins = resolveOrigins(c);
+          const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, airlines: r.airlines })) : [];
+          data = { mode: 'live', config: { origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, ...await history(new URL('data/history.jsonl', base)) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }

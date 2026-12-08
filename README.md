@@ -7,7 +7,8 @@ O projeto resolve uma tarefa concreta: acompanhar preços em um intervalo de dat
 ## Funcionalidades
 
 - Viagens só de ida ou ida e volta (com duração configurável) para 1 a 9 adultos, com preços em reais.
-- Vários aeroportos de destino e intervalo configurável.
+- Suporte a múltiplas rotas / perfis independentes (`routes`, até 10 rotas) com orçamento compartilhado, pausa individual e isolamento de alertas.
+- Vários aeroportos na origem e no destino (incluindo grupos `SAO` e `RIO`) e intervalo configurável.
 - Alertas de novas ofertas e quedas de preço pelo Telegram.
 - Link para pesquisar a mesma rota e data no Google Flights.
 - Histórico de calendários e cotações em JSON Lines.
@@ -63,11 +64,11 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 
 | Campo | Finalidade |
 | --- | --- |
-| origin | Aeroporto de origem, código IATA |
+| origin / origins | Aeroporto(s) de origem (código IATA único em `origin` ou até 10 códigos em `origins`) |
 | destinations | Aeroportos de destino |
 | tripType | Opcional: `one_way` (padrão, só de ida) ou `round_trip` (ida e volta) |
-| roundTripDays | Obrigatório quando `tripType` é `round_trip`: duração da viagem em dias (1 a 90) |
-| startDate / endDate | Intervalo inclusivo no formato YYYY-MM-DD |
+| startDate / endDate | Em `one_way`, intervalo inclusivo de partida (`YYYY-MM-DD`); em `round_trip`, data de ida (`startDate`) e data de volta (`endDate`) |
+| roundTripDays | Opcional avançado em `round_trip`: quando omitido/null, a duração é calculada automaticamente entre `startDate` e `endDate` |
 | timezone | Fuso para descartar dias passados |
 | adults | Quantidade de adultos (1 a 9); o teto `maxPrice` e as cotações referem-se ao valor total |
 | maxPrice | null aceita qualquer preço; número positivo define o teto |
@@ -76,9 +77,10 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | airlines | Opcional: lista de companhias desejadas (ex.: `["GOL", "Azul"]`); vazio aceita todas |
 | intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos |
 | maxDetailsPerCycle | Quantidade máxima de combinações confirmadas, padrão 3 |
-| requestBudget | Limite total de tentativas locais, padrão 240 |
+| requestBudget | Limite total de tentativas locais compartilhado entre todas as rotas, padrão 240 |
+| routes | Opcional: lista de 1 a 10 perfis de rota independentes (`id`, `name`, `enabled`, `origin`, `destinations`, datas, tipo, adultos, teto e filtros); quando omitida, usa os campos da raiz |
 
-A configuração incluída acompanha AJU → GRU, CGH e VCP até 08/12/2026. Atualize as datas quando esse período terminar. Viracopos fica em Campinas: o transporte até São Paulo não está incluído.
+O arquivo `config.json` começa sem aeroportos ou datas pré-selecionados. Configure sua(s) rota(s) pelo painel local (`npm run dashboard` ou Docker) ou editando `config.json` diretamente. Viracopos (VCP) fica em Campinas: o transporte até São Paulo não está incluído.
 
 ## Como funciona
 
@@ -159,17 +161,17 @@ O monitor grava `data/runtime.json` com fase atual, resultado do último ciclo, 
 
 ## Operação local pelo painel
 
-A seção Configurar busca local permite editar origem, até dez destinos, datas, teto de preço opcional, filtros de voo (máximo de escalas, faixa de horário de partida e companhias), intervalo, confirmações e orçamento. Também é possível **Iniciar monitor** e **Parar monitor** diretamente no cartão de status do painel (mantendo o terminal do painel aberto) e **Zerar contador local** nas configurações avançadas após conferir sua cota real no provedor. Se o monitor tiver sido iniciado fora do painel, encerre-o no terminal com Ctrl+C antes de salvar, zerar o contador ou executar uma busca manual. Buscar agora executa um ciclo com a configuração salva, consome cota e pode enviar alertas; Atualizar dados só relê o histórico. O painel exibe a estimativa máxima de consultas e solicita confirmação antes de buscas reais, do início do monitor e do reset do contador. A execução manual continua no processo filho se a página for fechada; não encerre o servidor durante a busca ou enquanto o monitor gerenciado estiver ativo. A página consulta o resultado a cada dois segundos enquanto aguarda.
+A seção Configurar busca local permite acompanhar uma ou várias viagens independentes (clique em `+ Monitorar outra viagem` quando quiser adicionar outra; cada viagem é identificada automaticamente pelos aeroportos e aceita um apelido opcional, pausa individual ou remoção) e editar origens, destinos (até dez de cada lado, com grupos `SAO` e `RIO`), tipo de viagem (só de ida ou ida e volta usando data de ida e data de volta), datas, adultos (1–9), teto de preço opcional, filtros de voo (máximo de escalas, faixa de horário de partida e companhias), intervalo, confirmações e orçamento compartilhado. Também é possível **Iniciar monitor** e **Parar monitor** diretamente no cartão de status do painel (mantendo o terminal do painel aberto) e **Zerar contador local** nas configurações avançadas após conferir sua cota real no provedor. Se o monitor tiver sido iniciado fora do painel, encerre-o no terminal com Ctrl+C antes de salvar, zerar o contador ou executar uma busca manual. Buscar agora executa um ciclo com a configuração salva, consome cota e pode enviar alertas; Atualizar dados só relê o histórico. O painel exibe a estimativa máxima de consultas e solicita confirmação antes de buscas reais, do início do monitor e do reset do contador. A execução manual continua no processo filho se a página for fechada; não encerre o servidor durante a busca ou enquanto o monitor gerenciado estiver ativo. A página consulta o resultado a cada dois segundos enquanto aguarda.
 
 A API de escrita exige origem local, JSON e token efêmero do painel. O modo demo não permite alterações ou consultas reais. As credenciais continuam exclusivamente no .env e não são expostas pela API. A versão local deve permanecer em 127.0.0.1; uma implantação na AWS ainda precisa de autenticação, HTTPS, persistência e gerenciamento dos processos. Nenhum recurso AWS foi criado.
 
 ## Seleção de cidades e aeroportos
 
-No formulário, digite cidade, nome do aeroporto ou sigla IATA. As sugestões mostram cidade, aeroporto, código e país. A origem aceita um aeroporto; os destinos são adicionados individualmente e podem ser removidos pelas etiquetas. Cidades ambíguas exigem escolher o aeroporto. A configuração salva continua usando códigos IATA, preservando compatibilidade com o bot. A busca é local, ignora acentos e não consome API. O catálogo inclui 4.571 aeroportos médios e grandes; a presença no catálogo não garante oferta de voos. Fonte e condições estão em web/AIRPORTS-SOURCE.md.
+No formulário, digite cidade, nome do aeroporto, sigla IATA ou grupo (`SAO`, `RIO`). As sugestões mostram cidade, aeroporto, código e país. Tanto a origem quanto o destino aceitam vários aeroportos (até 10 de cada lado) e grupos metropolitanos, adicionados individualmente e removíveis pelas etiquetas. Cidades ambíguas exigem escolher o aeroporto ou o grupo. A configuração salva continua usando códigos IATA concretos, preservando compatibilidade com o bot. A busca é local, ignora acentos e não consome API. O catálogo inclui 4.571 aeroportos médios e grandes; a presença no catálogo não garante oferta de voos. Fonte e condições estão em web/AIRPORTS-SOURCE.md.
 
-## Grupos de aeroportos no destino
+## Grupos de aeroportos na origem e no destino
 
-O destino oferece grupos explícitos: SAO (GRU, CGH, VCP) e RIO (GIG, SDU). Selecionar um grupo substitui os aeroportos individuais já selecionados que ele contém, sem duplicar consultas. A etiqueta mostra os membros; VCP é identificado como Campinas. A seleção visual fica em destinationSelection; destinations armazena os aeroportos reais usados pela API. O orçamento considera a lista expandida. Não agrupamos automaticamente por distância, pois proximidade não garante equivalência de acesso. Nesta versão a origem continua sendo um aeroporto individual.
+Tanto a origem quanto o destino oferecem grupos explícitos: SAO (GRU, CGH, VCP) e RIO (GIG, SDU). Selecionar um grupo substitui os aeroportos individuais já selecionados que ele contém, sem duplicar consultas. A etiqueta mostra os membros; VCP é identificado como Campinas. A seleção visual fica em `originSelection` e `destinationSelection`; `origins` e `destinations` armazenam os aeroportos reais usados pela API. O orçamento considera o cruzamento expandido (`origens × destinos`). Não agrupamos automaticamente por distância, pois proximidade não garante equivalência de acesso.
 
 ## Executar com Docker
 

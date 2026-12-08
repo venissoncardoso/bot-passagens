@@ -1,23 +1,24 @@
 import { addDays } from './core.js';
 
-export function candidates(prices, destination, days, maxPrice, roundTripDays = null) {
+export function candidates(prices, destination, days, maxPrice, roundTripDays = null, origin = null) {
   return prices.filter(p => days.includes(p.outbound_date) && typeof p.price === 'number' && Number.isFinite(p.price) && p.price > 0 && p.price <= maxPrice)
     .map(p => {
-      if (!Number.isInteger(roundTripDays) || roundTripDays < 1) return { day: p.outbound_date, destination, price: p.price };
+      const base = { day: p.outbound_date, ...(origin ? { origin } : {}), destination, price: p.price };
+      if (!Number.isInteger(roundTripDays) || roundTripDays < 1) return base;
       const returnDate = typeof p.return_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.return_date) && p.return_date > p.outbound_date
         ? p.return_date
         : addDays(p.outbound_date, roundTripDays);
-      return { day: p.outbound_date, returnDate, destination, price: p.price };
+      return { ...base, returnDate };
     });
 }
 
 export function prioritize(items, limit) {
   const unique = new Map();
   for (const item of items) {
-    const key = `${item.destination}:${item.day}:${item.returnDate ?? ''}`;
+    const key = `${item.routeId ?? ''}:${item.origin ?? ''}:${item.destination}:${item.day}:${item.returnDate ?? ''}`;
     if (!unique.has(key) || unique.get(key).price > item.price) unique.set(key, item);
   }
-  return [...unique.values()].sort((a, b) => a.price - b.price || a.day.localeCompare(b.day) || (a.returnDate ?? '').localeCompare(b.returnDate ?? '') || a.destination.localeCompare(b.destination)).slice(0, limit);
+  return [...unique.values()].sort((a, b) => a.price - b.price || a.day.localeCompare(b.day) || (a.returnDate ?? '').localeCompare(b.returnDate ?? '') || (a.origin ?? '').localeCompare(b.origin ?? '') || a.destination.localeCompare(b.destination) || (a.routeId ?? '').localeCompare(b.routeId ?? '')).slice(0, limit);
 }
 
 // Reserva antes da chamada: falhas e quedas também contam, de forma conservadora.

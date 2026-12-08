@@ -72,8 +72,8 @@ test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas
   const element = tag => ({ tag, textContent:'', value:'', disabled:false, listeners:{}, append(){}, after(){}, replaceChildren(){}, setAttribute(){}, click(){ clickedLink = this; }, addEventListener(event, fn){this.listeners[event]=fn;}, parentElement:{after(){}} });
   const get = id => { if(!elements.has(id))elements.set(id,element(id)); return elements.get(id); };
   const records = [
-    { origin:'AJU', destination:'GRU', price:1400.5, departure:'2026-12-01T08:30:00', returnDate:'2026-12-08', tripType:'round_trip', checkedAt:'2026-11-27T10:00:00Z', carrier:'=SUM(A1), "GOL"', stops:0, adults:2 },
-    { origin:'AJU', destination:'CGH', price:900, departure:'2026-12-01T21:00:00', returnDate:null, tripType:'one_way', checkedAt:'2026-11-27T11:00:00Z', carrier:'LATAM', stops:1, adults:1 }
+    { origin:'AJU', destination:'GRU', routeId:'sp-ferias', routeName:'Férias SP', price:1400.5, departure:'2026-12-01T08:30:00', returnDate:'2026-12-08', tripType:'round_trip', checkedAt:'2026-11-27T10:00:00Z', carrier:'=SUM(A1), "GOL"', stops:0, adults:2 },
+    { origin:'SSA', destination:'GIG', routeId:'rj-feriado', routeName:'Feriado RJ', price:900, departure:'2026-12-01T21:00:00', returnDate:null, tripType:'one_way', checkedAt:'2026-11-27T11:00:00Z', carrier:'LATAM', stops:1, adults:1 }
   ];
   const FakeURL = class extends URL {
     static createObjectURL(blob) { exportedBlob = blob; return 'blob:radar-test'; }
@@ -82,28 +82,52 @@ test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas
   const context = vm.createContext({
     document:{ getElementById:get, createElement:element, createElementNS:(_,tag)=>element(tag) },
     Intl, Date, URL: FakeURL, Blob, AbortSignal, setTimeout: () => {}, Option:function(){},
-    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH'], tripType:'round_trip', roundTripDays:7, endDate:'2026-12-08', adults:2, intervalMinutes:720 }, usage:{ requests:1, budget:240 } }) })
+    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH'], tripType:'round_trip', roundTripDays:7, endDate:'2026-12-08', adults:2, intervalMinutes:720, routes:[{id:'sp-ferias',name:'Férias SP',enabled:true,destinations:['GRU']},{id:'rj-feriado',name:'Feriado RJ',enabled:false,destinations:['GIG']}] }, usage:{ requests:1, budget:240 } }) })
   });
   vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(get('export-csv').disabled, false);
-  assert.match(get('route').textContent, /Ida e volta \(7 dias\)/);
-  assert.match(get('route').textContent, /2 adultos/);
+  assert.match(get('route').textContent, /1 de 2 rotas ativas \(Férias SP\)/);
 
-  get('stops').value = '0';
-  get('stops').listeners.input();
+  get('route-filter').value = 'sp-ferias';
+  get('route-filter').listeners.input();
+  assert.equal(get('count').textContent, 1);
+
+  get('route-filter').value = '';
+  get('origin-filter').value = 'SSA';
+  get('origin-filter').listeners.input();
+  assert.equal(get('count').textContent, 1);
+
+  get('origin-filter').value = '';
+  get('route-filter').value = 'sp-ferias';
+  get('route-filter').listeners.input();
+
   get('export-csv').listeners.click();
   assert.ok(clickedLink);
   assert.match(clickedLink.download, /^radar-passagens-\d{4}-\d{2}-\d{2}\.csv$/);
   const bytes = new Uint8Array(await exportedBlob.arrayBuffer());
   assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf]);
   const text = await exportedBlob.text();
-  assert.equal(text.startsWith('origem,destino,tipo_viagem,partida,volta,companhia,escalas,adultos,preco_brl,consultado_em,link_google_flights\r\n'), true);
-  assert.match(text, /AJU,GRU,ida_e_volta,2026-12-01 08:30:00,2026-12-08,"'=SUM\(A1\), ""GOL""",0,2,1400\.50/);
+  assert.equal(text.startsWith('origem,destino,rota,tipo_viagem,partida,volta,companhia,escalas,adultos,preco_brl,consultado_em,link_google_flights\r\n'), true);
+  assert.match(text, /AJU,GRU,Férias SP,ida_e_volta,2026-12-01 08:30:00,2026-12-08,"'=SUM\(A1\), ""GOL""",0,2,1400\.50/);
   assert.match(text, /Round\+trip\+flights\+from\+AJU\+to\+GRU\+on\+2026-12-01\+returning\+2026-12-08\+for\+2\+adults/);
   assert.doesNotMatch(text, /LATAM/);
 
   get('max').value = '100';
   get('max').listeners.input();
   assert.equal(get('export-csv').disabled, true);
+});
+
+test('painel exibe estado inicial limpo quando ainda não há aeroportos configurados', async () => {
+  const elements = new Map();
+  const element = () => ({ textContent:'', value:'', disabled:false, listeners:{}, append(){}, after(){}, replaceChildren(){}, setAttribute(){}, addEventListener(event, fn){this.listeners[event]=fn;}, parentElement:{after(){}} });
+  const get = id => { if(!elements.has(id))elements.set(id,element()); return elements.get(id); };
+  const context = vm.createContext({
+    document:{ getElementById:get, createElement:element, createElementNS:(_,tag)=>element(tag) },
+    Intl, Date, URL, AbortSignal, Option:function(){},
+    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records:[], config:{ origin:'', destinations:[], routes:[], endDate:'', intervalMinutes:720 }, usage:{ requests:0, budget:240 } }) })
+  });
+  vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(get('route').textContent, /Nenhuma rota configurada/);
 });

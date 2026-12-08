@@ -22,7 +22,14 @@ export function addDays(isoDate, days) {
   return d.toISOString().slice(0, 10);
 }
 
+export function diffDays(startIso, endIso) {
+  return Math.round((new Date(`${endIso}T12:00:00Z`) - new Date(`${startIso}T12:00:00Z`)) / 86400000);
+}
+
 export function dates(config, now = new Date()) {
+  if ((config.tripType ?? 'one_way') === 'round_trip' && !Number.isInteger(config.roundTripDays)) {
+    return config.startDate >= today(config.timezone, now) ? [config.startDate] : [];
+  }
   const start = [config.startDate, today(config.timezone, now)].sort().at(-1);
   const result = [];
   for (let d = new Date(`${start}T12:00:00Z`); d.toISOString().slice(0, 10) <= config.endDate; d.setUTCDate(d.getUTCDate() + 1)) result.push(d.toISOString().slice(0, 10));
@@ -31,24 +38,112 @@ export function dates(config, now = new Date()) {
 
 const foldText = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+const routeIdPattern = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
+
+export function resolveOrigins(r) {
+  if (Array.isArray(r?.origins) && r.origins.length) return [...r.origins];
+  if (typeof r?.origin === 'string' && r.origin) return [r.origin];
+  return [];
+}
+
+function validateRoute(r, fallbackTimezone) {
+  if (!r || typeof r !== 'object') throw new Error('Rota inválida.');
+  if (r.id !== undefined && (typeof r.id !== 'string' || !routeIdPattern.test(r.id))) throw new Error('Identificador de rota inválido.');
+  if (r.name !== undefined && r.name !== null && (typeof r.name !== 'string' || !r.name.trim() || r.name.trim().length > 80)) throw new Error('Nome da rota inválido.');
+  if (r.enabled !== undefined && typeof r.enabled !== 'boolean') throw new Error('Status da rota inválido.');
+  const origins = r.origins !== undefined ? r.origins : (r.origin !== undefined ? [r.origin] : []);
+  if (!Array.isArray(origins) || !origins.length || origins.length > 10 || origins.some(o => !/^[A-Z]{3}$/.test(o)) || !Array.isArray(r.destinations) || !r.destinations.length || r.destinations.some(d => !/^[A-Z]{3}$/.test(d))) throw new Error('Aeroportos inválidos.');
+  if (r.origin !== undefined && !/^[A-Z]{3}$/.test(r.origin)) throw new Error('Aeroportos inválidos.');
+  for (const key of ['startDate', 'endDate']) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r[key]) || !Number.isFinite(Date.parse(r[key])) || new Date(r[key]).toISOString().slice(0, 10) !== r[key]) throw new Error('Data inválida.');
+  }
+  const adults = r.adults ?? 1;
+  const maxPrice = r.maxPrice === undefined ? null : r.maxPrice;
+  if (r.startDate > r.endDate || !Number.isInteger(adults) || adults < 1 || adults > 9 || (maxPrice !== null && (!Number.isFinite(maxPrice) || maxPrice <= 0))) throw new Error('Configuração inválida; informe entre 1 e 9 adultos.');
+  today(r.timezone ?? fallbackTimezone);
+  if (r.maxStops !== undefined && r.maxStops !== null && (!Number.isInteger(r.maxStops) || r.maxStops < 0)) throw new Error('Filtro de escalas inválido.');
+  for (const key of ['departureTimeStart', 'departureTimeEnd']) {
+    if (r[key] !== undefined && r[key] !== null && (typeof r[key] !== 'string' || !timePattern.test(r[key]))) throw new Error('Faixa de horário inválida.');
+  }
+  if (r.airlines !== undefined && (!Array.isArray(r.airlines) || r.airlines.length > 10 || r.airlines.some(a => typeof a !== 'string' || !a.trim() || a.trim().length > 60))) throw new Error('Filtro de companhias inválido.');
+  const tripType = r.tripType ?? 'one_way';
+  if (tripType !== 'one_way' && tripType !== 'round_trip') throw new Error('Tipo de viagem inválido; use one_way ou round_trip.');
+  if (r.roundTripDays !== undefined && r.roundTripDays !== null && (!Number.isInteger(r.roundTripDays) || r.roundTripDays < 1 || r.roundTripDays > 90)) throw new Error('Duração da viagem inválida; informe entre 1 e 90 dias.');
+  if (tripType === 'round_trip' && (r.roundTripDays === undefined || r.roundTripDays === null) && r.endDate <= r.startDate) throw new Error('Na opção ida e volta, a data de volta deve ser posterior à data de ida.');
+}
+
+export function resolveRoutes(c) {
+  if (Array.isArray(c.routes) && c.routes.length) {
+    return c.routes.map((r, index) => {
+      const origins = resolveOrigins(r);
+      const origin = origins[0] ?? r.origin ?? '';
+      return {
+        id: r.id ?? `rota-${index + 1}`,
+        name: r.name?.trim() || (origins.length || r.destinations?.length ? `${origins.join(', ') || '---'} ${(r.tripType ?? 'one_way') === 'round_trip' ? '⇄' : '→'} ${(r.destinations ?? []).join(', ') || '---'}` : `Nova rota ${index + 1}`),
+        enabled: r.enabled !== false,
+        origin,
+        origins,
+        ...(r.originSelection ? { originSelection: [...r.originSelection] } : {}),
+        destinations: [...(r.destinations ?? [])],
+        ...(r.destinationSelection ? { destinationSelection: [...r.destinationSelection] } : {}),
+        tripType: r.tripType ?? 'one_way',
+        roundTripDays: (r.tripType ?? 'one_way') === 'round_trip' ? r.roundTripDays : null,
+        startDate: r.startDate,
+        endDate: r.endDate,
+        timezone: r.timezone ?? c.timezone,
+        adults: r.adults ?? 1,
+        maxPrice: r.maxPrice === undefined ? null : r.maxPrice,
+        maxStops: r.maxStops === undefined ? null : r.maxStops,
+        departureTimeStart: r.departureTimeStart ?? null,
+        departureTimeEnd: r.departureTimeEnd ?? null,
+        airlines: Array.isArray(r.airlines) ? [...r.airlines] : []
+      };
+    });
+  }
+  const origins = resolveOrigins(c);
+  const origin = origins[0] ?? c.origin ?? '';
+  const defaultName = origins.length || c.destinations?.length
+    ? `${origins.join(', ') || '---'} ${(c.tripType ?? 'one_way') === 'round_trip' ? '⇄' : '→'} ${(c.destinations ?? []).join(', ') || '---'}`
+    : 'Nova rota';
+  return [{
+    id: 'default',
+    name: defaultName,
+    enabled: true,
+    origin,
+    origins,
+    ...(c.originSelection ? { originSelection: [...c.originSelection] } : {}),
+    destinations: [...(c.destinations ?? [])],
+    ...(c.destinationSelection ? { destinationSelection: [...c.destinationSelection] } : {}),
+    tripType: c.tripType ?? 'one_way',
+    roundTripDays: (c.tripType ?? 'one_way') === 'round_trip' ? c.roundTripDays : null,
+    startDate: c.startDate,
+    endDate: c.endDate,
+    timezone: c.timezone,
+    adults: c.adults ?? 1,
+    maxPrice: c.maxPrice === undefined ? null : c.maxPrice,
+    maxStops: c.maxStops === undefined ? null : c.maxStops,
+    departureTimeStart: c.departureTimeStart ?? null,
+    departureTimeEnd: c.departureTimeEnd ?? null,
+    airlines: Array.isArray(c.airlines) ? [...c.airlines] : []
+  }];
+}
 
 export function validate(c) {
-  if (!/^[A-Z]{3}$/.test(c.origin) || !Array.isArray(c.destinations) || !c.destinations.length || c.destinations.some(d => !/^[A-Z]{3}$/.test(d))) throw new Error('Aeroportos inválidos.');
-  for (const key of ['startDate', 'endDate']) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(c[key]) || !Number.isFinite(Date.parse(c[key])) || new Date(c[key]).toISOString().slice(0, 10) !== c[key]) throw new Error('Data inválida.');
-  }
-  if (c.startDate > c.endDate || !Number.isInteger(c.adults) || c.adults < 1 || c.adults > 9 || (c.maxPrice !== null && (!Number.isFinite(c.maxPrice) || c.maxPrice <= 0)) || !Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; informe entre 1 e 9 adultos.');
+  if (!Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; intervalo deve ser de pelo menos 1 minuto.');
   today(c.timezone);
   if (!Number.isInteger(c.maxDetailsPerCycle ?? 3) || (c.maxDetailsPerCycle ?? 3) < 1 || !Number.isInteger(c.requestBudget ?? 240) || (c.requestBudget ?? 240) < 1) throw new Error('Limites de consultas inválidos.');
-  if (c.maxStops !== undefined && c.maxStops !== null && (!Number.isInteger(c.maxStops) || c.maxStops < 0)) throw new Error('Filtro de escalas inválido.');
-  for (const key of ['departureTimeStart', 'departureTimeEnd']) {
-    if (c[key] !== undefined && c[key] !== null && (typeof c[key] !== 'string' || !timePattern.test(c[key]))) throw new Error('Faixa de horário inválida.');
+  if (c.routes !== undefined) {
+    if (!Array.isArray(c.routes) || !c.routes.length || c.routes.length > 10) throw new Error('Configure entre 1 e 10 rotas.');
+    const ids = new Set();
+    for (const [index, route] of c.routes.entries()) {
+      validateRoute(route, c.timezone);
+      const id = (route.id ?? `rota-${index + 1}`).toLowerCase();
+      if (ids.has(id)) throw new Error('Identificadores de rotas duplicados.');
+      ids.add(id);
+    }
+    return;
   }
-  if (c.airlines !== undefined && (!Array.isArray(c.airlines) || c.airlines.length > 10 || c.airlines.some(a => typeof a !== 'string' || !a.trim() || a.trim().length > 60))) throw new Error('Filtro de companhias inválido.');
-  const tripType = c.tripType ?? 'one_way';
-  if (tripType !== 'one_way' && tripType !== 'round_trip') throw new Error('Tipo de viagem inválido; use one_way ou round_trip.');
-  if (tripType === 'round_trip' && (!Number.isInteger(c.roundTripDays) || c.roundTripDays < 1 || c.roundTripDays > 90)) throw new Error('Duração da viagem inválida; informe entre 1 e 90 dias para ida e volta.');
-  if (tripType === 'one_way' && c.roundTripDays !== undefined && c.roundTripDays !== null && (!Number.isInteger(c.roundTripDays) || c.roundTripDays < 1 || c.roundTripDays > 90)) throw new Error('Duração da viagem inválida.');
+  validateRoute(c, c.timezone);
 }
 
 export function matchesFilters(offer, config = {}) {
@@ -113,6 +208,7 @@ export function shouldAlert(previous, price) { return previous === undefined || 
 export function message(o) {
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
   const roundTrip = Boolean(o.returnDate);
+  const routeHeader = o.routeName ? `📌 ${o.routeName}\n` : '';
   const title = roundTrip
     ? `Passagem ida e volta: ${o.origin} ⇄ ${o.destination}`
     : `Passagem só de ida: ${o.origin} → ${o.destination}`;
@@ -123,5 +219,5 @@ export function message(o) {
   const linkLabel = roundTrip
     ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
     : 'Consultar voos no Google Flights (mesma rota e data):';
-  return `${title}\n${priceLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  return `${routeHeader}${title}\n${priceLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

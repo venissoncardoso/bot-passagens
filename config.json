@@ -1,15 +1,18 @@
 {
-  "origin": "AJU",
-  "destinations": [
-    "GRU",
-    "CGH",
-    "VCP"
-  ],
-  "startDate": "2026-11-21",
-  "endDate": "2026-12-08",
-  "timezone": "America/Fortaleza",
+  "origin": "",
+  "origins": [],
+  "destinations": [],
+  "tripType": "one_way",
+  "roundTripDays": null,
+  "startDate": "",
+  "endDate": "",
+  "timezone": "America/Sao_Paulo",
   "adults": 1,
   "maxPrice": null,
+  "maxStops": null,
+  "departureTimeStart": null,
+  "departureTimeEnd": null,
+  "airlines": [],
   "intervalMinutes": 720,
   "maxDetailsPerCycle": 3,
   "requestBudget": 240

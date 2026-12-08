@@ -1,12 +1,19 @@
 import { readFile } from 'node:fs/promises';
-import { validate, dates } from './core.js';
+import { validate, dates, resolveRoutes } from './core.js';
 const root = new URL('../', import.meta.url);
 try {
   const config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
   validate(config);
-  console.log(`Rota: ${config.origin} → ${config.destinations.join(', ')}`);
-  const days = dates(config);
-  console.log(`Período restante: ${days.length} dias${days.length ? ` (${days[0]} a ${days.at(-1)})` : ' — atualize config.json'}`);
+  const routes = resolveRoutes(config);
+  let activeWithDays = 0;
+  for (const route of routes) {
+    const days = dates(route);
+    const arrow = route.tripType === 'round_trip' ? '⇄' : '→';
+    const trip = route.tripType === 'round_trip' ? (route.roundTripDays ? `ida e volta ${route.roundTripDays}d` : `ida ${route.startDate} · volta ${route.endDate}`) : 'só ida';
+    const status = route.enabled ? 'ativa' : 'pausada';
+    if (route.enabled && days.length) activeWithDays++;
+    console.log(`Rota [${route.name}] (${status}, ${trip}, ${route.adults} ad.): ${route.origins.join(', ')} ${arrow} ${route.destinations.join(', ')} — ${days.length} dias${days.length ? ` (${days[0]} a ${days.at(-1)})` : ' — atualize config.json'}`);
+  }
   let missing = false;
   for (const key of ['SERPAPI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID']) {
     const ok = Boolean(process.env[key]?.trim());
@@ -17,5 +24,5 @@ try {
   try { usage = JSON.parse(await readFile(new URL('data/usage.json', root), 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   console.log(`Tentativas locais: ${usage.requests}/${config.requestBudget ?? 240}`);
   console.log('Diagnóstico local: nenhuma chamada externa ou mensagem enviada.');
-  if (missing || !days.length) process.exitCode = 1;
+  if (missing || !activeWithDays) process.exitCode = 1;
 } catch (error) { console.error(error.message); process.exitCode = 1; }
