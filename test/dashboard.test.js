@@ -41,4 +41,14 @@ test('acesso LAN exige senha (Basic Auth), bloqueia hosts públicos e libera /he
   const ts=await req(port,'/',{Host:`radar.tail1234.ts.net:${port}`,Authorization:'Basic '+Buffer.from('admin:segredo123').toString('base64')});
   assert.equal(ts.status,200);
  }finally{await new Promise(resolve=>lan.close(resolve));}
+
+ const tsOnly=dashboardServer({allowTailscaleNoAuth:true,password:''});
+ await new Promise(resolve=>tsOnly.listen(0,'127.0.0.1',resolve));
+ try{
+  const port=tsOnly.address().port;
+  assert.equal((await req(port,'/',{Host:`100.125.33.64:${port}`})).status,200);
+  assert.equal((await req(port,'/',{Host:`radar.tail1234.ts.net:${port}`})).status,200);
+  assert.equal((await req(port,'/',{Host:`192.168.0.10:${port}`})).status,403);
+  assert.equal((await req(port,'/',{Host:`example.com:${port}`})).status,403);
+ }finally{await new Promise(resolve=>tsOnly.close(resolve));}
 });

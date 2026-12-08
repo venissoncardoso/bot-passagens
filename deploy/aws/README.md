@@ -84,10 +84,10 @@ TELEGRAM_BOT_TOKEN=seu_token_telegram
 TELEGRAM_CHAT_ID=seu_chat_id
 
 DASHBOARD_BIND=100.x.y.z
-DASHBOARD_ALLOW_LAN=true
-DASHBOARD_USER=admin
-DASHBOARD_PASSWORD=crie-uma-senha-forte
+DASHBOARD_ALLOW_TAILSCALE_NOAUTH=true
 ```
+
+> Se quiser exigir também usuário e senha além do Tailscale, basta definir `DASHBOARD_USER=admin` e `DASHBOARD_PASSWORD=sua-senha-forte` no `.env`.
 
 Salve no `nano`: `Ctrl+O` → `Enter` → `Ctrl+X`.
 
