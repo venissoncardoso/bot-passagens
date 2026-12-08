@@ -47,14 +47,14 @@ test('painel filtra por escalas e horário e destaca ofertas pelo preço-alvo se
   vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(get('count').textContent, 3);
-  assert.match(get('route').textContent, /Alvo R\$\s*700,00 · Direto/);
-  assert.match(get('table-count').textContent, /3 REGISTROS · 2 NO ALVO · 1 ACIMA/);
+  assert.match(get('route').textContent, /Destaque até R\$\s*700,00 · Direto/);
+  assert.match(get('table-count').textContent, /3 REGISTROS · 2 EM DESTAQUE · 1 ACIMA/);
   assert.deepEqual(get('rows').children.map(r => r.className), ['offer-target', 'offer-above', 'offer-target']);
 
   get('max').value = '650';
   get('max').listeners.input();
   assert.equal(get('count').textContent, 3);
-  assert.match(get('table-count').textContent, /3 REGISTROS · 1 NO ALVO · 2 ACIMA/);
+  assert.match(get('table-count').textContent, /3 REGISTROS · 1 EM DESTAQUE · 2 ACIMA/);
   assert.deepEqual(get('rows').children.map(r => r.className), ['offer-target', 'offer-above', 'offer-above']);
 
   get('stops').value = '0';

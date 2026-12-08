@@ -63,7 +63,7 @@ if (demo) {
       const tripLabel = isRoundTrip ? `ida e volta (${route.roundTripDays ? `${tripDays} ${tripDays === 1 ? 'dia' : 'dias'}` : `${route.startDate} → ${route.endDate}`})` : 'só de ida';
       const passengers = `${route.adults} ${route.adults === 1 ? 'adulto' : 'adultos'}`;
       const prefix = hasCustomRoutes ? `[${route.name}${route.enabled ? '' : ' · pausada'}] ` : '';
-      console.log(`Monitor SerpApi com calendário ${prefix}(${tripLabel}): ${route.origins.join(', ')} ${isRoundTrip ? '⇄' : '→'} ${route.destinations.join(', ')} até ${route.endDate} (${passengers}); ${route.maxPrice === null ? 'sem preço-alvo' : 'preço-alvo R$ ' + route.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
+      console.log(`Monitor SerpApi com calendário ${prefix}(${tripLabel}): ${route.origins.join(', ')} ${isRoundTrip ? '⇄' : '→'} ${route.destinations.join(', ')} até ${route.endDate} (${passengers}); ${route.maxPrice === null ? 'sem valor ideal' : 'valor ideal R$ ' + route.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
     }
     if (testAlert) console.log('TESTE: qualquer preço, no máximo uma mensagem, sem alterar os alertas normais.');
     while (!abort.signal.aborted) {

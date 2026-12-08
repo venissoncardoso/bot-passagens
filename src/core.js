@@ -221,12 +221,12 @@ export function message(o) {
   const roundTrip = Boolean(o.returnDate);
   const hasTarget = Number.isFinite(o.targetPrice) && o.targetPrice > 0;
   const inTarget = hasTarget && o.price <= o.targetPrice;
-  const targetBanner = inTarget ? `🔥 DENTRO DO PREÇO-ALVO (até R$ ${o.targetPrice.toFixed(2)})!\n` : '';
+  const targetBanner = inTarget ? `🔥 ÓTIMO PREÇO (até R$ ${o.targetPrice.toFixed(2)})!\n` : '';
   const routeHeader = o.routeName ? `📌 ${o.routeName}\n` : '';
   const title = roundTrip
     ? `Passagem ida e volta: ${o.origin} ⇄ ${o.destination}`
     : `Passagem só de ida: ${o.origin} → ${o.destination}`;
-  const targetNote = hasTarget && !inTarget ? ` — acima do preço-alvo de R$ ${o.targetPrice.toFixed(2)}` : '';
+  const targetNote = hasTarget && !inTarget ? ` — acima do valor ideal de R$ ${o.targetPrice.toFixed(2)}` : '';
   const priceLine = (adults === 1
     ? `R$ ${o.price.toFixed(2)} por adulto (total cotado)`
     : `R$ ${o.price.toFixed(2)} para ${adults} adultos (total cotado; ~R$ ${(o.price / adults).toFixed(2)} por adulto)`) + targetNote;

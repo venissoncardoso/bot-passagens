@@ -37,7 +37,7 @@ function inTimeWindow(departure, start, end) {
 }
 function describeFilters(c) {
   const parts = [];
-  if (Number.isFinite(c.maxPrice) && c.maxPrice > 0) parts.push(`Alvo ${money(c.maxPrice)}`);
+  if (Number.isFinite(c.maxPrice) && c.maxPrice > 0) parts.push(`Destaque até ${money(c.maxPrice)}`);
   if (c.maxStops === 0) parts.push('Direto');
   else if (Number.isInteger(c.maxStops) && c.maxStops > 0) parts.push(`Até ${c.maxStops} ${c.maxStops === 1 ? 'escala' : 'escalas'}`);
   if (c.departureTimeStart && c.departureTimeEnd) parts.push(`${c.departureTimeStart}–${c.departureTimeEnd}`);
@@ -109,7 +109,7 @@ function render() {
     cell(row,'').append(a); $('rows').append(row);
   }
   $('table-count').textContent = inTargetCount + aboveTargetCount > 0
-    ? `${records.length} REGISTROS · ${inTargetCount} NO ALVO · ${aboveTargetCount} ACIMA`
+    ? `${records.length} REGISTROS · ${inTargetCount} EM DESTAQUE · ${aboveTargetCount} ACIMA`
     : `${records.length} REGISTROS`;
   if (!records.length) { const row=document.createElement('tr'); const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
   const chartTarget = overrideTarget ?? (distinctTargets.size === 1 ? [...distinctTargets][0] : null);
@@ -130,7 +130,7 @@ function draw(records, chartTarget = null) {
   if (chartTarget !== null) {
     const ty = 190 - (chartTarget - min) * 165 / spread;
     el('line',{x1:85,y1:ty,x2:970,y2:ty,stroke:'#087d73','stroke-width':2,'stroke-dasharray':'7 5'});
-    el('text',{x:965,y:Math.max(18,ty-6),fill:'#06665d','text-anchor':'end','font-size':13,'font-weight':'700'},`Preço-alvo: ${money(chartTarget)}`);
+    el('text',{x:965,y:Math.max(18,ty-6),fill:'#06665d','text-anchor':'end','font-size':13,'font-weight':'700'},`Valor ideal: ${money(chartTarget)}`);
   }
   const pts=entries.map((e,i)=>[85+(entries.length===1?440:i*885/(entries.length-1)),190-(e[1]-min)*165/spread]);
   el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#0c9488','stroke-width':3});
@@ -139,7 +139,7 @@ function draw(records, chartTarget = null) {
     const above = chartTarget !== null && entries[i][1] > chartTarget;
     const c=el('circle',{cx:x,cy:y,r:within?6.5:(above?4.5:5),fill:within?'#067a6f':(above?'#7a95a6':'#0c9488'),...(within?{stroke:'#ffffff','stroke-width':2}:{})});
     const title=document.createElementNS(ns,'title');
-    title.textContent=`${entries[i][0]}: ${money(entries[i][1])}${within?' (dentro do preço-alvo)':(above?' (acima do preço-alvo)':'')}`;
+    title.textContent=`${entries[i][0]}: ${money(entries[i][1])}${within?' (até o valor ideal)':(above?' (acima do valor ideal)':'')}`;
     c.append(title);
   });
   for(const i of new Set([0,Math.floor((entries.length-1)/2),entries.length-1]))el('text',{x:pts[i][0],y:235,fill:'#6b8293','text-anchor':'middle','font-size':14},entries[i][0].split('-').reverse().join('/'));

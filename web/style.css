@@ -26,6 +26,7 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .advanced-options summary{cursor:pointer;font-size:.95rem;font-weight:600;color:#36566a}
 .advanced-options[open] .advanced-fields{margin:18px 0 6px}
 #search-config .control-actions{margin-top:0;padding-top:2px}
+#search-config .field-note{margin:-14px 0 0}
 @media(max-width:900px){.trip-dates,.trip-filters{grid-template-columns:1fr 1fr}}
 @media(max-width:700px){.trip-mode,.trip-route{grid-template-columns:1fr}.advanced-fields{grid-template-columns:1fr}}
 @media(max-width:420px){.trip-dates,.trip-filters{grid-template-columns:1fr}.destination-entry{flex-wrap:wrap}.destination-entry input{flex-basis:100%}}

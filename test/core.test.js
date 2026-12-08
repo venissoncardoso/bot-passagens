@@ -102,10 +102,10 @@ test('suporta de 1 a 9 adultos na validação, link e mensagem', async () => {
   assert.match(text, /R\$ 2100\.00 para 3 adultos \(total cotado; ~R\$ 700\.00 por adulto\)/);
   assert.ok(text.includes(url.href));
   const highlighted = message({ ...o, targetPrice: 2100 });
-  assert.match(highlighted, /^🔥 DENTRO DO PREÇO-ALVO \(até R\$ 2100\.00\)!/);
+  assert.match(highlighted, /^🔥 ÓTIMO PREÇO \(até R\$ 2100\.00\)!/);
   const above = message({ ...o, targetPrice: 1800 });
-  assert.doesNotMatch(above, /DENTRO DO PREÇO-ALVO/);
-  assert.match(above, /acima do preço-alvo de R\$ 1800\.00/);
+  assert.doesNotMatch(above, /ÓTIMO PREÇO/);
+  assert.match(above, /acima do valor ideal de R\$ 1800\.00/);
 });
 
 test('valida ida e volta, calcula retorno e formata link e mensagem', async () => {
