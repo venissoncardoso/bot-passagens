@@ -228,9 +228,18 @@ async function getControl(fill = false) {
   const result = await response.json();
   if (result.disabled) {
     demoDisabled = true;
-    controlNotice.textContent = 'Modo demonstração: edição, controle do monitor e buscas reais desativados.';
     disableAll();
-    if (stopMonitorButton) stopMonitorButton.hidden = true;
+    if (result.readOnly) {
+      const configWorkspace = document.getElementById('config-workspace');
+      if (configWorkspace) configWorkspace.hidden = true;
+      const headerTag = document.getElementById('header-tag');
+      if (headerTag) headerTag.textContent = 'PAINEL PÚBLICO';
+      if (startMonitorButton) startMonitorButton.hidden = true;
+      if (stopMonitorButton) stopMonitorButton.hidden = true;
+    } else {
+      controlNotice.textContent = 'Modo demonstração: edição, controle do monitor e buscas reais desativados.';
+      if (stopMonitorButton) stopMonitorButton.hidden = true;
+    }
     return;
   }
   localToken = result.token; lastConfig = result.config;

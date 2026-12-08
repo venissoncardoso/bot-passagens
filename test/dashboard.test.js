@@ -51,4 +51,16 @@ test('acesso LAN exige senha (Basic Auth), bloqueia hosts públicos e libera /he
   assert.equal((await req(port,'/',{Host:`192.168.0.10:${port}`})).status,403);
   assert.equal((await req(port,'/',{Host:`example.com:${port}`})).status,403);
  }finally{await new Promise(resolve=>tsOnly.close(resolve));}
+
+ const pub=dashboardServer({readOnly:true});
+ await new Promise(resolve=>pub.listen(0,'127.0.0.1',resolve));
+ try{
+  const port=pub.address().port;
+  assert.equal((await req(port,'/',{Host:`radar.tail1234.ts.net`})).status,200);
+  const ctrl=await (await fetch(`http://127.0.0.1:${port}/api/control`)).json();
+  assert.deepEqual(ctrl,{disabled:true,readOnly:true});
+  for(const path of ['/api/config','/api/search','/api/monitor/start','/api/monitor/stop','/api/usage/reset','/api/history/clear','/api/telegram/test']){
+   assert.equal((await fetch(`http://127.0.0.1:${port}${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status,403);
+  }
+ }finally{await new Promise(resolve=>pub.close(resolve));}
 });

@@ -80,7 +80,7 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .chart-mode-btn{background:transparent;color:#3c5b6e;padding:7px 12px;border-radius:6px;font-size:.82rem;font-weight:600}
 .chart-mode-btn[aria-pressed=true]{background:white;color:#123e4c;box-shadow:0 1px 3px #16384b1f}
 .legend-main{float:none!important;color:#087d73!important}
-.routes-bar[hidden],.route-meta[hidden],#route-filter-wrap[hidden]{display:none}
+.routes-bar[hidden],.route-meta[hidden],#route-filter-wrap[hidden],#config-workspace[hidden]{display:none}
 .routes-bar{margin-top:20px;padding:16px 18px;background:#f7fafb;border:1px solid #e1eaef;border-radius:12px}
 .routes-bar-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .routes-bar-head button{padding:8px 14px;font-size:.85rem;font-weight:600}

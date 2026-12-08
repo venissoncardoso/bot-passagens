@@ -81,19 +81,19 @@ function validBasicAuth(header, expectedUser, expectedPass) {
   if (sep < 0) return false;
   return safeEqual(decoded.slice(0, sep), expectedUser) && safeEqual(decoded.slice(sep + 1), expectedPass);
 }
-export function dashboardServer({ base = root, demonstration = false, controller = localControl(base), allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true', allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true', username = process.env.DASHBOARD_USER || 'admin', password = process.env.DASHBOARD_PASSWORD || '' } = {}) {
+export function dashboardServer({ base = root, demonstration = false, readOnly = false, controller = localControl(base), allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true', allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true', username = process.env.DASHBOARD_USER || 'admin', password = process.env.DASHBOARD_PASSWORD || '' } = {}) {
   const token = randomBytes(32).toString('hex');
-  const authPass = String(password ?? '').trim();
+  const authPass = readOnly ? '' : String(password ?? '').trim();
   const authUser = String(username || 'admin').trim() || 'admin';
-  const lanEnabled = Boolean(allowLan) && authPass.length > 0 && !demonstration;
-  const tailscaleNoAuth = Boolean(allowTailscaleNoAuth) && !demonstration;
+  const lanEnabled = !readOnly && Boolean(allowLan) && authPass.length > 0 && !demonstration;
+  const tailscaleNoAuth = !readOnly && Boolean(allowTailscaleNoAuth) && !demonstration;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'");
     const host = (req.headers.host ?? '').split(':')[0];
     const isLocalHost = host === '127.0.0.1' || host === 'localhost';
-    const hostAllowed = isLocalHost || (lanEnabled && isPrivateLanHost(host)) || (tailscaleNoAuth && isTailscaleHost(host));
+    const hostAllowed = readOnly || isLocalHost || (lanEnabled && isPrivateLanHost(host)) || (tailscaleNoAuth && isTailscaleHost(host));
     if (!hostAllowed) { res.writeHead(403); res.end('Host inválido'); return; }
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
@@ -105,7 +105,7 @@ export function dashboardServer({ base = root, demonstration = false, controller
         return;
       }
       if (path === '/api/control' && req.method === 'GET') {
-        respond(200, demonstration ? { disabled: true } : { ...await controller.get(), token }); return;
+        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), token }); return;
       }
       const writeActions = {
         '/api/config': [200, input => controller.save(input)],
@@ -117,7 +117,7 @@ export function dashboardServer({ base = root, demonstration = false, controller
         '/api/telegram/test': [200, () => controller.testTelegram()]
       };
       if (writeActions[path] && req.method === 'POST') {
-        if (demonstration) { respond(403, { error: 'A demonstração não altera configurações nem executa buscas.' }); return; }
+        if (demonstration || readOnly) { respond(403, { error: readOnly ? 'Modo público somente leitura: alterações e buscas estão disponíveis apenas no painel administrativo.' : 'A demonstração não altera configurações nem executa buscas.' }); return; }
         const validOrigin = req.headers.origin === 'http://' + req.headers.host || req.headers.origin === 'https://' + req.headers.host;
         if (!validOrigin || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
         let body = '';
@@ -155,18 +155,23 @@ export function dashboardServer({ base = root, demonstration = false, controller
       else { res.writeHead(500); res.end(msg); }
     }
   });
-  server.on('close', () => controller.dispose?.());
+  server.on('close', () => { if (!readOnly) controller.dispose?.(); });
   return server;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const isDemo = process.argv.includes('--demo');
   const controller = localControl(root);
-  const server = dashboardServer({ demonstration: process.argv.includes('--demo'), controller });
+  const server = dashboardServer({ demonstration: isDemo, controller });
+  const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;
+  const publicServer = publicPort ? dashboardServer({ readOnly: true, controller }) : null;
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
     server.close();
     server.closeIdleConnections?.();
+    publicServer?.close();
+    publicServer?.closeIdleConnections?.();
     await Promise.race([
       controller.stopMonitor().catch(() => controller.dispose?.()),
       new Promise(resolve => { const timer = setTimeout(resolve, 6000); timer.unref?.(); })
@@ -179,4 +184,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = Number(process.env.PORT) || 3210;
   server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Porta ${port} ocupada. Encerre o painel anterior.` : 'Falha ao iniciar painel.'); process.exitCode = 1; });
   server.listen(port, host, () => console.log(`Radar de Passagens: http://127.0.0.1:${port} — painel local (bind ${host}:${port}); buscas externas somente pelos comandos do painel.`));
+  if (publicServer) {
+    publicServer.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Porta pública ${publicPort} ocupada.` : 'Falha ao iniciar painel público.'); process.exitCode = 1; });
+    publicServer.listen(publicPort, host, () => console.log(`Radar de Passagens (público somente leitura): bind ${host}:${publicPort}`));
+  }
 }

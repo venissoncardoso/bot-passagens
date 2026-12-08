@@ -30,6 +30,7 @@ services:
       PORT: 3210
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1}:3210:3210"
+      - "127.0.0.1:3211:3211"
     volumes:
       - ./config.json:/app/config.json
       - ./data:/app/data

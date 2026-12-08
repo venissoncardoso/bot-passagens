@@ -132,6 +132,19 @@ scp -i "$HOME\Downloads\radar-passagens.pem" -r data ubuntu@<IP_PUBLICO_EC2>:~/b
 
 ---
 
+## Opcional: link público HTTPS somente leitura (Tailscale Funnel)
+
+Se quiser compartilhar um link HTTPS público (`https://<maquina>.<tailnet>.ts.net`) para qualquer pessoa ver as ofertas, filtros e gráficos **sem login e sem poder alterar configurações nem gastar sua cota**:
+
+1. Ative **HTTPS Certificates** e **Funnel** em `https://login.tailscale.com/admin/dns`.
+2. Adicione `PUBLIC_READONLY_PORT=3211` ao `.env` na EC2 e recrie o container (`docker compose up -d`).
+3. Ative o Funnel apontando exclusivamente para a porta somente leitura `3211`:
+   ```bash
+   sudo tailscale funnel --bg 3211
+   ```
+   - Visitantes abrem `https://<maquina>.<tailnet>.ts.net` (somente leitura, sem botões de admin).
+   - Você continua administrando tudo em `http://<IP_TAILSCALE>:3210` (acessível só nos seus dispositivos Tailscale).
+
 ## Manutenção e atualizações futuras
 
 Para atualizar a versão na EC2 sempre que houver novidades no GitHub:
