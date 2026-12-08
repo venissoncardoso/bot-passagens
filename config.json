@@ -1,0 +1,16 @@
+{
+  "origin": "AJU",
+  "destinations": [
+    "GRU",
+    "CGH",
+    "VCP"
+  ],
+  "startDate": "2026-11-21",
+  "endDate": "2026-12-08",
+  "timezone": "America/Fortaleza",
+  "adults": 1,
+  "maxPrice": null,
+  "intervalMinutes": 720,
+  "maxDetailsPerCycle": 3,
+  "requestBudget": 240
+}

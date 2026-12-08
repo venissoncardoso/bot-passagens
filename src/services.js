@@ -1,0 +1,36 @@
+async function request(url, options = {}) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30000) });
+  // Não registrar URLs, respostas ou cabeçalhos que possam conter credenciais.
+  if (!response.ok) throw new Error(`Serviço respondeu HTTP ${response.status}`);
+  return response.json();
+}
+
+export function provider(env, beforeRequest = async () => {}) {
+  if (!env.SERPAPI_API_KEY) throw new Error('Preencha SERPAPI_API_KEY no arquivo .env. Crie sua conta em https://serpapi.com/');
+  const search = async (config, destination, date) => {
+    const query = new URLSearchParams({ engine: 'google_flights', departure_id: config.origin, arrival_id: destination, outbound_date: date, type: '2', adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY });
+    await beforeRequest();
+    const data = await request('https://serpapi.com/search.json?' + query);
+    if (data.error || data.search_metadata?.status === 'Error') throw new Error('SerpApi não concluiu a pesquisa; confira chave, cota e parâmetros no painel.');
+    if (data.search_metadata?.status !== 'Success') throw new Error('Resposta SerpApi sem confirmação de sucesso.');
+    if (data.best_flights !== undefined && !Array.isArray(data.best_flights) || data.other_flights !== undefined && !Array.isArray(data.other_flights)) throw new Error('Resposta SerpApi inválida.');
+    return [...(data.best_flights ?? []), ...(data.other_flights ?? [])].map(offer => ({ ...offer, searchUrl: data.search_metadata.google_flights_url }));
+  };
+  search.calendar = async (config, destination, start, end) => {
+    const query = new URLSearchParams({ engine: 'google_flights_calendar', departure_id: config.origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY });
+    await beforeRequest();
+    const data = await request('https://serpapi.com/search.json?' + query);
+    if (data.error || data.search_metadata?.status !== 'Success' || !Array.isArray(data.prices)) throw new Error('Calendário SerpApi indisponível ou inválido; confira chave e cota no painel.');
+    return data.prices;
+  };
+  return search;
+}
+
+export function channels(env) {
+  const result = {};
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) result.telegram = async text => {
+    const data = await request(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text }) });
+    if (!data.ok) throw new Error('Telegram recusou a mensagem.');
+  };
+  return result;
+}

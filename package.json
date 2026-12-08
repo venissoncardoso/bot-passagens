@@ -1,0 +1,19 @@
+{
+  "name": "bot-passagens",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.9.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/cli.js",
+    "demo": "node src/cli.js --demo",
+    "test": "node --test",
+    "test:alert": "node --env-file-if-exists=.env src/cli.js --test-alert",
+    "doctor": "node --env-file-if-exists=.env src/doctor.js",
+    "dashboard": "node src/dashboard.js",
+    "dashboard:demo": "node src/dashboard.js --demo"
+  },
+  "description": "Monitor de tarifas aéreas com calendário de preços, orçamento de API e alertas no Telegram"
+}
