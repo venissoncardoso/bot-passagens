@@ -145,7 +145,7 @@ if (demo) {
               : route.adults === 1 && !routePrefix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}a${route.adults}:${offer.key}`;
             for (const [name, send] of Object.entries(available)) {
               try {
-                const sent = await deliverAlert({ state, key, channel: name, price: offer.price, text, send, persist: save });
+                const sent = await deliverAlert({ state, key, channel: name, price: offer.price, text, send, persist: save, minPriceDrop: config.minPriceDrop ?? 0 });
                 if (sent) { alertsSent++; console.log(`Alerta aceito pelo serviço ${name}: R$ ${offer.price}.`); }
               } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
             }

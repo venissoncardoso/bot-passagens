@@ -75,6 +75,7 @@ export function dashboardServer({ base = root, demonstration = false, controller
         '/api/monitor/start': [202, () => controller.startMonitor()],
         '/api/monitor/stop': [200, () => controller.stopMonitor()],
         '/api/usage/reset': [200, () => controller.resetUsage()],
+        '/api/history/clear': [200, () => controller.clearHistory()],
         '/api/telegram/test': [200, () => controller.testTelegram()]
       };
       if (writeActions[path] && req.method === 'POST') {

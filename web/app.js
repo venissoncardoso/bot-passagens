@@ -4,6 +4,13 @@ const filterIds = ['route-filter','origin-filter','destination','departure','max
 let data;
 let filteredRecords = [];
 let refreshCount = 0;
+let chartMode = 'checked';
+function sortRecords(records) {
+  const mode = $('sort-offers')?.value || 'recent';
+  if (mode === 'price') return [...records].sort((a, b) => a.price - b.price || a.departure.localeCompare(b.departure) || b.checkedAt.localeCompare(a.checkedAt));
+  if (mode === 'departure') return [...records].sort((a, b) => a.departure.localeCompare(b.departure) || a.price - b.price || b.checkedAt.localeCompare(a.checkedAt));
+  return [...records].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
+}
 function flightSearchUrl(o) {
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : (data?.config?.adults ?? 1);
   const passengers = `${adults} ${adults === 1 ? 'adult' : 'adults'}`;
@@ -23,7 +30,7 @@ function csvCell(value) {
 }
 function buildCsv(records) {
   const header = ['origem','destino','rota','tipo_viagem','partida','volta','companhia','escalas','adultos','preco_brl','consultado_em','link_google_flights'];
-  const rows = [...records].sort((a,b) => b.checkedAt.localeCompare(a.checkedAt)).map(o => [
+  const rows = sortRecords(records).map(o => [
     o.origin, o.destination, o.routeName ?? o.routeId ?? '', o.returnDate ? 'ida_e_volta' : 'so_de_ida', o.departure.replace('T',' '), o.returnDate ?? '', o.carrier, o.stops ?? '', o.adults ?? 1, o.price.toFixed(2), o.checkedAt, flightSearchUrl(o)
   ].map(csvCell).join(','));
   return '\uFEFF' + [header.join(','), ...rows].join('\r\n') + '\r\n';
@@ -91,7 +98,7 @@ function render() {
     }
   }
   $('rows').replaceChildren();
-  for (const o of [...records].sort((a,b) => b.checkedAt.localeCompare(a.checkedAt)).slice(0,100)) {
+  for (const o of sortRecords(records).slice(0,100)) {
     const row = document.createElement('tr');
     const target = targetFor(o);
     cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`); cell(row,o.carrier); cell(row,o.stops ?? '—');
@@ -116,12 +123,22 @@ function render() {
   draw(records, chartTarget);
 }
 function draw(records, chartTarget = null) {
+  const byDeparture = chartMode === 'departure';
+  if ($('chart-hint')) $('chart-hint').textContent = byDeparture
+    ? 'Cada ponto representa o menor preço encontrado para cada data de viagem, entre os filtros selecionados.'
+    : 'Cada ponto representa o menor preço observado no dia da consulta, entre os filtros selecionados.';
+  if ($('chart-legend-label')) $('chart-legend-label').textContent = byDeparture
+    ? '● Menor preço por data da viagem'
+    : '● Menor preço por dia da consulta';
   const daily = new Map();
-  for (const o of records) { const d = new Date(o.checkedAt).toLocaleDateString('sv-SE'); daily.set(d, Math.min(daily.get(d) ?? Infinity, o.price)); }
+  for (const o of records) {
+    const d = byDeparture ? o.departure.slice(0, 10) : new Date(o.checkedAt).toLocaleDateString('sv-SE');
+    daily.set(d, Math.min(daily.get(d) ?? Infinity, o.price));
+  }
   const entries = [...daily].sort(([a],[b]) => a.localeCompare(b));
   $('chart').replaceChildren();
   if (!entries.length) { $('chart').textContent='O histórico aparecerá aqui após a primeira cotação.'; return; }
-  const ns='http://www.w3.org/2000/svg'; const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox','0 0 1000 250'); svg.setAttribute('role','img'); svg.setAttribute('aria-label','Menor preço diário das cotações filtradas');
+  const ns='http://www.w3.org/2000/svg'; const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox','0 0 1000 250'); svg.setAttribute('role','img'); svg.setAttribute('aria-label', byDeparture ? 'Menor preço por data da viagem' : 'Menor preço diário das cotações filtradas');
   function el(tag,attrs,text) {const e=document.createElementNS(ns,tag);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text)e.textContent=text;svg.append(e);return e;}
   const scaleValues = entries.map(e => e[1]);
   if (chartTarget !== null) scaleValues.push(chartTarget);
@@ -225,8 +242,18 @@ function setHistoryView(view, focus = false) {
   if ($('tab-chart')) $('tab-chart').setAttribute('aria-selected', String(showChart));
   if ($('panel-table')) $('panel-table').hidden = showChart;
   if ($('panel-chart')) $('panel-chart').hidden = !showChart;
+  if ($('sort-offers')) $('sort-offers').hidden = showChart;
   if (focus) $(showChart ? 'tab-chart' : 'tab-table')?.focus?.();
 }
+function setChartMode(mode) {
+  chartMode = mode === 'departure' ? 'departure' : 'checked';
+  if ($('chart-by-checked')) $('chart-by-checked').setAttribute('aria-pressed', String(chartMode === 'checked'));
+  if ($('chart-by-departure')) $('chart-by-departure').setAttribute('aria-pressed', String(chartMode === 'departure'));
+  if (data) render();
+}
+$('sort-offers')?.addEventListener('change', () => { if (data) render(); });
+$('chart-by-checked')?.addEventListener('click', () => setChartMode('checked'));
+$('chart-by-departure')?.addEventListener('click', () => setChartMode('departure'));
 $('tab-table')?.addEventListener('click', () => setHistoryView('table'));
 $('tab-chart')?.addEventListener('click', () => setHistoryView('chart'));
 for (const [id, otherView] of [['tab-table', 'chart'], ['tab-chart', 'table']]) {

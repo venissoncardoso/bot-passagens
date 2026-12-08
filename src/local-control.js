@@ -57,10 +57,12 @@ function cleanRouteFields(input) {
 }
 
 const cleanTime = value => (value === '' || value === undefined || value === null ? null : typeof value === 'string' ? value.trim() : value);
+const cleanMinPriceDrop = value => (value === '' || value === undefined || value === null || value === 0 ? null : value);
 
 export function cleanConfig(input) {
   const quietHoursStart = cleanTime(input.quietHoursStart);
   const quietHoursEnd = cleanTime(input.quietHoursEnd);
+  const minPriceDrop = cleanMinPriceDrop(input.minPriceDrop);
   const quietHoursEnabled = input.quietHoursEnabled !== undefined
     ? Boolean(input.quietHoursEnabled)
     : Boolean(quietHoursStart && quietHoursEnd);
@@ -83,6 +85,7 @@ export function cleanConfig(input) {
       intervalMinutes: input.intervalMinutes,
       maxDetailsPerCycle: input.maxDetailsPerCycle,
       requestBudget: input.requestBudget,
+      minPriceDrop,
       quietHoursEnabled,
       quietHoursStart,
       quietHoursEnd,
@@ -100,6 +103,7 @@ export function cleanConfig(input) {
     intervalMinutes: input.intervalMinutes,
     maxDetailsPerCycle: input.maxDetailsPerCycle,
     requestBudget: input.requestBudget,
+    minPriceDrop,
     quietHoursEnabled,
     quietHoursStart,
     quietHoursEnd
@@ -309,6 +313,19 @@ export function localControl(base, customLaunch, customTelegram) {
           }
         }
         return { usage: { requests: 0, budget: config.requestBudget ?? 240 } };
+      } finally { if (release) await release(); busy = false; }
+    },
+    async clearHistory() {
+      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de limpar o histórico.' : 'Há uma operação em andamento. Aguarde o término.');
+      busy = true;
+      let release;
+      try {
+        await mkdir(new URL('data/', base), { recursive: true });
+        release = await acquireLock(new URL('data/monitor.lock', base));
+        for (const file of ['data/history.jsonl', 'data/calendar.jsonl']) {
+          try { await unlink(new URL(file, base)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        }
+        return { cleared: true };
       } finally { if (release) await release(); busy = false; }
     },
     async testTelegram() {

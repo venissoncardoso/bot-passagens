@@ -151,6 +151,7 @@ export function validate(c) {
   if (!Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; intervalo deve ser de pelo menos 1 minuto.');
   today(c.timezone);
   if (!Number.isInteger(c.maxDetailsPerCycle ?? 3) || (c.maxDetailsPerCycle ?? 3) < 1 || !Number.isInteger(c.requestBudget ?? 240) || (c.requestBudget ?? 240) < 1) throw new Error('Limites de consultas inválidos.');
+  if (c.minPriceDrop !== undefined && c.minPriceDrop !== null && (!Number.isFinite(c.minPriceDrop) || c.minPriceDrop < 0)) throw new Error('Queda mínima para novo alerta inválida.');
   if (c.quietHoursEnabled !== undefined && typeof c.quietHoursEnabled !== 'boolean') throw new Error('Opção de horário de silêncio inválida.');
   const qs = c.quietHoursStart ?? null;
   const qe = c.quietHoursEnd ?? null;
@@ -236,7 +237,12 @@ export function normalize(offer) {
   return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', ') };
 }
 
-export function shouldAlert(previous, price) { return previous === undefined || price < previous; }
+export function shouldAlert(previous, price, minPriceDrop = 0) {
+  if (previous === undefined) return true;
+  if (price >= previous) return false;
+  const minDrop = Number.isFinite(minPriceDrop) && minPriceDrop > 0 ? minPriceDrop : 0;
+  return previous - price >= minDrop - 1e-9;
+}
 
 export function message(o) {
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;

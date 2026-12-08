@@ -72,6 +72,14 @@ test('painel filtra por escalas e horário e destaca ofertas pelo preço-alvo se
   assert.equal(get('stops').value, '');
   assert.equal(get('time-start').value, '');
   assert.equal(get('max').value, '');
+
+  get('sort-offers').value = 'price';
+  get('sort-offers').listeners.change();
+  assert.equal(get('rows').children[0].children[0].textContent, 'AJU → VCP');
+  assert.equal(get('rows').children[2].children[0].textContent, 'AJU → CGH');
+
+  get('chart-by-departure').listeners.click();
+  assert.match(get('chart-legend-label').textContent, /data da viagem/);
 });
 
 test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas', async () => {

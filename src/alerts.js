@@ -1,7 +1,7 @@
 import { shouldAlert } from './core.js';
 
-export async function deliverAlert({ state, key, channel, price, text, send, persist }) {
-  if (!shouldAlert(state[key]?.[channel], price)) return false;
+export async function deliverAlert({ state, key, channel, price, text, send, persist, minPriceDrop = 0 }) {
+  if (!shouldAlert(state[key]?.[channel], price, minPriceDrop)) return false;
   await send(text);
   const next = { ...state, [key]: { ...state[key], [channel]: price } };
   await persist(next);

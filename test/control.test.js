@@ -99,6 +99,7 @@ test('rotas HTTP de monitor e reset exigem token local e ficam bloqueadas no mod
   startMonitor:async()=>{hits.push('start');return {monitor:{state:'running'}};},
   stopMonitor:async()=>{hits.push('stop');return {monitor:{state:'stopped'}};},
   resetUsage:async()=>{hits.push('reset');return {usage:{requests:0}};},
+  clearHistory:async()=>{hits.push('clear-history');return {cleared:true};},
   testTelegram:async()=>{hits.push('telegram-test');return {ok:true};}
  };
  const server=dashboardServer({base:f.base,controller});
@@ -111,14 +112,15 @@ test('rotas HTTP de monitor e reset exigem token local e ficam bloqueadas no mod
   assert.equal((await fetch(base+'/api/monitor/start',{method:'POST',headers,body:'{}'})).status,202);
   assert.equal((await fetch(base+'/api/monitor/stop',{method:'POST',headers,body:'{}'})).status,200);
   assert.equal((await fetch(base+'/api/usage/reset',{method:'POST',headers,body:'{}'})).status,200);
+  assert.equal((await fetch(base+'/api/history/clear',{method:'POST',headers,body:'{}'})).status,200);
   assert.equal((await fetch(base+'/api/telegram/test',{method:'POST',headers,body:'{}'})).status,200);
-  assert.deepEqual(hits,['start','stop','reset','telegram-test']);
+  assert.deepEqual(hits,['start','stop','reset','clear-history','telegram-test']);
  }finally{await new Promise(resolve=>server.close(resolve));await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
  const demo=dashboardServer({demonstration:true});
  await new Promise(resolve=>demo.listen(0,'127.0.0.1',resolve));
  try{
   const base=`http://127.0.0.1:${demo.address().port}`;
-  for(const path of ['/api/monitor/start','/api/monitor/stop','/api/usage/reset','/api/telegram/test']){
+  for(const path of ['/api/monitor/start','/api/monitor/stop','/api/usage/reset','/api/history/clear','/api/telegram/test']){
    assert.equal((await fetch(base+path,{method:'POST'})).status,403);
   }
  }finally{await new Promise(resolve=>demo.close(resolve));}
@@ -180,9 +182,16 @@ test('testTelegram envia mensagem sem gastar cota e salva horário de silêncio'
   assert.equal(config.quietHoursEnabled,true);
   assert.equal(config.quietHoursStart,'23:00');
   assert.equal(config.quietHoursEnd,'07:00');
-  const {config:disabled}=await c.save({...f.config,quietHoursEnabled:false,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  const {config:disabled}=await c.save({...f.config,minPriceDrop:25,quietHoursEnabled:false,quietHoursStart:'23:00',quietHoursEnd:'07:00'});
+  assert.equal(disabled.minPriceDrop,25);
   assert.equal(disabled.quietHoursEnabled,false);
   assert.equal(disabled.quietHoursStart,'23:00');
+  await mkdir(join(f.dir,'data'),{recursive:true});
+  await writeFile(join(f.dir,'data','history.jsonl'),'{"a":1}\n');
+  await writeFile(join(f.dir,'data','usage.json'),'{"requests":7}');
+  assert.deepEqual(await c.clearHistory(),{cleared:true});
+  await assert.rejects(readFile(join(f.dir,'data','history.jsonl')),{code:'ENOENT'});
+  assert.equal((await c.get()).usage.requests,7);
   await assert.rejects(c.save({...f.config,quietHoursEnabled:true,quietHoursStart:'23:00',quietHoursEnd:''}),/início e fim/);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
