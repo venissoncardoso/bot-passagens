@@ -158,8 +158,9 @@ async function load() {
       health = document.createElement('p');
       health.id = 'cycle-health';
       health.className = 'cycle-health';
-      if ($('monitor').parentElement.append) $('monitor').parentElement.append(health);
-      else $('monitor').parentElement.after(health);
+      const host = $('monitor').closest?.('aside') ?? $('monitor').parentElement;
+      if (host.append) host.append(health);
+      else host.after(health);
     }
     const cycle = data.health?.lastCycle;
     const lastError = data.health?.lastError;
@@ -207,9 +208,11 @@ async function load() {
     render();
     refreshCount++;
     $('refresh-status').textContent=`✓ Atualização ${refreshCount} concluída às ${new Date().toLocaleTimeString('pt-BR')}`;
+    $('notice').className = data.mode === 'demo' || data.skipped ? 'notice-warn' : '';
     $('notice').textContent=[`Painel atualizado às ${new Date().toLocaleTimeString('pt-BR')}: ${data.records.length} cotações no histórico. Esta ação apenas relê os dados salvos; não inicia uma busca de passagens.`,data.mode==='demo'?'DEMONSTRAÇÃO: preços fictícios. Nenhuma consulta ou mensagem é realizada.':'',data.skipped?`${data.skipped} registros inválidos foram ignorados.`:'',data.truncated?'Exibindo as últimas 5.000 cotações.':''].filter(Boolean).join(' ');
   } catch {
     $('refresh-status').textContent='Falha na atualização. Tente novamente.';
+    $('notice').className = 'notice-warn';
     $('notice').textContent='Não foi possível atualizar o painel. Confira o servidor e os arquivos locais; os últimos dados exibidos podem estar desatualizados.';
   }
   finally {$('refresh').disabled=false;$('refresh').textContent='Atualizar dados';}
