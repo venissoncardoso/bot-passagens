@@ -200,3 +200,30 @@ test('testTelegram envia mensagem sem gastar cota e salva horário de silêncio'
   await assert.rejects(c.save({...f.config,quietHoursEnabled:true,quietHoursStart:'23:00',quietHoursEnd:''}),/início e fim/);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
+
+test('monitor contínuo retoma automaticamente após reinício mas respeita parada manual',async()=>{
+ const f=await fixture();
+ try{
+  const makeChild=()=>{
+   const child=new EventEmitter();
+   child.pid=55555; child.connected=true;
+   child.send=()=>{setImmediate(()=>child.emit('exit',0));};
+   child.kill=()=>{setImmediate(()=>child.emit('exit',0));};
+   return child;
+  };
+  let starts=0;
+  const c1=localControl(f.base,()=>{starts++; return makeChild();});
+  await c1.startMonitor();
+  assert.equal(starts,1);
+  // Simula encerramento por reinício do container/EC2 (não grava parada manual)
+  await c1.stopMonitor({persistStop:false});
+  const c2=localControl(f.base,()=>{starts++; return makeChild();});
+  assert.equal(await c2.resumeMonitorIfWanted(),true);
+  assert.equal(starts,2);
+  // Parada manual pelo usuário desativa auto-retomada
+  await c2.stopMonitor();
+  const c3=localControl(f.base,()=>{starts++; return makeChild();});
+  assert.equal(await c3.resumeMonitorIfWanted(),false);
+  assert.equal(starts,2);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});

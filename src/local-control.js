@@ -177,6 +177,26 @@ export function localControl(base, customLaunch, customTelegram) {
       pid: managed ? (monitorProc.pid ?? null) : (external ? externalLock.pid : null)
     };
   };
+  const monitorStatePath = new URL('data/monitor-state.json', base);
+  const readMonitorAutoStart = async () => {
+    try { return Boolean(JSON.parse(await readFile(monitorStatePath, 'utf8')).autoStart); } catch { return false; }
+  };
+  const saveMonitorAutoStart = async autoStart => {
+    await mkdir(new URL('data/', base), { recursive: true });
+    const tempPath = new URL('data/monitor-state.tmp', base);
+    const body = JSON.stringify({ autoStart: Boolean(autoStart), updatedAt: new Date().toISOString() }, null, 2);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await writeFile(tempPath, body);
+      try { await rename(tempPath, monitorStatePath); return; }
+      catch (error) {
+        if ((error.code === 'EPERM' || error.code === 'EBUSY') && attempt < 5) {
+          await sleep(25 * (attempt + 1));
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
   return {
     async get() {
       const config = await read();
@@ -256,6 +276,7 @@ export function localControl(base, customLaunch, customTelegram) {
         monitorProc = child;
         stoppingMonitor = false;
         monitorInfo = { state: 'running', managed: true, pid: child.pid ?? null, startedAt: new Date().toISOString(), stoppedAt: null, exitCode: null };
+        await saveMonitorAutoStart(true);
         child.once('error', () => {
           if (monitorProc === child) monitorProc = null;
           stoppingMonitor = false;
@@ -270,7 +291,8 @@ export function localControl(base, customLaunch, customTelegram) {
         return { monitor: await monitorSnapshot() };
       } finally { if (release) await release(); busy = false; }
     },
-    async stopMonitor() {
+    async stopMonitor({ persistStop = true } = {}) {
+      if (persistStop) await saveMonitorAutoStart(false);
       if (!monitorProc) {
         const external = await readExternalLock();
         if (external.active) throw Error(`O monitor foi iniciado fora do painel (PID ${external.pid}). Encerre-o no terminal com Ctrl+C.`);
@@ -293,6 +315,12 @@ export function localControl(base, customLaunch, customTelegram) {
         }
       });
       return { monitor: await monitorSnapshot() };
+    },
+    async resumeMonitorIfWanted() {
+      if (!await readMonitorAutoStart()) return false;
+      if (monitorProc) return true;
+      await this.startMonitor();
+      return true;
     },
     async resetUsage() {
       if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de zerar o contador local.' : 'Há uma operação em andamento. Aguarde o término.');

@@ -121,6 +121,7 @@ Pare o monitor antes de testar o alerta. O modo test:alert não altera o estado 
 - data/alerts.json: menor preço enviado para cada itinerário.
 - data/usage.json: tentativas consumidas por este projeto.
 - data/monitor.lock: PID e horário da execução ativa.
+- data/monitor-state.json: registra se o monitor iniciado pelo painel estava ativo para retomá-lo automaticamente após reinício do container ou servidor.
 
 As gravações de estado usam arquivo temporário e renomeação. A trava é criada de forma exclusiva. Quando um PID anterior comprovadamente não existe, a trava pode ser recuperada automaticamente. Travas antigas vazias ou processos sem permissão de inspeção exigem verificação manual. Reutilização de PID pode exigir intervenção, de forma conservadora.
 

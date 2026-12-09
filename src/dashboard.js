@@ -173,7 +173,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     publicServer?.close();
     publicServer?.closeIdleConnections?.();
     await Promise.race([
-      controller.stopMonitor().catch(() => controller.dispose?.()),
+      controller.stopMonitor({ persistStop: false }).catch(() => controller.dispose?.()),
       new Promise(resolve => { const timer = setTimeout(resolve, 6000); timer.unref?.(); })
     ]);
     process.exit(0);
@@ -183,7 +183,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT) || 3210;
   server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Porta ${port} ocupada. Encerre o painel anterior.` : 'Falha ao iniciar painel.'); process.exitCode = 1; });
-  server.listen(port, host, () => console.log(`Radar de Passagens: http://127.0.0.1:${port} — painel local (bind ${host}:${port}); buscas externas somente pelos comandos do painel.`));
+  server.listen(port, host, () => {
+    console.log(`Radar de Passagens: http://127.0.0.1:${port} — painel local (bind ${host}:${port}); buscas externas somente pelos comandos do painel.`);
+    if (!isDemo) {
+      controller.resumeMonitorIfWanted?.()
+        .then(resumed => { if (resumed) console.log('Monitor contínuo retomado automaticamente após reinício.'); })
+        .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message));
+    }
+  });
   if (publicServer) {
     publicServer.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Porta pública ${publicPort} ocupada.` : 'Falha ao iniciar painel público.'); process.exitCode = 1; });
     publicServer.listen(publicPort, host, () => console.log(`Radar de Passagens (público somente leitura): bind ${host}:${publicPort}`));
