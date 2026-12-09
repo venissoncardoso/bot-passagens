@@ -80,6 +80,28 @@ test('painel filtra por escalas e horário e destaca ofertas pelo preço-alvo se
 
   get('chart-by-departure').listeners.click();
   assert.match(get('chart-legend-label').textContent, /data da viagem/);
+
+  get('page-size').value = '2';
+  get('page-size').listeners.change();
+  assert.equal(get('rows').children.length, 2);
+  assert.equal(get('page-indicator').textContent, '1 / 2');
+  assert.equal(get('page-prev').disabled, true);
+  assert.equal(get('page-next').disabled, false);
+
+  get('page-next').listeners.click();
+  assert.equal(get('rows').children.length, 1);
+  assert.equal(get('page-indicator').textContent, '2 / 2');
+  assert.equal(get('page-next').disabled, true);
+
+  get('page-prev').listeners.click();
+  assert.equal(get('page-indicator').textContent, '1 / 2');
+
+  records.push({ origin:'AJU', destination:'GRU', price:680, departure:'2026-12-01T08:30:00', checkedAt:'2026-11-27T11:00:00Z', carrier:'GOL', stops:0 });
+  get('page-size').value = '15';
+  get('dedupe-offers').checked = true;
+  get('dedupe-offers').listeners.change();
+  assert.equal(get('rows').children.length, 3);
+  assert.match(get('table-count').textContent, /3 VOOS ÚNICOS \(4 COTAÇÕES\)/);
 });
 
 test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas', async () => {

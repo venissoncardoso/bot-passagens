@@ -72,7 +72,13 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .table-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .table-actions button{padding:9px 14px;font-size:.85rem}
 .compact-select{min-height:36px;padding:6px 10px;font-size:.85rem;border-radius:7px;width:auto}
-.compact-select[hidden]{display:none}
+.compact-select[hidden],.dedupe-toggle[hidden],.pagination-bar[hidden]{display:none}
+.dedupe-toggle{display:inline-flex;flex-direction:row;align-items:center;gap:7px;flex:0 0 auto;min-width:0;cursor:pointer;font-size:.84rem;font-weight:500;color:#2b4d60;background:#f4f8fa;border:1px solid #d8e5eb;border-radius:7px;padding:7px 11px;min-height:36px}
+.dedupe-toggle input{width:15px;height:15px;min-height:15px;margin:0;padding:0;flex:0 0 auto}
+.pagination-bar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid #e8eef2}
+.pagination-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pagination-controls button{padding:8px 13px;font-size:.84rem}
+.page-indicator{font-size:.85rem;font-weight:600;color:#213c50;padding:0 6px}
 .chart-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .chart-toolbar .hint{margin:0}
 .chart-mode-tabs{display:inline-flex;gap:4px;background:#eef4f6;padding:3px;border-radius:8px}
@@ -148,6 +154,13 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
   .view-tab,.chart-mode-btn{text-align:center;padding:9px 8px;font-size:.82rem}
   .table-actions{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
   #table-count{grid-column:1/-1;text-align:center}
+  #dedupe-wrap{grid-column:1/-1;justify-content:center}
+  .pagination-bar{flex-direction:column;align-items:stretch;gap:10px}
+  .pagination-bar .hint{text-align:center;margin:0}
+  .pagination-controls{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center}
+  .pagination-controls .compact-select{grid-column:1/-1;width:100%}
+  .pagination-controls button{width:100%;min-height:40px}
+  .page-indicator{text-align:center}
   .compact-select{width:100%;min-height:40px}
   .table-actions button{min-height:40px}
   .chart{height:200px;margin-top:14px}

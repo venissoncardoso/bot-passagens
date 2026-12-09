@@ -5,6 +5,16 @@ let data;
 let filteredRecords = [];
 let refreshCount = 0;
 let chartMode = 'checked';
+let currentPage = 1;
+function dedupeRecords(records) {
+  const unique = new Map();
+  for (const o of records) {
+    const key = `${o.routeId ?? ''}|${o.origin}|${o.destination}|${o.departure}|${o.returnDate ?? ''}|${o.carrier}|${o.stops ?? ''}|${o.adults ?? 1}`;
+    const prev = unique.get(key);
+    if (!prev || o.price < prev.price || (o.price === prev.price && o.checkedAt > prev.checkedAt)) unique.set(key, o);
+  }
+  return [...unique.values()];
+}
 function sortRecords(records) {
   const mode = $('sort-offers')?.value || 'recent';
   if (mode === 'price') return [...records].sort((a, b) => a.price - b.price || a.departure.localeCompare(b.departure) || b.checkedAt.localeCompare(a.checkedAt));
@@ -89,7 +99,9 @@ function render() {
   $('latest').textContent = latest ? new Date(latest).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
   let inTargetCount = 0, aboveTargetCount = 0;
   const distinctTargets = new Set();
-  for (const o of records) {
+  const deduped = Boolean($('dedupe-offers')?.checked);
+  const tableList = sortRecords(deduped ? dedupeRecords(records) : records);
+  for (const o of tableList) {
     const t = targetFor(o);
     if (t !== null) {
       distinctTargets.add(t);
@@ -97,8 +109,14 @@ function render() {
       else aboveTargetCount++;
     }
   }
+  const pageSize = Math.max(1, Number($('page-size')?.value) || 15);
+  const totalPages = Math.max(1, Math.ceil(tableList.length / pageSize));
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (currentPage < 1) currentPage = 1;
+  const startIndex = (currentPage - 1) * pageSize;
+  const pageItems = tableList.slice(startIndex, startIndex + pageSize);
   $('rows').replaceChildren();
-  for (const o of sortRecords(records).slice(0,100)) {
+  for (const o of pageItems) {
     const row = document.createElement('tr');
     const target = targetFor(o);
     cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, o.stops ?? '—', 'Escalas');
@@ -115,10 +133,22 @@ function render() {
     a.href=flightSearchUrl(o);
     cell(row, '', 'Consulta').append(a); $('rows').append(row);
   }
+  const countPrefix = deduped && tableList.length < records.length
+    ? `${tableList.length} VOOS ÚNICOS (${records.length} COTAÇÕES)`
+    : `${tableList.length} REGISTROS`;
   $('table-count').textContent = inTargetCount + aboveTargetCount > 0
-    ? `${records.length} REGISTROS · ${inTargetCount} EM DESTAQUE · ${aboveTargetCount} ACIMA`
-    : `${records.length} REGISTROS`;
-  if (!records.length) { const row=document.createElement('tr'); row.className='empty-row'; const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
+    ? `${countPrefix} · ${inTargetCount} EM DESTAQUE · ${aboveTargetCount} ACIMA`
+    : countPrefix;
+  if ($('pagination-bar')) {
+    $('pagination-bar').hidden = tableList.length === 0;
+    if ($('page-summary')) $('page-summary').textContent = tableList.length
+      ? `Exibindo ${startIndex + 1}–${startIndex + pageItems.length} de ${tableList.length}`
+      : '';
+    if ($('page-indicator')) $('page-indicator').textContent = `${currentPage} / ${totalPages}`;
+    if ($('page-prev')) $('page-prev').disabled = currentPage <= 1;
+    if ($('page-next')) $('page-next').disabled = currentPage >= totalPages;
+  }
+  if (!tableList.length) { const row=document.createElement('tr'); row.className='empty-row'; const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
   const chartTarget = overrideTarget ?? (distinctTargets.size === 1 ? [...distinctTargets][0] : null);
   draw(records, chartTarget);
 }
@@ -271,8 +301,8 @@ async function load() {
   }
   finally {$('refresh').disabled=false;$('refresh').textContent='Atualizar dados';}
 }
-for(const id of filterIds){$(id).addEventListener('input',()=>{if(data)render();});$(id).addEventListener('change',()=>{if(data)render();});}
-$('clear').addEventListener('click',()=>{for(const id of filterIds)$(id).value='';if(data)render();});
+for(const id of filterIds){$(id).addEventListener('input',()=>{currentPage=1;if(data)render();});$(id).addEventListener('change',()=>{currentPage=1;if(data)render();});}
+$('clear').addEventListener('click',()=>{currentPage=1;for(const id of filterIds)$(id).value='';if(data)render();});
 function setHistoryView(view, focus = false) {
   const showChart = view === 'chart';
   if ($('tab-table')) $('tab-table').setAttribute('aria-selected', String(!showChart));
@@ -280,6 +310,7 @@ function setHistoryView(view, focus = false) {
   if ($('panel-table')) $('panel-table').hidden = showChart;
   if ($('panel-chart')) $('panel-chart').hidden = !showChart;
   if ($('sort-offers')) $('sort-offers').hidden = showChart;
+  if ($('dedupe-wrap')) $('dedupe-wrap').hidden = showChart;
   if (focus) $(showChart ? 'tab-chart' : 'tab-table')?.focus?.();
 }
 function setChartMode(mode) {
@@ -288,7 +319,11 @@ function setChartMode(mode) {
   if ($('chart-by-departure')) $('chart-by-departure').setAttribute('aria-pressed', String(chartMode === 'departure'));
   if (data) render();
 }
-$('sort-offers')?.addEventListener('change', () => { if (data) render(); });
+$('sort-offers')?.addEventListener('change', () => { currentPage = 1; if (data) render(); });
+$('dedupe-offers')?.addEventListener('change', () => { currentPage = 1; if (data) render(); });
+$('page-size')?.addEventListener('change', () => { currentPage = 1; if (data) render(); });
+$('page-prev')?.addEventListener('click', () => { if (currentPage > 1 && data) { currentPage--; render(); document.querySelector?.('.history-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); } });
+$('page-next')?.addEventListener('click', () => { if (data) { currentPage++; render(); document.querySelector?.('.history-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); } });
 $('chart-by-checked')?.addEventListener('click', () => setChartMode('checked'));
 $('chart-by-departure')?.addEventListener('click', () => setChartMode('departure'));
 $('tab-table')?.addEventListener('click', () => setHistoryView('table'));
