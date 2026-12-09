@@ -109,7 +109,7 @@ function render() {
       else aboveTargetCount++;
     }
   }
-  const pageSize = Math.max(1, Number($('page-size')?.value) || 15);
+  const pageSize = Math.max(1, Number($('page-size')?.value) || 5);
   const totalPages = Math.max(1, Math.ceil(tableList.length / pageSize));
   if (currentPage > totalPages) currentPage = totalPages;
   if (currentPage < 1) currentPage = 1;
