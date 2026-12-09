@@ -124,42 +124,79 @@ function render() {
 }
 function draw(records, chartTarget = null) {
   const byDeparture = chartMode === 'departure';
-  if ($('chart-hint')) $('chart-hint').textContent = byDeparture
-    ? 'Cada ponto representa o menor preço encontrado para cada data de viagem, entre os filtros selecionados.'
-    : 'Cada ponto representa o menor preço observado no dia da consulta, entre os filtros selecionados.';
-  if ($('chart-legend-label')) $('chart-legend-label').textContent = byDeparture
-    ? '● Menor preço por data da viagem'
-    : '● Menor preço por dia da consulta';
   const daily = new Map();
   for (const o of records) {
     const d = byDeparture ? o.departure.slice(0, 10) : new Date(o.checkedAt).toLocaleDateString('sv-SE');
     daily.set(d, Math.min(daily.get(d) ?? Infinity, o.price));
   }
-  const entries = [...daily].sort(([a],[b]) => a.localeCompare(b));
+  let intraday = false;
+  let singleDayLabel = '';
+  let entries = [...daily].sort(([a],[b]) => a.localeCompare(b));
+  if (!byDeparture && entries.length === 1) {
+    const byCycle = new Map();
+    for (const o of records) {
+      const dt = new Date(o.checkedAt);
+      const key = `${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+      byCycle.set(key, Math.min(byCycle.get(key) ?? Infinity, o.price));
+    }
+    if (byCycle.size > 1) {
+      intraday = true;
+      singleDayLabel = entries[0][0].split('-').reverse().join('/');
+      entries = [...byCycle].sort(([a],[b]) => a.localeCompare(b));
+    }
+  }
+  if ($('chart-hint')) $('chart-hint').textContent = byDeparture
+    ? 'Cada ponto representa o menor preço encontrado para cada data de viagem, entre os filtros selecionados.'
+    : intraday
+      ? `Todas as cotações são de ${singleDayLabel}: exibindo o menor preço de cada consulta ao longo do dia.`
+      : 'Cada ponto representa o menor preço observado no dia da consulta, entre os filtros selecionados.';
+  if ($('chart-legend-label')) $('chart-legend-label').textContent = byDeparture
+    ? '● Menor preço por data da viagem'
+    : intraday
+      ? `● Menor preço por consulta (${singleDayLabel})`
+      : '● Menor preço por dia da consulta';
   $('chart').replaceChildren();
   if (!entries.length) { $('chart').textContent='O histórico aparecerá aqui após a primeira cotação.'; return; }
-  const ns='http://www.w3.org/2000/svg'; const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox','0 0 1000 250'); svg.setAttribute('role','img'); svg.setAttribute('aria-label', byDeparture ? 'Menor preço por data da viagem' : 'Menor preço diário das cotações filtradas');
+  const ns='http://www.w3.org/2000/svg'; const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox','0 0 1000 260'); svg.setAttribute('role','img'); svg.setAttribute('aria-label', byDeparture ? 'Menor preço por data da viagem' : 'Menor preço das cotações filtradas');
   function el(tag,attrs,text) {const e=document.createElementNS(ns,tag);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,v);if(text)e.textContent=text;svg.append(e);return e;}
   const scaleValues = entries.map(e => e[1]);
   if (chartTarget !== null) scaleValues.push(chartTarget);
-  const min=Math.min(...scaleValues),max=Math.max(...scaleValues); const spread=Math.max(max-min,100);
-  for(let i=0;i<4;i++){const y=25+i*55;el('line',{x1:85,y1:y,x2:970,y2:y,stroke:'#e2ebef'});el('text',{x:0,y:y+5,fill:'#6b8293','font-size':14},money(min+spread-i*spread/3));}
+  const rawMin = Math.min(...scaleValues), rawMax = Math.max(...scaleValues);
+  const step = Math.max(10, Math.ceil(Math.max(rawMax - rawMin, 60) / 3 / 10) * 10);
+  const min = Math.max(0, Math.floor(rawMin / 10) * 10);
+  const spread = step * 3;
+  for(let i=0;i<4;i++){const y=35+i*55;el('line',{x1:95,y1:y,x2:965,y2:y,stroke:'#e2ebef'});el('text',{x:0,y:y+5,fill:'#6b8293','font-size':13},money(min+spread-i*step));}
   if (chartTarget !== null) {
-    const ty = 190 - (chartTarget - min) * 165 / spread;
-    el('line',{x1:85,y1:ty,x2:970,y2:ty,stroke:'#087d73','stroke-width':2,'stroke-dasharray':'7 5'});
-    el('text',{x:965,y:Math.max(18,ty-6),fill:'#06665d','text-anchor':'end','font-size':13,'font-weight':'700'},`Valor ideal: ${money(chartTarget)}`);
+    const ty = 200 - (chartTarget - min) * 165 / spread;
+    el('line',{x1:95,y1:ty,x2:965,y2:ty,stroke:'#087d73','stroke-width':2,'stroke-dasharray':'7 5'});
+    el('text',{x:960,y:Math.max(18,ty-6),fill:'#06665d','text-anchor':'end','font-size':13,'font-weight':'700'},`Valor ideal: ${money(chartTarget)}`);
   }
-  const pts=entries.map((e,i)=>[85+(entries.length===1?440:i*885/(entries.length-1)),190-(e[1]-min)*165/spread]);
-  el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#0c9488','stroke-width':3});
+  const pts=entries.map((e,i)=>[95+(entries.length===1?435:i*870/(entries.length-1)),200-(e[1]-min)*165/spread]);
+  if (pts.length > 1) {
+    el('polygon',{points:`${pts[0][0]},200 ${pts.map(p=>p.join(',')).join(' ')} ${pts.at(-1)[0]},200`,fill:'#0c948818'});
+    el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#0c9488','stroke-width':3});
+  }
+  const minVal = Math.min(...entries.map(e => e[1]));
+  const minIdx = entries.findIndex(e => e[1] === minVal);
+  const labelIndices = entries.length <= 7 ? new Set(entries.map((_, i) => i)) : new Set([minIdx, entries.length - 1]);
   pts.forEach(([x,y],i)=>{
     const within = chartTarget !== null && entries[i][1] <= chartTarget;
     const above = chartTarget !== null && entries[i][1] > chartTarget;
-    const c=el('circle',{cx:x,cy:y,r:within?6.5:(above?4.5:5),fill:within?'#067a6f':(above?'#7a95a6':'#0c9488'),...(within?{stroke:'#ffffff','stroke-width':2}:{})});
+    const c=el('circle',{cx:x,cy:y,r:within?6.5:(above?4.5:5.5),fill:within?'#067a6f':(above?'#7a95a6':'#0c9488'),stroke:'#ffffff','stroke-width':2});
+    const labelText = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
     const title=document.createElementNS(ns,'title');
-    title.textContent=`${entries[i][0]}: ${money(entries[i][1])}${within?' (até o valor ideal)':(above?' (acima do valor ideal)':'')}`;
+    title.textContent=`${labelText}: ${money(entries[i][1])}${within?' (até o valor ideal)':(above?' (acima do valor ideal)':'')}`;
     c.append(title);
+    if (labelIndices.has(i)) {
+      const anchor = i === 0 && entries.length > 1 ? 'start' : (i === entries.length - 1 && entries.length > 1 ? 'end' : 'middle');
+      el('text',{x,y:Math.max(18,y-12),fill:'#143849','text-anchor':anchor,'font-size':12,'font-weight':'700'},money(entries[i][1]));
+    }
   });
-  for(const i of new Set([0,Math.floor((entries.length-1)/2),entries.length-1]))el('text',{x:pts[i][0],y:235,fill:'#6b8293','text-anchor':'middle','font-size':14},entries[i][0].split('-').reverse().join('/'));
+  const xIndices = entries.length <= 6 ? entries.map((_, i) => i) : [...new Set([0, Math.floor((entries.length - 1) / 2), entries.length - 1])];
+  for (const i of xIndices) {
+    const label = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
+    el('text',{x:pts[i][0],y:242,fill:'#6b8293','text-anchor':'middle','font-size':13},label);
+  }
   $('chart').append(svg);
 }
 async function load() {
