@@ -186,7 +186,7 @@ function syncQuickSearchButton() {
     return;
   }
   quickSearchBtn.disabled = busy || !hasSavedRoute;
-  quickSearchBtn.textContent = '⚡ Buscar primeiras ofertas';
+  quickSearchBtn.textContent = '⚡ Buscar agora';
 }
 
 function setBusy(nextBusy) {
@@ -671,7 +671,10 @@ function renderOffers() {
   if (!tableList.length) {
     const row = document.createElement('tr');
     row.className = 'empty-row';
-    const td = cell(row, 'Ainda não há cotações salvas para sua viagem. Assim que o radar fizer a próxima consulta automática, as ofertas aparecerão aqui e no seu Telegram.');
+    const emptyText = searchStatus.running
+      ? '⏳ Buscando ofertas para as datas configuradas… aguarde alguns segundos.'
+      : 'Ainda não há cotações salvas para as datas atuais desta viagem. Clique em "⚡ Buscar agora" acima ou aguarde o próximo ciclo automático.';
+    const td = cell(row, emptyText);
     td.colSpan = 6;
     tbody.append(row);
   }
@@ -826,7 +829,7 @@ function syncModeUi() {
   if (quickSearchBtn) quickSearchBtn.hidden = !linked;
   if (testTgBtn) testTgBtn.hidden = !linked;
   if (linkedOffers) linkedOffers.hidden = !linked;
-  if (saveBtn) saveBtn.textContent = linked ? 'Salvar minha viagem' : 'Ativar alertas no Telegram';
+  if (saveBtn) saveBtn.textContent = linked ? 'Salvar e buscar ofertas' : 'Ativar alertas no Telegram';
   if (!linked) {
     routesBar.hidden = true;
     routeMeta.hidden = true;
@@ -873,7 +876,7 @@ async function loadUserState(fillForm = true) {
     } else if (!searchStatus.running && searchPollTimer) {
       clearInterval(searchPollTimer);
       searchPollTimer = null;
-      if (prevRunning) notice.textContent = '✓ Busca inicial concluída! Confira as ofertas encontradas abaixo e no seu Telegram.';
+      if (prevRunning) notice.textContent = '✓ Busca concluída! Confira as ofertas atualizadas abaixo e no seu Telegram.';
     }
     syncModeUi();
     const who = session.name || `Chat ${session.chatId}`;
@@ -901,8 +904,8 @@ async function loadUserState(fillForm = true) {
       if (activeRouteIndex >= routesDraft.length) activeRouteIndex = 0;
       await loadRouteIntoForm(routesDraft[activeRouteIndex]);
       notice.textContent = existing.length
-        ? 'Suas viagens estão carregadas. Edite os campos e clique em Salvar minha viagem quando quiser atualizar.'
-        : 'Escolha origem, destino e datas abaixo e clique em Salvar minha viagem para começar a receber alertas.';
+        ? 'Suas viagens estão carregadas. Ao alterar datas ou aeroportos, clique em "Salvar e buscar ofertas".'
+        : 'Escolha origem, destino e datas abaixo e clique em "Salvar e buscar ofertas" para começar a receber alertas.';
     }
 
     const activeCount = routesDraft.filter(r => r.enabled !== false && (r.origins?.length || r.origin) && r.destinations?.length).length;
@@ -929,7 +932,14 @@ async function loadUserState(fillForm = true) {
   }
 }
 
-$('u-refresh').addEventListener('click', () => loadUserState(false));
+$('u-refresh').addEventListener('click', () => {
+  const saved = routesDraft[activeRouteIndex];
+  const editedDates = saved && (field('startDate').value !== (saved.startDate ?? '') || field('endDate').value !== (saved.endDate ?? ''));
+  if (editedDates) {
+    notice.textContent = 'Você alterou as datas acima — clique em "Salvar e buscar ofertas" para salvar e consultar os voos das novas datas.';
+  }
+  loadUserState(false);
+});
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -994,12 +1004,22 @@ form.addEventListener('submit', async event => {
     const res = await fetch('/api/user/routes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ routes })
+      body: JSON.stringify({ routes, autoSearch: true })
     });
     const result = await res.json();
     if (!res.ok) throw Error(result.error || 'Não foi possível salvar sua viagem.');
+    if (result.searchStarted) {
+      searchStatus = { running: true, nextAvailableAt: result.nextAvailableAt ?? null };
+      if (!searchPollTimer) searchPollTimer = setInterval(() => loadUserState(false), 3000);
+    }
     await loadUserState(true);
-    notice.textContent = '✓ Sua viagem foi salva! O radar acompanhará os preços automaticamente e enviará alertas no seu Telegram.';
+    if (result.searchStarted) {
+      notice.textContent = '✓ Viagem salva! ⏳ Buscando ofertas para as novas datas… isso leva alguns segundos.';
+    } else if (result.searchChanged && result.searchMessage) {
+      notice.textContent = `✓ Viagem salva! ${result.searchMessage}`;
+    } else {
+      notice.textContent = '✓ Alterações salvas! O radar continuará acompanhando seus alertas no Telegram.';
+    }
   } catch (err) {
     notice.textContent = err.message;
   } finally {

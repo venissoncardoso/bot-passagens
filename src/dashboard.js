@@ -132,6 +132,28 @@ async function readBody(req, limit = 50000) {
   return body;
 }
 
+function offerMatchesRoute(offer, route) {
+  if (!offer || !route) return false;
+  const origins = Array.isArray(route.origins) && route.origins.length ? route.origins : (route.origin ? [route.origin] : []);
+  const destinations = Array.isArray(route.destinations) ? route.destinations : [];
+  if (origins.length && !origins.includes(offer.origin)) return false;
+  if (destinations.length && !destinations.includes(offer.destination)) return false;
+  const routeTrip = route.tripType ?? 'one_way';
+  const offerTrip = offer.returnDate || offer.tripType === 'round_trip' ? 'round_trip' : 'one_way';
+  if (offerTrip !== routeTrip) return false;
+  if ((offer.adults ?? 1) !== (route.adults ?? 1)) return false;
+  const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(depDate)) return false;
+  if (routeTrip === 'round_trip' && !route.roundTripDays) {
+    if (route.startDate && depDate !== route.startDate) return false;
+    if (route.endDate && offer.returnDate !== route.endDate) return false;
+  } else {
+    if (route.startDate && depDate < route.startDate) return false;
+    if (route.endDate && depDate > route.endDate) return false;
+  }
+  return true;
+}
+
 export function dashboardServer({
   base = root,
   demonstration = false,
@@ -393,10 +415,10 @@ export function dashboardServer({
             departureTimeEnd: r.departureTimeEnd,
             airlines: r.airlines
           }));
-        const ownedIds = new Set(userRoutes.map(r => r.id));
+        const ownedById = new Map(userRoutes.map(r => [r.id, r]));
         const fullHistory = await history(new URL('data/history.jsonl', base));
-        const userRecords = fullHistory.records.filter(o => o.routeId && ownedIds.has(o.routeId));
-        const searchStatus = controller.getUserSearchStatus ? await controller.getUserSearchStatus(session.chatId) : { running: false, nextAvailableAt: null, lastResult: null };
+        const userRecords = fullHistory.records.filter(o => o.routeId && offerMatchesRoute(o, ownedById.get(o.routeId)));
+        const searchStatus = controller.getUserSearchStatus ? await controller.getUserSearchStatus(session.chatId, { isAdmin: includeDefault }) : { running: false, nextAvailableAt: null, lastResult: null };
         respond(200, {
           user: { chatId: session.chatId, name: session.name },
           routes: userRoutes,
@@ -418,7 +440,7 @@ export function dashboardServer({
         if (!session) { respond(401, { error: 'Sessão do Telegram expirada. Envie /start ao bot para receber um novo link.' }); return; }
         const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
         try {
-          respond(202, await controller.searchUserRoutes(session.chatId, { includeDefault }));
+          respond(202, await controller.searchUserRoutes(session.chatId, { includeDefault, isAdmin: includeDefault }));
         } catch (error) {
           respond(error.status === 429 ? 429 : 409, { error: error.message });
         }
@@ -435,7 +457,19 @@ export function dashboardServer({
         const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
         try {
           const result = await controller.saveUserRoutes(session.chatId, input?.routes, { includeDefault });
-          respond(200, result);
+          let searchStarted = false;
+          let nextAvailableAt = null;
+          let searchMessage = null;
+          if (input?.autoSearch === true && result.searchChanged && typeof controller.searchUserRoutes === 'function') {
+            try {
+              const s = await controller.searchUserRoutes(session.chatId, { includeDefault, isAdmin: includeDefault, cooldownMs: 60 * 1000 });
+              searchStarted = true;
+              nextAvailableAt = s.nextAvailableAt ?? null;
+            } catch (searchErr) {
+              searchMessage = searchErr.message;
+            }
+          }
+          respond(200, { ...result, searchStarted, ...(nextAvailableAt ? { nextAvailableAt } : {}), ...(searchMessage ? { searchMessage } : {}) });
         } catch (error) {
           respond(409, { error: error.message });
         }

@@ -154,6 +154,58 @@ test('busca rápida de usuário respeita trava de 12h e proteção de 85% da cot
     });
     assert.equal(s2.status, 429);
 
+    // Alterar apenas o valor ideal não dispara busca automática (searchChanged = false)
+    const prefSave = await fetch(`${origin}/api/user/routes`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: userCookie },
+      body: JSON.stringify({
+        autoSearch: true,
+        routes: [{ id: 'u-8502-1', name: 'Viagem Soanny', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: start, endDate: end, adults: 1, maxPrice: 750 }]
+      })
+    });
+    assert.equal(prefSave.status, 200);
+    const prefJson = await prefSave.json();
+    assert.equal(prefJson.searchChanged, false);
+    assert.equal(prefJson.searchStarted, false);
+
+    // Alterar datas detecta mudança e filtra cotações antigas fora das novas datas em /api/user/state
+    const newStart = new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10);
+    const newEnd = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
+    await writeFile(join(dir, 'data', 'history.jsonl'),
+      JSON.stringify({ routeId: 'r-ativa', origin: 'GRU', destination: 'MCZ', price: 1100, departure: `${start}T10:00:00`, checkedAt: new Date().toISOString(), carrier: 'GOL', stops: 0, adults: 1 }) + '\n' +
+      JSON.stringify({ routeId: 'u-8502-1', origin: 'AJU', destination: 'GRU', price: 895, departure: `${start}T10:00:00`, checkedAt: new Date().toISOString(), carrier: 'LATAM', stops: 0, adults: 1 }) + '\n'
+    );
+    const dateSave = await fetch(`${origin}/api/user/routes`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: userCookie },
+      body: JSON.stringify({
+        autoSearch: true,
+        routes: [{ id: 'u-8502-1', name: 'Viagem Soanny', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: newStart, endDate: newEnd, adults: 1, maxPrice: 750 }]
+      })
+    });
+    assert.equal(dateSave.status, 200);
+    const dateJson = await dateSave.json();
+    assert.equal(dateJson.searchChanged, true);
+    const stAfterDateChange = await (await fetch(`${origin}/api/user/state`, { headers: { Cookie: userCookie } })).json();
+    assert.equal(stAfterDateChange.records.length, 0, 'ofertas de datas antigas não devem aparecer após mudar datas');
+
+    // Limpa limite para testar autoSearch disparando busca real após mudar datas
+    await writeFile(join(dir, 'data', 'user-search-limits.json'), '{}');
+    const newStart2 = new Date(Date.now() + 50 * 86400000).toISOString().slice(0, 10);
+    const newEnd2 = new Date(Date.now() + 55 * 86400000).toISOString().slice(0, 10);
+    const dateSave2 = await fetch(`${origin}/api/user/routes`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json', Cookie: userCookie },
+      body: JSON.stringify({
+        autoSearch: true,
+        routes: [{ id: 'u-8502-1', name: 'Viagem Soanny', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: newStart2, endDate: newEnd2, adults: 1, maxPrice: 750 }]
+      })
+    });
+    const dateJson2 = await dateSave2.json();
+    assert.equal(dateJson2.searchChanged, true);
+    assert.equal(dateJson2.searchStarted, true);
+    assert.equal(launches.length, 2);
+
     // Rotas de backup e prune são bloqueadas sem admin (401)
     assert.equal((await fetch(`${origin}/api/admin/backup`)).status, 401);
     assert.equal((await fetch(`${origin}/api/admin/prune-expired`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
@@ -174,7 +226,7 @@ test('busca rápida de usuário respeita trava de 12h e proteção de 85% da cot
     const backup = await backupRes.json();
     assert.equal(backup.version, 1);
     assert.equal(backup.config.routes.length, 3);
-    assert.equal(backup.history.length, 1);
+    assert.equal(backup.history.length, 2);
 
     // Limpar viagens expiradas remove r-expirada e preserva as 2 ativas
     const pruneRes = await fetch(`${origin}/api/admin/prune-expired`, { method: 'POST', headers: adminHeaders, body: '{}' });
@@ -188,7 +240,7 @@ test('busca rápida de usuário respeita trava de 12h e proteção de 85% da cot
     assert.equal(restoreRes.status, 200);
     const restored = await restoreRes.json();
     assert.equal(restored.routes, 3);
-    assert.equal(restored.restoredHistory, 1);
+    assert.equal(restored.restoredHistory, 2);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

@@ -245,6 +245,16 @@ export function localControl(base, customLaunch, customTelegram) {
     const rChat = route?.telegramChatId ? String(route.telegramChatId).trim() : '';
     return rChat === chatId || (includeDefault && !rChat);
   };
+  const routeSearchSignature = r => JSON.stringify({
+    enabled: r?.enabled !== false,
+    origins: [...(Array.isArray(r?.origins) && r.origins.length ? r.origins : (r?.origin ? [r.origin] : []))].sort(),
+    destinations: [...(Array.isArray(r?.destinations) ? r.destinations : [])].sort(),
+    tripType: r?.tripType ?? 'one_way',
+    roundTripDays: r?.roundTripDays ?? null,
+    startDate: r?.startDate ?? '',
+    endDate: r?.endDate ?? '',
+    adults: r?.adults ?? 1
+  });
   return {
     async get() {
       const config = await read();
@@ -287,7 +297,9 @@ export function localControl(base, customLaunch, customTelegram) {
       try {
         const current = await read();
         const existingRoutes = resolveRoutes(current);
-        const ownedIds = new Set(existingRoutes.filter(r => belongsToUser(r, cleanChatId, includeDefault)).map(r => r.id));
+        const prevUserRoutes = existingRoutes.filter(r => belongsToUser(r, cleanChatId, includeDefault));
+        const prevSigById = new Map(prevUserRoutes.map(r => [r.id, routeSearchSignature(r)]));
+        const ownedIds = new Set(prevUserRoutes.map(r => r.id));
         const otherRoutes = existingRoutes.filter(r => !belongsToUser(r, cleanChatId, includeDefault));
         if (!userRoutes.length && !otherRoutes.length) throw Error('Mantenha pelo menos uma viagem configurada.');
         if (otherRoutes.length + userRoutes.length > 10) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
@@ -310,7 +322,9 @@ export function localControl(base, customLaunch, customTelegram) {
         await mkdir(new URL('data/', base), { recursive: true });
         if (!monitorProc) release = await acquireLock(new URL('data/monitor.lock', base));
         await writeConfigAtomic(merged);
-        return { routes: merged.routes.filter(r => r.telegramChatId === cleanChatId) };
+        const savedRoutes = merged.routes.filter(r => r.telegramChatId === cleanChatId);
+        const searchChanged = savedRoutes.some(r => r.enabled !== false && prevSigById.get(r.id) !== routeSearchSignature(r));
+        return { routes: savedRoutes, searchChanged };
       } finally { if (release) await release(); busy = false; }
     },
     async validateDraftRoute(routeInput) {
@@ -437,7 +451,7 @@ export function localControl(base, customLaunch, customTelegram) {
         return { usage: { requests: 0, budget: config.requestBudget ?? 240 } };
       } finally { if (release) await release(); busy = false; }
     },
-    async getUserSearchStatus(chatId, { cooldownMs = 12 * 3600 * 1000 } = {}) {
+    async getUserSearchStatus(chatId, { isAdmin = false, cooldownMs = isAdmin ? 60 * 1000 : 12 * 3600 * 1000 } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       const limits = await readUserLimits();
       const last = Number(limits[cleanChatId]) || 0;
@@ -446,7 +460,7 @@ export function localControl(base, customLaunch, customTelegram) {
       const lastResult = userSearchJob?.chatId === cleanChatId ? userSearchJob.state : null;
       return { running, nextAvailableAt, lastResult };
     },
-    async searchUserRoutes(chatId, { includeDefault = false, cooldownMs = 12 * 3600 * 1000 } = {}) {
+    async searchUserRoutes(chatId, { includeDefault = false, isAdmin = false, cooldownMs = isAdmin ? 60 * 1000 : 12 * 3600 * 1000 } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       if (!/^-?\d{5,20}$/.test(cleanChatId)) throw Error('Sessão do Telegram inválida.');
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running') {
