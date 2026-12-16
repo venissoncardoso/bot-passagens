@@ -288,35 +288,44 @@ export function shouldAlert(previous, price, minPriceDrop = 0) {
   return previous - price >= minDrop - 1e-9;
 }
 
+const brMoney = n => 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : String(iso ?? ''));
+const brDateTime = iso => {
+  if (typeof iso !== 'string') return '';
+  const datePart = brDate(iso);
+  const timePart = iso.length >= 16 ? iso.slice(11, 16) : '';
+  return timePart ? `${datePart} ${timePart}` : datePart;
+};
+
 export function message(o) {
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
   const roundTrip = Boolean(o.returnDate);
   const hasTarget = Number.isFinite(o.targetPrice) && o.targetPrice > 0;
   const inTarget = hasTarget && o.price <= o.targetPrice;
-  const targetBanner = inTarget ? `🔥 ÓTIMO PREÇO (até R$ ${o.targetPrice.toFixed(2)})!\n` : '';
+  const targetBanner = inTarget ? `🔥 ÓTIMO PREÇO (até ${brMoney(o.targetPrice)})!\n` : '';
   const routeHeader = o.routeName ? `📌 ${o.routeName}\n` : '';
   const title = roundTrip
     ? `Passagem ida e volta: ${o.origin} ⇄ ${o.destination}`
     : `Passagem só de ida: ${o.origin} → ${o.destination}`;
-  const targetNote = hasTarget && !inTarget ? ` — acima do valor ideal de R$ ${o.targetPrice.toFixed(2)}` : '';
+  const targetNote = hasTarget && !inTarget ? ` — acima do valor ideal de ${brMoney(o.targetPrice)}` : '';
   const priceLine = (adults === 1
-    ? `R$ ${o.price.toFixed(2)} por adulto (total cotado)`
-    : `R$ ${o.price.toFixed(2)} para ${adults} adultos (total cotado; ~R$ ${(o.price / adults).toFixed(2)} por adulto)`) + targetNote;
+    ? `${brMoney(o.price)} por adulto (total cotado)`
+    : `${brMoney(o.price)} para ${adults} adultos (total cotado; ~${brMoney(o.price / adults)} por adulto)`) + targetNote;
   let insightLine = '';
   const ins = o.priceInsight;
   if (ins?.isHistoricalLow && ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
-    insightLine = `\n🏆 Menor preço histórico! (📉 ${ins.discountPct}% abaixo da média de R$ ${ins.avgPrice.toFixed(2)})`;
+    insightLine = `\n🏆 Menor preço histórico! (📉 ${ins.discountPct}% abaixo da média de ${brMoney(ins.avgPrice)})`;
   } else if (ins?.isHistoricalLow) {
     insightLine = '\n🏆 Menor preço histórico observado!';
   } else if (ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
-    insightLine = `\n📉 ${ins.discountPct}% abaixo da média observada (média R$ ${ins.avgPrice.toFixed(2)})`;
+    insightLine = `\n📉 ${ins.discountPct}% abaixo da média observada (média ${brMoney(ins.avgPrice)})`;
   }
-  const returnLine = roundTrip ? `\nVolta: ${o.returnDate}` : '';
+  const returnLine = roundTrip ? `\nVolta: ${brDate(o.returnDate)}` : '';
   const linkLabel = roundTrip
     ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
     : 'Consultar voos no Google Flights (mesma rota e data):';
   const durationPart = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0
     ? ` | Duração: ${Math.floor(o.durationMinutes / 60)}h${String(o.durationMinutes % 60).padStart(2, '0')}`
     : '';
-  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

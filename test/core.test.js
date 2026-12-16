@@ -48,7 +48,7 @@ test('permite teto nulo e gera link sem credenciais para a rota e data', async (
  assert.equal(url.hostname, 'www.google.com');
  assert.match(url.searchParams.get('q'), /AJU.*GRU.*2026-12-01/);
  assert.equal(url.searchParams.has('api_key'), false);
- assert.match(message(o), /1500.00/);
+ assert.match(message(o), /R\$ 1\.500,00/);
  assert.ok(message(o).includes(url.href));
  const original='https://www.google.com/travel/flights?tfs=example&curr=BRL';
  assert.equal(flightLink({ ...o, searchUrl: original }), original);
@@ -109,13 +109,13 @@ test('suporta de 1 a 9 adultos na validação, link e mensagem', async () => {
   const url = new URL(flightLink(o));
   assert.match(url.searchParams.get('q'), /for 3 adults/);
   const text = message(o);
-  assert.match(text, /R\$ 2100\.00 para 3 adultos \(total cotado; ~R\$ 700\.00 por adulto\)/);
+  assert.match(text, /R\$ 2\.100,00 para 3 adultos \(total cotado; ~R\$ 700,00 por adulto\)/);
   assert.ok(text.includes(url.href));
   const highlighted = message({ ...o, targetPrice: 2100 });
-  assert.match(highlighted, /^🔥 ÓTIMO PREÇO \(até R\$ 2100\.00\)!/);
+  assert.match(highlighted, /^🔥 ÓTIMO PREÇO \(até R\$ 2\.100,00\)!/);
   const above = message({ ...o, targetPrice: 1800 });
   assert.doesNotMatch(above, /ÓTIMO PREÇO/);
-  assert.match(above, /acima do valor ideal de R\$ 1800\.00/);
+  assert.match(above, /acima do valor ideal de R\$ 1\.800,00/);
 });
 
 test('valida ida e volta, calcula retorno e formata link e mensagem', async () => {
@@ -136,7 +136,8 @@ test('valida ida e volta, calcula retorno e formata link e mensagem', async () =
   assert.match(url.searchParams.get('q'), /Round trip flights from AJU to GRU on 2026-12-01 returning 2026-12-08 for 2 adults/);
   const text = message(o);
   assert.match(text, /Passagem ida e volta: AJU ⇄ GRU/);
-  assert.match(text, /Volta: 2026-12-08/);
+  assert.match(text, /Saída: 01\/12\/2026 10:00/);
+  assert.match(text, /Volta: 08\/12\/2026/);
   assert.ok(text.includes(url.href));
 });
 

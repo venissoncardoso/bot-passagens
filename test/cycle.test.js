@@ -217,7 +217,8 @@ test('ciclo ida e volta exata faz busca direta sem gastar calendário, confirma 
       const url = new URL(input);
       if (url.hostname === 'api.telegram.org') {
         const body = JSON.parse(opts.body);
-        if (!body.text.startsWith('Passagem ida e volta: AJU ⇄ GRU') || !body.text.includes('Volta: ${ret}')) throw Error('Mensagem inesperada: ' + body.text);
+        const expectedRet = '${ret}'.split('-').reverse().join('/');
+        if (!body.text.startsWith('Passagem ida e volta: AJU ⇄ GRU') || !body.text.includes('Volta: ' + expectedRet)) throw Error('Mensagem inesperada: ' + body.text);
         return { ok: true, json: async () => ({ ok: true }) };
       }
       if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
@@ -261,8 +262,8 @@ test('ciclo multi-rota consulta apenas rotas ativas, ignora pausadas e isola ale
       if (url.hostname === 'api.telegram.org') {
         const body = JSON.parse(opts.body);
         if (!body.text.includes('📌 ')) throw Error('Sem identificação da rota: ' + body.text);
-        if (body.text.includes('Férias SP') && !body.text.startsWith('🔥 ÓTIMO PREÇO (até R$ 900.00)!')) throw Error('Sem destaque de valor ideal: ' + body.text);
-        if (body.text.includes('Feriado RJ') && !body.text.includes('acima do valor ideal de R$ 1500.00')) throw Error('Oferta acima do valor ideal deveria ser alertada com aviso: ' + body.text);
+        if (body.text.includes('Férias SP') && !body.text.startsWith('🔥 ÓTIMO PREÇO (até R$ 900,00)!')) throw Error('Sem destaque de valor ideal: ' + body.text);
+        if (body.text.includes('Feriado RJ') && !body.text.includes('acima do valor ideal de R$ 1.500,00')) throw Error('Oferta acima do valor ideal deveria ser alertada com aviso: ' + body.text);
         return { ok: true, json: async () => ({ ok: true }) };
       }
       if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');
@@ -429,8 +430,8 @@ test('maxAlertsPerCycle prioriza ofertas até o valor ideal e mais baratas sem p
     assert.equal(historyLines.length, 5);
     const sent = JSON.parse(await readFile(join(dir, 'sent.json'), 'utf8'));
     assert.equal(sent.length, 2);
-    assert.match(sent[0], /ÓTIMO PREÇO.*780\.00/s);
-    assert.match(sent[1], /850\.00/);
+    assert.match(sent[0], /ÓTIMO PREÇO.*780,00/s);
+    assert.match(sent[1], /850,00/);
     assert.match(sent[1], /\+3 outras ofertas deste ciclo foram salvas no painel local/);
     const runtime = JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
     assert.equal(runtime.lastCycle.found, 5);

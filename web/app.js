@@ -1,5 +1,7 @@
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
+const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : String(iso ?? ''));
+const brDateTime = iso => (typeof iso === 'string' && iso.length >= 16 ? `${brDate(iso)} ${iso.slice(11, 16)}` : brDate(iso));
 const filterIds = ['route-filter','origin-filter','destination','departure','max','stops','time-start','time-end'];
 let data;
 let filteredRecords = [];
@@ -173,7 +175,7 @@ function render() {
     const row = document.createElement('tr');
     const target = targetFor(o);
     const dur = formatDuration(o.durationMinutes);
-    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, `${o.stops ?? '—'}${dur ? ` · ${dur}` : ''}`, 'Escalas');
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${brDateTime(o.departure)}${o.returnDate ? ' · volta ' + brDate(o.returnDate) : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, `${o.stops ?? '—'}${dur ? ` · ${dur}` : ''}`, 'Escalas');
     const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
     if (target !== null) {
       const within = o.price <= target;
@@ -450,8 +452,8 @@ async function load() {
         ? (data.config.roundTripDays ? `Ida e volta (${data.config.roundTripDays} ${data.config.roundTripDays === 1 ? 'dia' : 'dias'})` : 'Ida e volta')
         : 'Só de ida';
       const dateSummary = isRoundTrip && !data.config.roundTripDays && data.config.startDate
-        ? `Ida ${data.config.startDate} · Volta ${data.config.endDate}`
-        : `Até ${data.config.endDate}`;
+        ? `Ida ${brDate(data.config.startDate)} · Volta ${brDate(data.config.endDate)}`
+        : `Até ${brDate(data.config.endDate)}`;
       $('route').textContent=`${rootOrigins.join(' · ')} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | ${dateSummary} | A cada ${data.config.intervalMinutes/60}h${activeFilters ? ' | ' + activeFilters : ''}`;
     }
     $('budget').textContent=`${data.usage.requests} / ${data.usage.budget}`;

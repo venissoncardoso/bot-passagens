@@ -48,7 +48,7 @@ test('mensagem do Telegram inclui destaque de menor preço histórico e desconto
     priceInsight: { isHistoricalLow: true, discountPct: 23, avgPrice: 1300 }
   });
   assert.match(text, /🏆 Menor preço histórico!/);
-  assert.match(text, /📉 23% abaixo da média de R\$ 1300\.00/);
+  assert.match(text, /📉 23% abaixo da média de R\$ 1\.300,00/);
 });
 
 test('buildPriceCalendar agrupa por dia/mês, marca o menor dia e classifica faixas de preço', () => {
