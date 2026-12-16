@@ -378,12 +378,13 @@ export function message(o) {
     : `${brMoney(o.price)} para ${adults} adultos (total cotado; ~${brMoney(o.price / adults)} por adulto)`) + targetNote;
   let insightLine = '';
   const ins = o.priceInsight;
+  const daysLabel = Number.isInteger(ins?.days) && ins.days >= 2 ? `nos ${ins.days} dias monitorados` : 'nos dias monitorados';
   if (ins?.isHistoricalLow && ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
-    insightLine = `\n🏆 Menor preço histórico! (📉 ${ins.discountPct}% abaixo da média de ${brMoney(ins.avgPrice)})`;
+    insightLine = `\n🏆 Menor preço ${daysLabel}! (📉 ${ins.discountPct}% abaixo da média diária de ${brMoney(ins.avgPrice)})`;
   } else if (ins?.isHistoricalLow) {
-    insightLine = '\n🏆 Menor preço histórico observado!';
+    insightLine = `\n🏆 Menor preço ${daysLabel}!`;
   } else if (ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
-    insightLine = `\n📉 ${ins.discountPct}% abaixo da média observada (média ${brMoney(ins.avgPrice)})`;
+    insightLine = `\n📉 ${ins.discountPct}% abaixo da média diária observada (${brMoney(ins.avgPrice)})`;
   }
   const returnLine = roundTrip ? `\nVolta: ${brDate(o.returnDate)}` : '';
   const linkLabel = roundTrip

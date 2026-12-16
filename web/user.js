@@ -538,7 +538,8 @@ function renderOffers() {
   const allStats = buildPriceStats(records);
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
-    const best = bestDayOffer(records);
+    const distinctDepDays = new Set(records.map(o => typeof o.departure === 'string' ? o.departure.slice(0, 10) : '').filter(Boolean));
+    const best = distinctDepDays.size >= 2 ? bestDayOffer(records) : null;
     if (best) {
       const depDate = best.departure.slice(0, 10).split('-').reverse().join('/');
       const retPart = best.returnDate ? ` (volta ${best.returnDate.split('-').reverse().join('/')})` : '';
@@ -595,19 +596,19 @@ function renderOffers() {
       const tag = document.createElement('span');
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
       tag.textContent = within
-        ? (ins?.isHistoricalLow ? '★ Ideal · Menor preço' : `★ Até ${money(target)}`)
+        ? (ins?.isHistoricalLow ? `★ Ideal · Menor em ${ins.days}d` : `★ Até ${money(target)}`)
         : `+${money(o.price - target)}`;
       priceTd.append(tag);
     } else if (ins?.isHistoricalLow) {
       row.className = 'offer-target';
       const lowTag = document.createElement('span');
       lowTag.className = 'price-badge record-low';
-      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor preço · -${ins.discountPct}%` : '🏆 Menor preço';
+      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor em ${ins.days}d · -${ins.discountPct}%` : `🏆 Menor em ${ins.days} dias`;
       priceTd.append(lowTag);
     } else if (ins?.discountPct >= 5) {
       const avgTag = document.createElement('span');
       avgTag.className = 'price-badge below-avg';
-      avgTag.textContent = `📉 -${ins.discountPct}% da média`;
+      avgTag.textContent = `📉 -${ins.discountPct}% vs. média diária`;
       priceTd.append(avgTag);
     }
     const a = document.createElement('a');

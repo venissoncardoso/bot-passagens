@@ -104,23 +104,34 @@ function buildStats(records) {
   const map = new Map();
   for (const o of records) {
     if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
+    const day = typeof o.checkedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(o.checkedAt) ? o.checkedAt.slice(0, 10) : null;
+    if (!day) continue;
     const k = insightKey(o);
     let g = map.get(k);
-    if (!g) { g = { minPrice: Infinity, sum: 0, count: 0 }; map.set(k, g); }
-    g.sum += o.price; g.count++;
-    if (o.price < g.minPrice) g.minPrice = o.price;
+    if (!g) { g = new Map(); map.set(k, g); }
+    const prev = g.get(day);
+    if (prev === undefined || o.price < prev) g.set(day, o.price);
   }
   const out = new Map();
-  for (const [k, g] of map) out.set(k, { minPrice: g.minPrice, avgPrice: g.sum / g.count, samples: g.count });
+  for (const [k, dailyMin] of map) {
+    const lows = [...dailyMin.values()];
+    if (!lows.length) continue;
+    out.set(k, {
+      minPrice: Math.min(...lows),
+      maxDailyLow: Math.max(...lows),
+      avgPrice: lows.reduce((s, v) => s + v, 0) / lows.length,
+      days: lows.length
+    });
+  }
   return out;
 }
 function insightFor(o, stats) {
   const g = stats.get(insightKey(o));
-  if (!g || g.samples < 2) return null;
-  const isHistoricalLow = o.price <= g.minPrice + 1e-9;
+  if (!g || g.days < 2) return null;
+  const isHistoricalLow = g.maxDailyLow > g.minPrice + 1e-9 && o.price <= g.minPrice + 1e-9;
   const pct = g.avgPrice > 0 ? Math.round(((g.avgPrice - o.price) / g.avgPrice) * 100) : 0;
-  const discountPct = g.samples >= 3 && pct >= 5 ? pct : 0;
-  return isHistoricalLow || discountPct ? { isHistoricalLow, discountPct } : null;
+  const discountPct = g.days >= 3 && pct >= 5 ? pct : 0;
+  return isHistoricalLow || discountPct ? { isHistoricalLow, discountPct, days: g.days } : null;
 }
 function formatDuration(mins) {
   if (!Number.isInteger(mins) || mins <= 0) return '';
@@ -176,8 +187,11 @@ function render() {
   const allStats = buildStats(data.records);
   const bestBanner = $('best-day-banner');
   if (bestBanner) {
+    const distinctDepDays = new Set(records.map(o => typeof o.departure === 'string' ? o.departure.slice(0, 10) : '').filter(Boolean));
     let best = null;
-    for (const o of records) if (!best || o.price < best.price || (o.price === best.price && o.departure < best.departure)) best = o;
+    if (distinctDepDays.size >= 2) {
+      for (const o of records) if (!best || o.price < best.price || (o.price === best.price && o.departure < best.departure)) best = o;
+    }
     if (best) {
       const depDate = best.departure.slice(0, 10).split('-').reverse().join('/');
       const retPart = best.returnDate ? ` (volta ${best.returnDate.split('-').reverse().join('/')})` : '';
@@ -233,19 +247,19 @@ function render() {
       const tag = document.createElement('span');
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
       tag.textContent = within
-        ? (ins?.isHistoricalLow ? '★ Ideal · Menor preço' : `★ Até ${money(target)}`)
+        ? (ins?.isHistoricalLow ? `★ Ideal · Menor em ${ins.days}d` : `★ Até ${money(target)}`)
         : `+${money(o.price - target)}`;
       priceTd.append(tag);
     } else if (ins?.isHistoricalLow) {
       row.className = 'offer-target';
       const lowTag = document.createElement('span');
       lowTag.className = 'price-badge record-low';
-      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor preço · -${ins.discountPct}%` : '🏆 Menor preço';
+      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor em ${ins.days}d · -${ins.discountPct}%` : `🏆 Menor em ${ins.days} dias`;
       priceTd.append(lowTag);
     } else if (ins?.discountPct >= 5) {
       const avgTag = document.createElement('span');
       avgTag.className = 'price-badge below-avg';
-      avgTag.textContent = `📉 -${ins.discountPct}% da média`;
+      avgTag.textContent = `📉 -${ins.discountPct}% vs. média diária`;
       priceTd.append(avgTag);
     }
     const a = document.createElement('a');

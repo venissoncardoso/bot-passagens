@@ -200,10 +200,11 @@ if (demo) {
           for (const raw of offers) {
             const offer = normalize(raw);
             if (!offer || offer.origin !== searchOrigin || offer.destination !== destination || offer.departure.slice(0, 10) !== day || !isFutureDeparture(offer.departure, route.timezone)) continue;
-            await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
+            const checkedAt = new Date().toISOString();
+            await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt, environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
             if (!testAlert && !matchesFilters(offer, route)) continue;
             found++;
-            const priceInsight = priceInsightFor({ ...offer, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true });
+            const priceInsight = priceInsightFor({ ...offer, checkedAt, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: checkedAt.slice(0, 10) });
             const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
             if (testAlert) {
               try {

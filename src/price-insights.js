@@ -5,19 +5,25 @@ export function insightGroupKey(o) {
   return `${o.origin || ''}|${o.destination || ''}|${trip}`;
 }
 
+function observationDay(o) {
+  const raw = typeof o?.checkedAt === 'string' ? o.checkedAt.slice(0, 10) : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+}
+
 export function buildPriceStats(records) {
   const groups = new Map();
   for (const o of (Array.isArray(records) ? records : [])) {
     if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
     const key = insightGroupKey(o);
-    if (!key) continue;
+    const day = observationDay(o);
+    if (!key || !day) continue;
     let g = groups.get(key);
     if (!g) {
-      g = { minPrice: Infinity, sum: 0, count: 0, bestOffer: null };
+      g = { dailyMin: new Map(), minPrice: Infinity, bestOffer: null };
       groups.set(key, g);
     }
-    g.sum += o.price;
-    g.count += 1;
+    const prevDayMin = g.dailyMin.get(day);
+    if (prevDayMin === undefined || o.price < prevDayMin) g.dailyMin.set(day, o.price);
     if (o.price < g.minPrice) {
       g.minPrice = o.price;
       g.bestOffer = o;
@@ -25,32 +31,64 @@ export function buildPriceStats(records) {
   }
   const stats = new Map();
   for (const [key, g] of groups) {
+    const lows = [...g.dailyMin.values()];
+    if (!lows.length) continue;
+    const minPrice = Math.min(...lows);
+    const maxDailyLow = Math.max(...lows);
+    const avgPrice = lows.reduce((sum, v) => sum + v, 0) / lows.length;
     stats.set(key, {
-      minPrice: g.minPrice,
-      avgPrice: g.sum / g.count,
-      samples: g.count,
+      minPrice,
+      maxDailyLow,
+      avgPrice,
+      days: lows.length,
+      dailyMin: g.dailyMin,
       bestOffer: g.bestOffer
     });
   }
   return stats;
 }
 
-export function priceInsightFor(offer, stats, { strictLowerThanHistory = false } = {}) {
+export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, currentDay = null } = {}) {
   if (!offer || !Number.isFinite(offer.price) || offer.price <= 0 || !(stats instanceof Map)) return null;
   const g = stats.get(insightGroupKey(offer));
-  if (!g || g.samples < 2) return null;
-  const isHistoricalLow = strictLowerThanHistory
-    ? offer.price < g.minPrice - 1e-9
-    : offer.price <= g.minPrice + 1e-9;
+  if (!g) return null;
+
+  if (strictLowerThanHistory) {
+    const todayKey = typeof currentDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(currentDay)
+      ? currentDay
+      : (observationDay(offer) || new Date().toISOString().slice(0, 10));
+    const priorLows = [];
+    for (const [day, low] of g.dailyMin) {
+      if (day !== todayKey) priorLows.push(low);
+    }
+    if (!priorLows.length) return null;
+    const priorMin = Math.min(...priorLows);
+    const priorAvg = priorLows.reduce((sum, v) => sum + v, 0) / priorLows.length;
+    const isHistoricalLow = offer.price < priorMin - 1e-9;
+    const rawPct = priorAvg > 0 ? Math.round(((priorAvg - offer.price) / priorAvg) * 100) : 0;
+    const discountPct = priorLows.length >= 2 && rawPct >= 5 ? rawPct : 0;
+    if (!isHistoricalLow && !discountPct) return null;
+    return {
+      isHistoricalLow,
+      discountPct,
+      avgPrice: priorAvg,
+      minPrice: priorMin,
+      days: priorLows.length + 1
+    };
+  }
+
+  if (g.days < 2) return null;
+  const hasVariation = g.maxDailyLow > g.minPrice + 1e-9;
+  const isHistoricalLow = hasVariation && offer.price <= g.minPrice + 1e-9;
   const rawPct = g.avgPrice > 0 ? Math.round(((g.avgPrice - offer.price) / g.avgPrice) * 100) : 0;
-  const discountPct = g.samples >= 3 && rawPct >= 5 ? rawPct : 0;
+  const discountPct = g.days >= 3 && rawPct >= 5 ? rawPct : 0;
   if (!isHistoricalLow && !discountPct) return null;
   return {
     isHistoricalLow,
     discountPct,
     avgPrice: g.avgPrice,
     minPrice: g.minPrice,
-    samples: g.samples
+    days: g.days
   };
 }
 

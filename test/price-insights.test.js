@@ -3,24 +3,30 @@ import assert from 'node:assert/strict';
 import { buildPriceStats, priceInsightFor, bestDayOffer, buildPriceCalendar } from '../src/price-insights.js';
 import { message } from '../src/core.js';
 
-test('calcula menor preço histórico, desconto abaixo da média e melhor dia', () => {
+test('calcula menor preço entre dias distintos usando apenas o menor preço diário', () => {
   const records = [
-    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1500, departure: '2027-01-10T09:00:00' },
-    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1400, departure: '2027-01-12T09:00:00' },
-    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1000, departure: '2027-01-14T09:00:00' }
+    // Dia 1: voo barato 1500 e voo caro 2900 na mesma busca (o caro não pode inflar a média)
+    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 2900, departure: '2027-01-10T09:00:00', checkedAt: '2026-12-10T10:00:00Z' },
+    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1500, departure: '2027-01-10T09:00:00', checkedAt: '2026-12-10T10:05:00Z' },
+    // Dia 2: menor do dia = 1400
+    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1400, departure: '2027-01-12T09:00:00', checkedAt: '2026-12-11T10:00:00Z' },
+    // Dia 3: menor do dia = 1000
+    { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1000, departure: '2027-01-14T09:00:00', checkedAt: '2026-12-12T10:00:00Z' }
   ];
   const stats = buildPriceStats(records);
-  // Média = 1300; 1000 é menor histórico e 23% abaixo da média
-  const low = priceInsightFor(records[2], stats);
+  // Média dos mínimos diários = (1500 + 1400 + 1000) / 3 = 1300; 1000 é menor em 3 dias e 23% abaixo da média diária
+  const low = priceInsightFor(records[3], stats);
   assert.equal(low.isHistoricalLow, true);
   assert.equal(low.discountPct, 23);
+  assert.equal(low.days, 3);
 
-  // Modo estrito (comparação contra histórico anterior antes de gravar nova cotação)
-  const strictlyLower = priceInsightFor({ routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 950 }, stats, { strictLowerThanHistory: true });
+  // Modo estrito em um 4º dia (comparação contra os 3 dias anteriores)
+  const strictlyLower = priceInsightFor({ routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 950, checkedAt: '2026-12-13T10:00:00Z' }, stats, { strictLowerThanHistory: true });
   assert.equal(strictlyLower.isHistoricalLow, true);
   assert.equal(strictlyLower.discountPct, 27);
+  assert.equal(strictlyLower.days, 4);
 
-  const equalToPrev = priceInsightFor({ routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1000 }, stats, { strictLowerThanHistory: true });
+  const equalToPrev = priceInsightFor({ routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1000, checkedAt: '2026-12-13T10:00:00Z' }, stats, { strictLowerThanHistory: true });
   assert.equal(equalToPrev.isHistoricalLow, false);
   assert.equal(equalToPrev.discountPct, 23);
 
@@ -30,13 +36,25 @@ test('calcula menor preço histórico, desconto abaixo da média e melhor dia', 
   assert.equal(best.price, 1000);
 });
 
-test('não gera selos falsos com apenas 1 cotação no histórico', () => {
-  const onlyOne = [{ routeId: 'r1', origin: 'AJU', destination: 'GRU', price: 800, departure: '2027-02-01T10:00:00' }];
-  const stats = buildPriceStats(onlyOne);
-  assert.equal(priceInsightFor(onlyOne[0], stats), null);
+test('não gera selos falsos com consultas apenas no mesmo dia ou preço estável sem queda', () => {
+  const sameDay = [
+    { routeId: 'r1', origin: 'AJU', destination: 'GRU', price: 2554, departure: '2027-04-09T19:45:00', checkedAt: '2026-12-16T12:00:00Z' },
+    { routeId: 'r1', origin: 'AJU', destination: 'GRU', price: 2304, departure: '2027-04-09T10:10:00', checkedAt: '2026-12-16T12:00:00Z' },
+    { routeId: 'r1', origin: 'AJU', destination: 'GRU', price: 895, departure: '2027-04-09T17:20:00', checkedAt: '2026-12-16T12:00:00Z' }
+  ];
+  const sameDayStats = buildPriceStats(sameDay);
+  assert.equal(priceInsightFor(sameDay[2], sameDayStats), null);
+  assert.equal(priceInsightFor({ ...sameDay[2], price: 850 }, sameDayStats, { strictLowerThanHistory: true, currentDay: '2026-12-16' }), null);
+
+  const flatTwoDays = [
+    { routeId: 'r2', origin: 'AJU', destination: 'GRU', price: 895, departure: '2027-04-09T17:20:00', checkedAt: '2026-12-15T12:00:00Z' },
+    { routeId: 'r2', origin: 'AJU', destination: 'GRU', price: 895, departure: '2027-04-09T17:20:00', checkedAt: '2026-12-16T12:00:00Z' }
+  ];
+  const flatStats = buildPriceStats(flatTwoDays);
+  assert.equal(priceInsightFor(flatTwoDays[1], flatStats), null);
 });
 
-test('mensagem do Telegram inclui destaque de menor preço histórico e desconto abaixo da média', () => {
+test('mensagem do Telegram inclui destaque de menor preço nos dias monitorados e média diária', () => {
   const text = message({
     origin: 'GRU',
     destination: 'MCZ',
@@ -45,10 +63,10 @@ test('mensagem do Telegram inclui destaque de menor preço histórico e desconto
     arrival: '2027-01-14T11:50:00',
     carrier: 'GOL',
     stops: 0,
-    priceInsight: { isHistoricalLow: true, discountPct: 23, avgPrice: 1300 }
+    priceInsight: { isHistoricalLow: true, discountPct: 23, avgPrice: 1300, days: 4 }
   });
-  assert.match(text, /🏆 Menor preço histórico!/);
-  assert.match(text, /📉 23% abaixo da média de R\$ 1\.300,00/);
+  assert.match(text, /🏆 Menor preço nos 4 dias monitorados!/);
+  assert.match(text, /📉 23% abaixo da média diária de R\$ 1\.300,00/);
 });
 
 test('buildPriceCalendar agrupa por dia/mês, marca o menor dia e classifica faixas de preço', () => {
