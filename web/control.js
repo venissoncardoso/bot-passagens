@@ -311,6 +311,14 @@ async function getControl(fill = false) {
     return;
   }
   localToken = result.token; lastConfig = result.config;
+  if (result.adminMode) {
+    const tag = document.getElementById('header-tag');
+    if (tag) tag.textContent = 'PAINEL ADMIN';
+    const userLink = document.getElementById('switch-user-link');
+    if (userLink) userLink.hidden = false;
+    const logoutBtn = document.getElementById('admin-logout');
+    if (logoutBtn) logoutBtn.hidden = false;
+  }
   if (fill) {
     routesDraft = (result.routes ?? []).map((r, index) => {
       const normalized = {
@@ -550,5 +558,9 @@ resetUsageButton?.addEventListener('click', async () => {
     document.getElementById('refresh').click();
     controlNotice.textContent = 'Contador local zerado (0 tentativas registradas).';
   } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
+});
+document.getElementById('admin-logout')?.addEventListener('click', async () => {
+  try { await fetch('/admin/logout', { method: 'POST', headers: { Accept: 'application/json' } }); } catch {}
+  location.href = '/admin';
 });
 resolveLinkedTelegram().then(() => getControl(true)).catch(error => { controlNotice.textContent=error.message; disableAll(); });

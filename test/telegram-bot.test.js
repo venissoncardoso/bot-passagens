@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signTelegramLink, verifyTelegramLink, buildSetupUrl } from '../src/telegram-links.js';
+import { signTelegramLink, verifyTelegramLink, buildSetupUrl, verifyAdminToken } from '../src/telegram-links.js';
 import { handleTelegramUpdate } from '../src/telegram-bot.js';
 
 test('gera e valida token assinado de vínculo do Telegram e rejeita adulteração', () => {
@@ -44,4 +44,23 @@ test('bot responde /start em chat privado com link assinado e botão inline HTTP
   }, { token: '123456:token-secreto', publicUrl: 'https://radar-passagens.tail050eea.ts.net', fetchImpl: fakeFetch });
   assert.equal(ignored, false);
   assert.equal(calls.length, 1);
+
+  // Administrador recebe botão extra exclusivo para abrir /admin autenticado
+  const adminHandled = await handleTelegramUpdate({
+    update_id: 12,
+    message: { chat: { id: 524372768, type: 'private', first_name: 'Vênisson' }, text: '/start' }
+  }, {
+    token: '123456:token-secreto',
+    publicUrl: 'https://radar-passagens.tail050eea.ts.net',
+    adminChatId: '524372768',
+    adminSecret: 'senha-admin:123456:token-secreto',
+    fetchImpl: fakeFetch
+  });
+  assert.equal(adminHandled, true);
+  assert.equal(calls.length, 2);
+  const keyboard = calls[1].body.reply_markup.inline_keyboard;
+  assert.equal(keyboard.length, 2);
+  const adminUrl = new URL(keyboard[1][0].url);
+  assert.equal(adminUrl.pathname, '/admin');
+  assert.equal(verifyAdminToken('senha-admin:123456:token-secreto', adminUrl.searchParams.get('token'))?.role, 'admin');
 });

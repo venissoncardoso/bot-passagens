@@ -6,10 +6,12 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
 import { resolveRoutes, resolveOrigins } from './core.js';
-import { verifyTelegramLink } from './telegram-links.js';
+import { verifyTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 
 const root = new URL('../', import.meta.url);
+const SESSION_MAX_AGE = 30 * 86400;
+
 export function monitorStatus(runtime, processPresent) {
   const labels = { starting: 'Iniciando', running: 'Consultando preços', waiting: 'Aguardando próximo ciclo', stopped: 'Parado', error: 'Erro no monitor' };
   const last = runtime?.lastCycle;
@@ -83,12 +85,81 @@ function validBasicAuth(header, expectedUser, expectedPass) {
   if (sep < 0) return false;
   return safeEqual(decoded.slice(0, sep), expectedUser) && safeEqual(decoded.slice(sep + 1), expectedPass);
 }
-export function dashboardServer({ base = root, demonstration = false, readOnly = false, controller = localControl(base), allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true', allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true', username = process.env.DASHBOARD_USER || 'admin', password = process.env.DASHBOARD_PASSWORD || '', botToken = null } = {}) {
+function isHttpsReq(req) {
+  const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
+  return proto === 'https' || Boolean(req.socket?.encrypted);
+}
+function makeCookie(name, value, { maxAge = SESSION_MAX_AGE, secure = false } = {}) {
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+function clearCookie(name, { secure = false } = {}) {
+  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
+}
+function validSameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  return origin === 'http://' + req.headers.host || origin === 'https://' + req.headers.host;
+}
+async function readBody(req, limit = 50000) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > limit) {
+      const err = new Error('Solicitação muito grande.');
+      err.status = 413;
+      throw err;
+    }
+  }
+  return body;
+}
+
+export function dashboardServer({
+  base = root,
+  demonstration = false,
+  readOnly = false,
+  controller = localControl(base),
+  allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true',
+  allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true',
+  username = process.env.DASHBOARD_USER || 'admin',
+  password = process.env.DASHBOARD_PASSWORD || '',
+  adminPassword = process.env.DASHBOARD_ADMIN_PASSWORD || '',
+  botToken = null,
+  adminChatId = null,
+  botUsername = null
+} = {}) {
   const token = randomBytes(32).toString('hex');
   const authPass = readOnly ? '' : String(password ?? '').trim();
   const authUser = String(username || 'admin').trim() || 'admin';
+  const adminPass = readOnly || demonstration ? '' : String(adminPassword ?? '').trim();
+  const splitMode = Boolean(adminPass);
   const lanEnabled = !readOnly && Boolean(allowLan) && authPass.length > 0 && !demonstration;
   const tailscaleNoAuth = !readOnly && Boolean(allowTailscaleNoAuth) && !demonstration;
+  const loginAttempts = new Map();
+
+  const getRuntimeSecrets = async () => {
+    const envValues = botToken !== null && adminChatId !== null && botUsername !== null ? {} : await readEnvValues(base);
+    const resolvedBotToken = String(botToken ?? envValues.TELEGRAM_BOT_TOKEN ?? '').trim();
+    const resolvedAdminChatId = String(adminChatId ?? envValues.TELEGRAM_CHAT_ID ?? '').trim();
+    const resolvedBotUsername = String(botUsername ?? envValues.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, '');
+    const adminSecret = adminPass ? `${adminPass}:${resolvedBotToken || token}` : '';
+    return { resolvedBotToken, resolvedAdminChatId, resolvedBotUsername, adminSecret };
+  };
+
+  const clientKey = req => String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'local';
+  const isRateLimited = ip => {
+    const now = Date.now();
+    const entry = loginAttempts.get(ip);
+    if (!entry) return false;
+    if (now - entry.firstAt > 5 * 60000) { loginAttempts.delete(ip); return false; }
+    return entry.count >= 5;
+  };
+  const recordLoginFailure = ip => {
+    const now = Date.now();
+    const entry = loginAttempts.get(ip);
+    if (!entry || now - entry.firstAt > 5 * 60000) loginAttempts.set(ip, { count: 1, firstAt: now });
+    else entry.count++;
+  };
+
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -100,25 +171,209 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
     try {
       const reqUrl = new URL(req.url, 'http://localhost');
       const path = reqUrl.pathname;
-      const respond = (code, value) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
+      const respond = (code, value, extraHeaders = {}) => {
+        res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
+        res.end(JSON.stringify(value));
+      };
+      const serveWeb = async (file, mime) => {
+        res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8' });
+        res.end(await readFile(new URL('web/' + file, root)));
+      };
+
       if (path === '/health' && req.method === 'GET') { respond(200, { ok: true }); return; }
       if (authPass && !demonstration && !validBasicAuth(req.headers.authorization, authUser, authPass)) {
         res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Radar de Passagens", charset="UTF-8"' });
         res.end('Autenticação necessária.');
         return;
       }
-      if (path === '/api/telegram/session' && req.method === 'GET') {
-        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
-        const tgToken = reqUrl.searchParams.get('tg') ?? '';
-        const secret = botToken ?? (await readEnvValues(base)).TELEGRAM_BOT_TOKEN ?? '';
-        const session = verifyTelegramLink(secret, tgToken);
-        if (!session) { respond(400, { error: 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.' }); return; }
-        respond(200, { ok: true, ...session });
+
+      const cookies = parseCookies(req.headers.cookie);
+      const secureCookie = isHttpsReq(req);
+      const secrets = await getRuntimeSecrets();
+      const isAdmin = !splitMode || Boolean(verifyAdminToken(secrets.adminSecret, cookies.radar_admin));
+      const resolveUserSession = () => {
+        const raw = req.headers['x-telegram-token'] || cookies.radar_tg || '';
+        return verifyTelegramLink(secrets.resolvedBotToken, String(raw));
+      };
+
+      // Admin login / logout / entry
+      if (path === '/admin/login' && req.method === 'POST') {
+        if (!splitMode) { respond(404, { error: 'Login administrativo não configurado.' }); return; }
+        if (req.headers.origin && !validSameOrigin(req)) { respond(403, { error: 'Origem inválida.' }); return; }
+        const ip = clientKey(req);
+        const wantsJson = req.headers['content-type']?.startsWith('application/json') || req.headers.accept?.includes('application/json');
+        if (isRateLimited(ip)) {
+          if (wantsJson) respond(429, { error: 'Muitas tentativas. Aguarde 5 minutos antes de tentar novamente.' });
+          else { res.writeHead(302, { Location: '/admin?error=rate' }); res.end(); }
+          return;
+        }
+        const rawBody = await readBody(req, 4096);
+        let supplied = '';
+        if (req.headers['content-type']?.startsWith('application/json')) {
+          try { supplied = String(JSON.parse(rawBody)?.password ?? ''); } catch { supplied = ''; }
+        } else {
+          supplied = new URLSearchParams(rawBody).get('password') ?? '';
+        }
+        if (!supplied || !safeEqual(supplied, adminPass)) {
+          recordLoginFailure(ip);
+          if (wantsJson) respond(401, { error: 'Senha de administrador incorreta.' });
+          else { res.writeHead(302, { Location: '/admin?error=invalid' }); res.end(); }
+          return;
+        }
+        loginAttempts.delete(ip);
+        const sessionCookie = signAdminToken(secrets.adminSecret, { ttlSeconds: SESSION_MAX_AGE });
+        const setCookie = makeCookie('radar_admin', sessionCookie, { maxAge: SESSION_MAX_AGE, secure: secureCookie });
+        if (wantsJson) respond(200, { ok: true }, { 'Set-Cookie': setCookie });
+        else { res.writeHead(302, { Location: '/admin', 'Set-Cookie': setCookie }); res.end(); }
         return;
       }
-      if (path === '/api/control' && req.method === 'GET') {
-        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), token }); return;
+
+      if (path === '/admin/logout' && req.method === 'POST') {
+        if (!validSameOrigin(req)) { respond(403, { error: 'Origem inválida.' }); return; }
+        const clear = clearCookie('radar_admin', { secure: secureCookie });
+        const wantsJson = req.headers['content-type']?.startsWith('application/json') || req.headers.accept?.includes('application/json');
+        if (wantsJson) respond(200, { ok: true }, { 'Set-Cookie': clear });
+        else { res.writeHead(302, { Location: '/admin', 'Set-Cookie': clear }); res.end(); }
+        return;
       }
+
+      if (path === '/admin' && req.method === 'GET') {
+        if (splitMode) {
+          const linkToken = reqUrl.searchParams.get('token');
+          if (linkToken) {
+            if (verifyAdminToken(secrets.adminSecret, linkToken)) {
+              const sessionCookie = signAdminToken(secrets.adminSecret, { ttlSeconds: SESSION_MAX_AGE });
+              res.writeHead(302, { Location: '/admin', 'Set-Cookie': makeCookie('radar_admin', sessionCookie, { maxAge: SESSION_MAX_AGE, secure: secureCookie }) });
+              res.end();
+              return;
+            }
+            res.writeHead(302, { Location: '/admin?error=token' });
+            res.end();
+            return;
+          }
+          if (!isAdmin) { await serveWeb('admin-login.html', 'text/html'); return; }
+        }
+        await serveWeb('index.html', 'text/html');
+        return;
+      }
+
+      // Telegram user session & clean user API
+      if (path === '/api/telegram/session' && req.method === 'GET') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        const tgToken = reqUrl.searchParams.get('tg');
+        if (tgToken !== null) {
+          const session = verifyTelegramLink(secrets.resolvedBotToken, tgToken);
+          if (!session) { respond(400, { error: 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.' }); return; }
+          respond(200, { ok: true, ...session, ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {}) }, {
+            'Set-Cookie': makeCookie('radar_tg', tgToken, { maxAge: SESSION_MAX_AGE, secure: secureCookie })
+          });
+          return;
+        }
+        const existing = resolveUserSession();
+        if (existing) {
+          respond(200, { ok: true, ...existing, ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {}) });
+          return;
+        }
+        respond(200, { ok: false, linked: false, ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {}) });
+        return;
+      }
+
+      if (path === '/api/telegram/logout' && req.method === 'POST') {
+        if (!validSameOrigin(req)) { respond(403, { error: 'Origem inválida.' }); return; }
+        respond(200, { ok: true }, { 'Set-Cookie': clearCookie('radar_tg', { secure: secureCookie }) });
+        return;
+      }
+
+      if (path === '/api/user/state' && req.method === 'GET') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        const session = resolveUserSession();
+        if (!session) {
+          respond(401, { error: 'Vincule seu Telegram pelo bot para configurar e acompanhar suas viagens.', ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {}) });
+          return;
+        }
+        const c = await json(new URL('config.json', base), {});
+        const lock = await json(new URL('data/monitor.lock', base), null).catch(() => ({}));
+        let processPresent = false;
+        if (Number.isInteger(lock?.pid) && lock.pid > 0) { try { process.kill(lock.pid, 0); processPresent = true; } catch {} }
+        const runtime = await json(new URL('data/runtime.json', base), null);
+        const health = monitorStatus(runtime, processPresent);
+        const allRoutes = resolveRoutes(c);
+        const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
+        const userRoutes = allRoutes
+          .filter(r => (r.telegramChatId ? String(r.telegramChatId).trim() === session.chatId : includeDefault))
+          .map(r => ({
+            id: r.id,
+            name: r.name,
+            enabled: r.enabled,
+            origin: r.origin,
+            origins: r.origins,
+            ...(r.originSelection ? { originSelection: r.originSelection } : {}),
+            destinations: r.destinations,
+            ...(r.destinationSelection ? { destinationSelection: r.destinationSelection } : {}),
+            tripType: r.tripType,
+            roundTripDays: r.roundTripDays,
+            startDate: r.startDate,
+            endDate: r.endDate,
+            adults: r.adults,
+            maxPrice: r.maxPrice,
+            maxStops: r.maxStops,
+            departureTimeStart: r.departureTimeStart,
+            departureTimeEnd: r.departureTimeEnd,
+            airlines: r.airlines
+          }));
+        const ownedIds = new Set(userRoutes.map(r => r.id));
+        const fullHistory = await history(new URL('data/history.jsonl', base));
+        const userRecords = fullHistory.records.filter(o => o.routeId && ownedIds.has(o.routeId));
+        respond(200, {
+          user: { chatId: session.chatId, name: session.name },
+          routes: userRoutes,
+          records: userRecords,
+          intervalMinutes: c.intervalMinutes ?? 720,
+          monitorActive: processPresent,
+          nextRunAt: health.nextRunAt,
+          maxRoutes: 3,
+          ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {})
+        });
+        return;
+      }
+
+      if (path === '/api/user/routes' && req.method === 'POST') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (!validSameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Origem ou formato inválido.' }); return; }
+        const session = resolveUserSession();
+        if (!session) { respond(401, { error: 'Sessão do Telegram expirada. Envie /start ao bot para receber um novo link.' }); return; }
+        const rawBody = await readBody(req);
+        let input; try { input = JSON.parse(rawBody); } catch { respond(400, { error: 'Configuração inválida.' }); return; }
+        const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
+        try {
+          const result = await controller.saveUserRoutes(session.chatId, input?.routes, { includeDefault });
+          respond(200, result);
+        } catch (error) {
+          respond(409, { error: error.message });
+        }
+        return;
+      }
+
+      if (path === '/api/user/telegram/test' && req.method === 'POST') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (!validSameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Origem ou formato inválido.' }); return; }
+        const session = resolveUserSession();
+        if (!session) { respond(401, { error: 'Sessão do Telegram expirada. Envie /start ao bot para receber um novo link.' }); return; }
+        try {
+          respond(200, await controller.testTelegram({ chatId: session.chatId }));
+        } catch (error) {
+          respond(409, { error: error.message });
+        }
+        return;
+      }
+
+      // Admin API endpoints
+      if (path === '/api/control' && req.method === 'GET') {
+        if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
+        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), token, adminMode: splitMode });
+        return;
+      }
+
       const writeActions = {
         '/api/config': [200, input => controller.save(input)],
         '/api/search': [202, () => controller.search()],
@@ -130,18 +385,20 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
       };
       if (writeActions[path] && req.method === 'POST') {
         if (demonstration || readOnly) { respond(403, { error: readOnly ? 'Modo público somente leitura: alterações e buscas estão disponíveis apenas no painel administrativo.' : 'A demonstração não altera configurações nem executa buscas.' }); return; }
-        const validOrigin = req.headers.origin === 'http://' + req.headers.host || req.headers.origin === 'https://' + req.headers.host;
-        if (!validOrigin || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
-        let body = '';
-        for await (const chunk of req) { body += chunk; if (body.length > 50000) { respond(413, { error: 'Solicitação muito grande.' }); return; } }
+        if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
+        if (!validSameOrigin(req) || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
+        const body = await readBody(req);
         let input; try { input = JSON.parse(body); } catch { respond(400, { error: 'Configuração inválida.' }); return; }
         const [statusCode, run] = writeActions[path];
         try { respond(statusCode, await run(input)); }
         catch (error) { respond(409, { error: error.message }); }
         return;
       }
+
       if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
+
       if (path === '/api/dashboard') {
+        if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
         let data;
         if (demonstration) data = demo();
         else {
@@ -158,10 +415,36 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }
-      const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/control.js': ['control.js', 'text/javascript'], '/airport-search.js': ['airport-search.js', 'text/javascript'], '/airport-groups.js': ['airport-groups.js', 'text/javascript'], '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'], '/airports.json': ['airports.json', 'application/json'], '/style.css': ['style.css', 'text/css'] };
+
+      if (path === '/') {
+        await serveWeb(splitMode ? 'user.html' : 'index.html', 'text/html');
+        return;
+      }
+      if (path === '/user') {
+        await serveWeb('user.html', 'text/html');
+        return;
+      }
+
+      const files = {
+        '/app.js': ['app.js', 'text/javascript'],
+        '/control.js': ['control.js', 'text/javascript'],
+        '/user.js': ['user.js', 'text/javascript'],
+        '/admin-login.js': ['admin-login.js', 'text/javascript'],
+        '/airport-search.js': ['airport-search.js', 'text/javascript'],
+        '/airport-groups.js': ['airport-groups.js', 'text/javascript'],
+        '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'],
+        '/airports.json': ['airports.json', 'application/json'],
+        '/style.css': ['style.css', 'text/css']
+      };
       if (!files[path]) { res.writeHead(404); res.end('Não encontrado'); return; }
-      const [file, mime] = files[path]; res.setHeader('Content-Type', mime + '; charset=utf-8'); res.end(await readFile(new URL('web/' + file, root)));
-    } catch {
+      const [file, mime] = files[path];
+      await serveWeb(file, mime);
+    } catch (err) {
+      if (err?.status === 413) {
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err.message }));
+        return;
+      }
       const msg = 'Não foi possível ler os dados locais. Confira os arquivos do projeto.';
       if (req.url?.startsWith('/api/')) { res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: msg })); }
       else { res.writeHead(500); res.end(msg); }
@@ -170,10 +453,23 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
   server.on('close', () => { if (!readOnly) controller.dispose?.(); });
   return server;
 }
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const isDemo = process.argv.includes('--demo');
+  const envValues = await readEnvValues(root);
+  const adminPassword = isDemo ? '' : String(envValues.DASHBOARD_ADMIN_PASSWORD ?? '').trim();
+  const botToken = String(envValues.TELEGRAM_BOT_TOKEN ?? '').trim();
+  const adminChatId = String(envValues.TELEGRAM_CHAT_ID ?? '').trim();
+  const botUsername = String(envValues.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, '');
   const controller = localControl(root);
-  const server = dashboardServer({ demonstration: isDemo, controller });
+  const server = dashboardServer({
+    demonstration: isDemo,
+    controller,
+    adminPassword,
+    botToken: botToken || null,
+    adminChatId,
+    botUsername
+  });
   const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;
   const publicServer = publicPort ? dashboardServer({ readOnly: true, controller }) : null;
   const botAbort = new AbortController();
@@ -198,16 +494,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = Number(process.env.PORT) || 3210;
   server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Porta ${port} ocupada. Encerre o painel anterior.` : 'Falha ao iniciar painel.'); process.exitCode = 1; });
   server.listen(port, host, () => {
-    console.log(`Radar de Passagens: http://127.0.0.1:${port} — painel local (bind ${host}:${port}); buscas externas somente pelos comandos do painel.`);
+    const modeLabel = adminPassword ? 'usuário em / e administrador em /admin' : 'painel local';
+    console.log(`Radar de Passagens: http://127.0.0.1:${port} — ${modeLabel} (bind ${host}:${port}); buscas externas somente pelos comandos do painel.`);
     if (!isDemo) {
       controller.resumeMonitorIfWanted?.()
         .then(resumed => { if (resumed) console.log('Monitor contínuo retomado automaticamente após reinício.'); })
         .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message));
-      readEnvValues(root).then(envValues => {
-        if (envValues.TELEGRAM_BOT_TOKEN && envValues.DASHBOARD_PUBLIC_URL) {
-          startTelegramBot({ token: envValues.TELEGRAM_BOT_TOKEN, publicUrl: envValues.DASHBOARD_PUBLIC_URL, signal: botAbort.signal });
-        }
-      }).catch(err => console.error('Bot Telegram não iniciado:', err.message));
+      if (botToken && envValues.DASHBOARD_PUBLIC_URL) {
+        const adminSecret = adminPassword ? `${adminPassword}:${botToken}` : '';
+        startTelegramBot({
+          token: botToken,
+          publicUrl: envValues.DASHBOARD_PUBLIC_URL,
+          adminChatId,
+          adminSecret,
+          signal: botAbort.signal
+        });
+      }
     }
   });
   if (publicServer) {

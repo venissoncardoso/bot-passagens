@@ -1,24 +1,36 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { buildSetupUrl } from './telegram-links.js';
+import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
 
-export function welcomeMessage(url, name = '') {
+export function welcomeMessage(url, name = '', { isAdmin = false, adminUrl = '' } = {}) {
   const greeting = name ? `Olá, ${name}! ✈️` : 'Olá! ✈️';
-  return `${greeting}\n\nToque no link abaixo para configurar sua viagem no Radar de Passagens.\nSeu Telegram já será vinculado automaticamente — não precisa informar nenhum ID!\n\n${url}`;
+  const base = `${greeting}\n\nToque no link abaixo para configurar sua viagem no Radar de Passagens.\nSeu Telegram já será vinculado automaticamente — não precisa informar nenhum ID!\n\n${url}`;
+  if (isAdmin && adminUrl && !adminUrl.startsWith('https://')) {
+    return `${base}\n\n🛠️ Painel Admin:\n${adminUrl}`;
+  }
+  if (isAdmin) {
+    return `${base}\n\n🛠️ Como administrador, você também tem acesso direto ao Painel Admin pelo botão abaixo.`;
+  }
+  return base;
 }
 
-export async function handleTelegramUpdate(update, { token, publicUrl, fetchImpl = fetch }) {
+export async function handleTelegramUpdate(update, { token, publicUrl, adminChatId = '', adminSecret = '', fetchImpl = fetch }) {
   const msg = update?.message;
   const chat = msg?.chat;
   if (!chat?.id || chat.type !== 'private') return false;
   const chatId = String(chat.id);
   const name = [chat.first_name, chat.last_name].filter(Boolean).join(' ').trim() || chat.username || '';
   const url = buildSetupUrl(publicUrl, token, { chatId, name });
-  const text = welcomeMessage(url, chat.first_name || name);
+  const isAdmin = Boolean(adminChatId && adminSecret && chatId === String(adminChatId).trim());
+  const adminUrl = isAdmin ? buildAdminUrl(publicUrl, adminSecret) : '';
+  const text = welcomeMessage(url, chat.first_name || name, { isAdmin, adminUrl });
+  const keyboard = [];
+  if (url.startsWith('https://')) keyboard.push([{ text: '✈️ Configurar minha viagem', url }]);
+  if (isAdmin && adminUrl.startsWith('https://')) keyboard.push([{ text: '🛠️ Abrir Painel Admin', url: adminUrl }]);
   const body = {
     chat_id: chatId,
     text,
     disable_web_page_preview: true,
-    ...(url.startsWith('https://') ? { reply_markup: { inline_keyboard: [[{ text: '✈️ Configurar minha viagem', url }]] } } : {})
+    ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
   };
   const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
@@ -32,7 +44,7 @@ export async function handleTelegramUpdate(update, { token, publicUrl, fetchImpl
   return true;
 }
 
-export function startTelegramBot({ token, publicUrl, signal, fetchImpl = fetch, logger = console }) {
+export function startTelegramBot({ token, publicUrl, adminChatId = '', adminSecret = '', signal, fetchImpl = fetch, logger = console }) {
   const cleanToken = String(token ?? '').trim();
   const cleanUrl = String(publicUrl ?? '').trim().replace(/\/+$/, '');
   if (!cleanToken || !/^https?:\/\/.+/.test(cleanUrl)) return null;
@@ -67,7 +79,7 @@ export function startTelegramBot({ token, publicUrl, signal, fetchImpl = fetch, 
         for (const update of data.result) {
           if (typeof update.update_id === 'number' && update.update_id >= offset) offset = update.update_id + 1;
           try {
-            await handleTelegramUpdate(update, { token: cleanToken, publicUrl: cleanUrl, fetchImpl });
+            await handleTelegramUpdate(update, { token: cleanToken, publicUrl: cleanUrl, adminChatId, adminSecret, fetchImpl });
           } catch (err) {
             logger.error('Bot Telegram: falha ao responder mensagem:', err.message);
           }

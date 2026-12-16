@@ -197,6 +197,33 @@ export function localControl(base, customLaunch, customTelegram) {
       }
     }
   };
+  const writeConfigAtomic = async config => {
+    const payload = JSON.stringify(config, null, 2) + '\n';
+    const tempPath = new URL('data/config.tmp', base);
+    const configPath = new URL('config.json', base);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await writeFile(tempPath, payload);
+      try {
+        await rename(tempPath, configPath);
+        return;
+      } catch (error) {
+        if ((error.code === 'EPERM' || error.code === 'EBUSY') && attempt < 5) {
+          await sleep(25 * (attempt + 1));
+          continue;
+        }
+        if (error.code === 'EXDEV' || error.code === 'EBUSY' || error.code === 'EPERM' || error.code === 'EROFS') {
+          await writeFile(configPath, payload);
+          await unlink(tempPath).catch(() => {});
+          return;
+        }
+        throw error;
+      }
+    }
+  };
+  const belongsToUser = (route, chatId, includeDefault) => {
+    const rChat = route?.telegramChatId ? String(route.telegramChatId).trim() : '';
+    return rChat === chatId || (includeDefault && !rChat);
+  };
   return {
     async get() {
       const config = await read();
@@ -224,21 +251,45 @@ export function localControl(base, customLaunch, customTelegram) {
         const config = cleanConfig(input);
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
-        const payload = JSON.stringify(config, null, 2) + '\n';
-        const tempPath = new URL('data/config.tmp', base);
-        const configPath = new URL('config.json', base);
-        await writeFile(tempPath, payload);
-        try {
-          await rename(tempPath, configPath);
-        } catch (error) {
-          if (error.code === 'EXDEV' || error.code === 'EBUSY' || error.code === 'EROFS') {
-            await writeFile(configPath, payload);
-            await unlink(tempPath).catch(() => {});
-          } else {
-            throw error;
-          }
-        }
+        await writeConfigAtomic(config);
         return { config };
+      } finally { if (release) await release(); busy = false; }
+    },
+    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, maxPerUser = 3 } = {}) {
+      const cleanChatId = String(chatId ?? '').trim();
+      if (!/^-?\d{5,20}$/.test(cleanChatId)) throw Error('Sessão do Telegram inválida.');
+      if (!Array.isArray(userRoutes)) throw Error('Lista de viagens inválida.');
+      if (userRoutes.length > maxPerUser) throw Error(`Você pode acompanhar até ${maxPerUser} viagens simultaneamente.`);
+      if (busy || job?.state === 'running') throw Error('Há uma operação em andamento. Aguarde alguns segundos e tente novamente.');
+      busy = true;
+      let release;
+      try {
+        const current = await read();
+        const existingRoutes = resolveRoutes(current);
+        const ownedIds = new Set(existingRoutes.filter(r => belongsToUser(r, cleanChatId, includeDefault)).map(r => r.id));
+        const otherRoutes = existingRoutes.filter(r => !belongsToUser(r, cleanChatId, includeDefault));
+        if (!userRoutes.length && !otherRoutes.length) throw Error('Mantenha pelo menos uma viagem configurada.');
+        if (otherRoutes.length + userRoutes.length > 10) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
+        const usedIds = new Set(otherRoutes.map(r => r.id.toLowerCase()));
+        const suffix = cleanChatId.replace(/^-/, '').slice(-4) || 'usr';
+        const sanitizedUserRoutes = userRoutes.map(r => {
+          const requestedId = typeof r?.id === 'string' ? r.id.trim() : '';
+          let id = requestedId && ownedIds.has(requestedId) && !usedIds.has(requestedId.toLowerCase()) ? requestedId : '';
+          if (!id) {
+            for (let n = 1; n <= 99; n++) {
+              const candidate = `u-${suffix}-${n}`;
+              if (!usedIds.has(candidate.toLowerCase())) { id = candidate; break; }
+            }
+            if (!id) id = `u-${suffix}-${Date.now()}`;
+          }
+          usedIds.add(id.toLowerCase());
+          return { ...(r ?? {}), id, telegramChatId: cleanChatId };
+        });
+        const merged = cleanConfig({ ...current, routes: [...otherRoutes, ...sanitizedUserRoutes] });
+        await mkdir(new URL('data/', base), { recursive: true });
+        if (!monitorProc) release = await acquireLock(new URL('data/monitor.lock', base));
+        await writeConfigAtomic(merged);
+        return { routes: merged.routes.filter(r => r.telegramChatId === cleanChatId) };
       } finally { if (release) await release(); busy = false; }
     },
     async search() {

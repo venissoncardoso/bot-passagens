@@ -1,0 +1,660 @@
+import { airportPicker } from './airport-search.js';
+import { dateRangePicker } from './date-range-picker.js';
+
+const $ = id => document.getElementById(id);
+const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
+
+const form = $('user-trip-form');
+const field = name => form.elements.namedItem(name);
+const connectCard = $('user-connect-card');
+const connectNotice = $('user-connect-notice');
+const botLink = $('user-bot-link');
+const workspace = $('user-workspace');
+const tgText = $('user-tg-text');
+const logoutBtn = $('user-tg-logout');
+const routesBar = $('user-routes-bar');
+const routeMeta = $('user-route-meta');
+const routeTabs = $('user-route-tabs');
+const addRouteBtn = $('user-add-route');
+const removeRouteBtn = $('user-remove-route');
+const saveBtn = $('user-save');
+const testTgBtn = $('user-test-tg');
+const notice = $('user-notice');
+const scheduleHint = $('user-schedule-hint');
+const startDateLabel = $('start-date-label');
+const endDateLabel = $('end-date-label');
+
+let session = null;
+let routesDraft = [];
+let activeRouteIndex = 0;
+let maxRoutes = 3;
+let offersData = [];
+let chartMode = 'checked';
+let currentPage = 1;
+let busy = false;
+
+const pickerReady = fetch('/airports.json')
+  .then(r => { if (!r.ok) throw Error('Falha ao carregar aeroportos.'); return r.json(); })
+  .then(catalog => airportPicker(catalog, form, {
+    onChange: ({ origins, originSelection, destinations, destinationSelection }) => {
+      const current = routesDraft[activeRouteIndex];
+      if (!current) return;
+      current.origin = origins[0] ?? '';
+      current.origins = origins;
+      current.originSelection = originSelection;
+      current.destinations = destinations;
+      current.destinationSelection = destinationSelection;
+      renderRouteTabs();
+    }
+  }));
+
+const datePicker = dateRangePicker({
+  container: $('trip-dates-wrap'),
+  startInput: field('startDate'),
+  endInput: field('endDate'),
+  startTrigger: $('start-date-trigger'),
+  endTrigger: $('end-date-trigger'),
+  getLabels: () => ({
+    start: startDateLabel?.textContent || 'Partida a partir de',
+    end: endDateLabel?.textContent || 'Partida até',
+    isRoundTrip: field('tripType')?.value === 'round_trip'
+  }),
+  onChange: ({ startDate, endDate }) => {
+    if (routesDraft[activeRouteIndex]) {
+      routesDraft[activeRouteIndex].startDate = startDate;
+      routesDraft[activeRouteIndex].endDate = endDate;
+    }
+  }
+});
+
+function syncTripType() {
+  const isRoundTrip = field('tripType').value === 'round_trip';
+  if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
+  if (endDateLabel) endDateLabel.textContent = isRoundTrip ? 'Data de volta' : 'Partida até';
+  datePicker.sync();
+}
+
+field('tripType')?.addEventListener('change', () => {
+  syncTripType();
+  if (routesDraft[activeRouteIndex]) {
+    routesDraft[activeRouteIndex].tripType = field('tripType').value;
+    routesDraft[activeRouteIndex].roundTripDays = null;
+    renderRouteTabs();
+  }
+});
+
+function autoTripTitle(route, index) {
+  const origs = (route.originSelection?.length ? route.originSelection : (route.origins?.length ? route.origins : (route.origin ? [route.origin] : []))).join(', ');
+  const dests = (route.destinationSelection?.length ? route.destinationSelection : (route.destinations ?? [])).join(', ');
+  const arrow = route.tripType === 'round_trip' ? '⇄' : '→';
+  if (origs || dests) return `${origs || '---'} ${arrow} ${dests || '---'}`;
+  return `Minha viagem ${index + 1}`;
+}
+
+function isAutoName(name, route, index) {
+  if (!name) return true;
+  const clean = name.trim();
+  return !clean || /^Minha viagem \d+$/.test(clean) || /^Viagem \d+$/.test(clean) || clean === autoTripTitle(route, index) || /^[A-Z]{3}(?:,\s*[A-Z]{3})*\s*[→⇄]\s*[A-Z]{3}(?:,\s*[A-Z]{3})*$/.test(clean);
+}
+
+function blankRoute(defaultName = '') {
+  return {
+    id: '',
+    name: defaultName,
+    customName: defaultName,
+    enabled: true,
+    origin: '',
+    origins: [],
+    originSelection: [],
+    destinations: [],
+    destinationSelection: [],
+    tripType: 'one_way',
+    roundTripDays: null,
+    startDate: '',
+    endDate: '',
+    adults: 1,
+    maxPrice: null,
+    maxStops: null,
+    departureTimeStart: null,
+    departureTimeEnd: null,
+    airlines: []
+  };
+}
+
+function setBusy(nextBusy) {
+  busy = nextBusy;
+  for (const b of [saveBtn, testTgBtn, addRouteBtn, removeRouteBtn]) if (b) b.disabled = busy;
+  if (!busy) {
+    if (addRouteBtn) addRouteBtn.disabled = routesDraft.length >= maxRoutes;
+    if (removeRouteBtn) removeRouteBtn.disabled = routesDraft.length <= 1;
+  }
+}
+
+function renderRouteTabs() {
+  const multiple = routesDraft.length > 1;
+  routesBar.hidden = !multiple;
+  routeMeta.hidden = !multiple;
+  routeTabs.replaceChildren();
+  routesDraft.forEach((route, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'route-tab' + (route.enabled === false ? ' paused' : '');
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(index === activeRouteIndex));
+    const title = document.createElement('strong');
+    title.textContent = (route.enabled === false ? '○ ' : '● ') + (route.customName?.trim() || autoTripTitle(route, index));
+    const meta = document.createElement('small');
+    const origs = (route.originSelection?.length ? route.originSelection : (route.origins ?? [])).join(', ') || 'Sem origem';
+    const dests = (route.destinationSelection?.length ? route.destinationSelection : (route.destinations ?? [])).join(', ') || 'Sem destino';
+    meta.textContent = `${origs} ${route.tripType === 'round_trip' ? '⇄' : '→'} ${dests} · ${route.adults ?? 1} ad.${route.enabled === false ? ' · Pausada' : ''}`;
+    btn.append(title, meta);
+    btn.addEventListener('click', () => switchRoute(index));
+    routeTabs.append(btn);
+  });
+  if (!busy) {
+    addRouteBtn.disabled = routesDraft.length >= maxRoutes;
+    removeRouteBtn.disabled = routesDraft.length <= 1;
+  }
+}
+
+async function loadRouteIntoForm(route) {
+  (await pickerReady).fill(route);
+  field('routeName').value = route.customName ?? '';
+  field('routeEnabled').checked = route.enabled !== false;
+  field('tripType').value = route.tripType ?? 'one_way';
+  field('startDate').value = route.startDate ?? '';
+  field('endDate').value = route.endDate ?? '';
+  field('adults').value = route.adults ?? 1;
+  field('maxPrice').value = route.maxPrice ?? '';
+  field('maxStops').value = route.maxStops ?? '';
+  field('departureTimeStart').value = route.departureTimeStart ?? '';
+  field('departureTimeEnd').value = route.departureTimeEnd ?? '';
+  syncTripType();
+  datePicker.sync();
+  renderRouteTabs();
+}
+
+async function captureActiveRoute(strict = true) {
+  const current = routesDraft[activeRouteIndex];
+  if (!current) return;
+  let airportValues = {
+    origin: current.origin ?? '',
+    origins: current.origins ?? [],
+    ...(current.originSelection ? { originSelection: current.originSelection } : {}),
+    destinations: current.destinations ?? [],
+    ...(current.destinationSelection ? { destinationSelection: current.destinationSelection } : {})
+  };
+  try { airportValues = (await pickerReady).values(); }
+  catch (err) { if (strict) throw err; }
+  const customName = field('routeName').value.trim();
+  const next = {
+    ...current,
+    ...airportValues,
+    customName,
+    enabled: field('routeEnabled').checked,
+    tripType: field('tripType').value,
+    roundTripDays: null,
+    startDate: field('startDate').value,
+    endDate: field('endDate').value,
+    adults: Number(field('adults').value) || 1,
+    maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
+    maxStops: field('maxStops').value === '' ? null : Number(field('maxStops').value),
+    departureTimeStart: field('departureTimeStart').value || null,
+    departureTimeEnd: field('departureTimeEnd').value || null,
+    airlines: []
+  };
+  next.name = customName || autoTripTitle(next, activeRouteIndex);
+  routesDraft[activeRouteIndex] = next;
+}
+
+async function switchRoute(index) {
+  if (index === activeRouteIndex || index < 0 || index >= routesDraft.length) return;
+  datePicker.close();
+  await captureActiveRoute(false);
+  activeRouteIndex = index;
+  await loadRouteIntoForm(routesDraft[activeRouteIndex]);
+}
+
+addRouteBtn.addEventListener('click', async () => {
+  if (routesDraft.length >= maxRoutes) return;
+  await captureActiveRoute(false);
+  const next = blankRoute();
+  routesDraft.push(next);
+  activeRouteIndex = routesDraft.length - 1;
+  await loadRouteIntoForm(next);
+  $('origin-search')?.focus();
+  notice.textContent = 'Nova viagem criada. Escolha origem, destino e datas e clique em Salvar minha viagem.';
+});
+
+removeRouteBtn.addEventListener('click', async () => {
+  if (routesDraft.length <= 1) return;
+  const target = routesDraft[activeRouteIndex];
+  const label = target.customName || autoTripTitle(target, activeRouteIndex);
+  if (!confirm(`Remover a viagem "${label}"? Clique em Salvar minha viagem para confirmar.`)) return;
+  routesDraft.splice(activeRouteIndex, 1);
+  if (activeRouteIndex >= routesDraft.length) activeRouteIndex = routesDraft.length - 1;
+  await loadRouteIntoForm(routesDraft[activeRouteIndex]);
+  notice.textContent = 'Viagem removida do rascunho. Clique em Salvar minha viagem para confirmar.';
+});
+
+field('routeName')?.addEventListener('input', () => {
+  if (!routesDraft[activeRouteIndex]) return;
+  const custom = field('routeName').value.trim();
+  routesDraft[activeRouteIndex].customName = custom;
+  routesDraft[activeRouteIndex].name = custom || autoTripTitle(routesDraft[activeRouteIndex], activeRouteIndex);
+  renderRouteTabs();
+});
+
+field('routeEnabled')?.addEventListener('change', () => {
+  if (!routesDraft[activeRouteIndex]) return;
+  routesDraft[activeRouteIndex].enabled = field('routeEnabled').checked;
+  renderRouteTabs();
+});
+
+// Offers rendering
+function dedupeRecords(records) {
+  const unique = new Map();
+  for (const o of records) {
+    const key = `${o.routeId ?? ''}|${o.origin}|${o.destination}|${o.departure}|${o.returnDate ?? ''}|${o.carrier}|${o.stops ?? ''}|${o.adults ?? 1}`;
+    const prev = unique.get(key);
+    if (!prev || o.price < prev.price || (o.price === prev.price && o.checkedAt > prev.checkedAt)) unique.set(key, o);
+  }
+  return [...unique.values()];
+}
+
+function sortRecords(records) {
+  const mode = $('u-sort')?.value || 'recent';
+  if (mode === 'price') return [...records].sort((a, b) => a.price - b.price || a.departure.localeCompare(b.departure) || b.checkedAt.localeCompare(a.checkedAt));
+  if (mode === 'departure') return [...records].sort((a, b) => a.departure.localeCompare(b.departure) || a.price - b.price || b.checkedAt.localeCompare(a.checkedAt));
+  return [...records].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
+}
+
+function flightSearchUrl(o) {
+  const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
+  const passengers = `${adults} ${adults === 1 ? 'adult' : 'adults'}`;
+  const query = o.returnDate
+    ? `Round trip flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0, 10)} returning ${o.returnDate} for ${passengers}`
+    : `One way flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0, 10)} for ${passengers}`;
+  const url = new URL('https://www.google.com/travel/flights');
+  url.searchParams.set('q', query);
+  url.searchParams.set('curr', 'BRL');
+  url.searchParams.set('hl', 'pt-BR');
+  return url.href;
+}
+
+function cell(row, text, label) {
+  const td = document.createElement('td');
+  td.textContent = text;
+  if (label) td.setAttribute('data-label', label);
+  row.append(td);
+  return td;
+}
+
+function renderOffers() {
+  const records = offersData;
+  const routeTargets = new Map();
+  for (const r of routesDraft) {
+    if (r?.id && Number.isFinite(r.maxPrice) && r.maxPrice > 0) routeTargets.set(r.id, r.maxPrice);
+  }
+  const targetFor = o => routeTargets.get(o.routeId) ?? null;
+
+  $('u-count').textContent = String(records.length);
+  $('u-lowest').textContent = records.length ? money(Math.min(...records.map(o => o.price))) : '—';
+  const latest = records.reduce((max, o) => o.checkedAt > max ? o.checkedAt : max, '');
+  $('u-latest').textContent = latest ? new Date(latest).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+
+  const deduped = Boolean($('u-dedupe')?.checked);
+  const tableList = sortRecords(deduped ? dedupeRecords(records) : records);
+  let inTarget = 0, aboveTarget = 0;
+  const distinctTargets = new Set();
+  for (const o of tableList) {
+    const t = targetFor(o);
+    if (t !== null) { distinctTargets.add(t); if (o.price <= t) inTarget++; else aboveTarget++; }
+  }
+
+  const pageSize = Math.max(1, Number($('u-page-size')?.value) || 5);
+  const totalPages = Math.max(1, Math.ceil(tableList.length / pageSize));
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (currentPage < 1) currentPage = 1;
+  const startIndex = (currentPage - 1) * pageSize;
+  const pageItems = tableList.slice(startIndex, startIndex + pageSize);
+
+  const tbody = $('u-rows');
+  tbody.replaceChildren();
+  for (const o of pageItems) {
+    const row = document.createElement('tr');
+    const target = targetFor(o);
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota');
+    cell(row, `${o.departure.replace('T', ' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida');
+    cell(row, o.carrier, 'Companhia');
+    cell(row, o.stops ?? '—', 'Escalas');
+    const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
+    if (target !== null) {
+      const within = o.price <= target;
+      row.className = within ? 'offer-target' : 'offer-above';
+      const tag = document.createElement('span');
+      tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
+      tag.textContent = within ? `★ Até ${money(target)}` : `Acima (+${money(o.price - target)})`;
+      priceTd.append(tag);
+    }
+    const a = document.createElement('a');
+    a.textContent = 'Ver voos';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.href = flightSearchUrl(o);
+    cell(row, '', 'Consulta').append(a);
+    tbody.append(row);
+  }
+
+  if (!tableList.length) {
+    const row = document.createElement('tr');
+    row.className = 'empty-row';
+    const td = cell(row, 'Ainda não há cotações salvas para sua viagem. Assim que o radar fizer a próxima consulta automática, as ofertas aparecerão aqui e no seu Telegram.');
+    td.colSpan = 6;
+    tbody.append(row);
+  }
+
+  const countPrefix = deduped && tableList.length < records.length
+    ? `${tableList.length} VOOS ÚNICOS (${records.length} COTAÇÕES)`
+    : `${tableList.length} REGISTROS`;
+  $('u-table-count').textContent = inTarget + aboveTarget > 0
+    ? `${countPrefix} · ${inTarget} EM DESTAQUE · ${aboveTarget} ACIMA`
+    : countPrefix;
+
+  $('u-pagination-bar').hidden = tableList.length === 0;
+  $('u-page-summary').textContent = tableList.length ? `Exibindo ${startIndex + 1}–${startIndex + pageItems.length} de ${tableList.length}` : '';
+  $('u-page-indicator').textContent = `${currentPage} / ${totalPages}`;
+  $('u-page-prev').disabled = currentPage <= 1;
+  $('u-page-next').disabled = currentPage >= totalPages;
+
+  const chartTarget = distinctTargets.size === 1 ? [...distinctTargets][0] : null;
+  drawChart(records, chartTarget);
+}
+
+function drawChart(records, chartTarget = null) {
+  const byDeparture = chartMode === 'departure';
+  const daily = new Map();
+  for (const o of records) {
+    const d = byDeparture ? o.departure.slice(0, 10) : new Date(o.checkedAt).toLocaleDateString('sv-SE');
+    daily.set(d, Math.min(daily.get(d) ?? Infinity, o.price));
+  }
+  let intraday = false;
+  let singleDayLabel = '';
+  let entries = [...daily].sort(([a], [b]) => a.localeCompare(b));
+  if (!byDeparture && entries.length === 1) {
+    const byCycle = new Map();
+    for (const o of records) {
+      const dt = new Date(o.checkedAt);
+      const key = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      byCycle.set(key, Math.min(byCycle.get(key) ?? Infinity, o.price));
+    }
+    if (byCycle.size > 1) {
+      intraday = true;
+      singleDayLabel = entries[0][0].split('-').reverse().join('/');
+      entries = [...byCycle].sort(([a], [b]) => a.localeCompare(b));
+    }
+  }
+  $('u-chart-hint').textContent = byDeparture
+    ? 'Cada ponto representa o menor preço encontrado para cada data de viagem.'
+    : intraday
+      ? `Todas as cotações são de ${singleDayLabel}: exibindo o menor preço de cada consulta ao longo do dia.`
+      : 'Cada ponto representa o menor preço observado no dia da consulta.';
+  $('u-chart-legend-label').textContent = byDeparture
+    ? '● Menor preço por data da viagem'
+    : intraday
+      ? `● Menor preço por consulta (${singleDayLabel})`
+      : '● Menor preço por dia da consulta';
+
+  const container = $('u-chart');
+  container.replaceChildren();
+  if (!entries.length) { container.textContent = 'O gráfico aparecerá aqui após a primeira consulta da sua viagem.'; return; }
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 260');
+  svg.setAttribute('role', 'img');
+  const el = (tag, attrs, text) => {
+    const e = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text) e.textContent = text;
+    svg.append(e);
+    return e;
+  };
+  const scaleValues = entries.map(e => e[1]);
+  if (chartTarget !== null) scaleValues.push(chartTarget);
+  const rawMin = Math.min(...scaleValues), rawMax = Math.max(...scaleValues);
+  const step = Math.max(10, Math.ceil(Math.max(rawMax - rawMin, 60) / 3 / 10) * 10);
+  const min = Math.max(0, Math.floor(rawMin / 10) * 10);
+  const spread = step * 3;
+  for (let i = 0; i < 4; i++) {
+    const y = 35 + i * 55;
+    el('line', { x1: 95, y1: y, x2: 965, y2: y, stroke: '#e2ebef' });
+    el('text', { x: 0, y: y + 5, fill: '#6b8293', 'font-size': 13 }, money(min + spread - i * step));
+  }
+  if (chartTarget !== null) {
+    const ty = 200 - (chartTarget - min) * 165 / spread;
+    el('line', { x1: 95, y1: ty, x2: 965, y2: ty, stroke: '#087d73', 'stroke-width': 2, 'stroke-dasharray': '7 5' });
+    el('text', { x: 960, y: Math.max(18, ty - 6), fill: '#06665d', 'text-anchor': 'end', 'font-size': 13, 'font-weight': '700' }, `Valor ideal: ${money(chartTarget)}`);
+  }
+  const pts = entries.map((e, i) => [95 + (entries.length === 1 ? 435 : i * 870 / (entries.length - 1)), 200 - (e[1] - min) * 165 / spread]);
+  if (pts.length > 1) {
+    el('polygon', { points: `${pts[0][0]},200 ${pts.map(p => p.join(',')).join(' ')} ${pts.at(-1)[0]},200`, fill: '#0c948818' });
+    el('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: '#0c9488', 'stroke-width': 3 });
+  }
+  const minVal = Math.min(...entries.map(e => e[1]));
+  const minIdx = entries.findIndex(e => e[1] === minVal);
+  const labelIndices = entries.length <= 7 ? new Set(entries.map((_, i) => i)) : new Set([minIdx, entries.length - 1]);
+  pts.forEach(([x, y], i) => {
+    const within = chartTarget !== null && entries[i][1] <= chartTarget;
+    const above = chartTarget !== null && entries[i][1] > chartTarget;
+    el('circle', { cx: x, cy: y, r: within ? 6.5 : (above ? 4.5 : 5.5), fill: within ? '#067a6f' : (above ? '#7a95a6' : '#0c9488'), stroke: '#ffffff', 'stroke-width': 2 });
+    if (labelIndices.has(i)) {
+      const anchor = i === 0 && entries.length > 1 ? 'start' : (i === entries.length - 1 && entries.length > 1 ? 'end' : 'middle');
+      el('text', { x, y: Math.max(18, y - 12), fill: '#143849', 'text-anchor': anchor, 'font-size': 12, 'font-weight': '700' }, money(entries[i][1]));
+    }
+  });
+  const xIndices = entries.length <= 6 ? entries.map((_, i) => i) : [...new Set([0, Math.floor((entries.length - 1) / 2), entries.length - 1])];
+  for (const i of xIndices) {
+    const label = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
+    el('text', { x: pts[i][0], y: 242, fill: '#6b8293', 'text-anchor': 'middle', 'font-size': 13 }, label);
+  }
+  container.append(svg);
+}
+
+function setHistoryView(view) {
+  const showChart = view === 'chart';
+  $('u-tab-table').setAttribute('aria-selected', String(!showChart));
+  $('u-tab-chart').setAttribute('aria-selected', String(showChart));
+  $('u-panel-table').hidden = showChart;
+  $('u-panel-chart').hidden = !showChart;
+  $('u-sort').hidden = showChart;
+  $('u-dedupe-wrap').hidden = showChart;
+}
+
+$('u-tab-table').addEventListener('click', () => setHistoryView('table'));
+$('u-tab-chart').addEventListener('click', () => setHistoryView('chart'));
+$('u-chart-by-checked').addEventListener('click', () => { chartMode = 'checked'; $('u-chart-by-checked').setAttribute('aria-pressed', 'true'); $('u-chart-by-departure').setAttribute('aria-pressed', 'false'); renderOffers(); });
+$('u-chart-by-departure').addEventListener('click', () => { chartMode = 'departure'; $('u-chart-by-checked').setAttribute('aria-pressed', 'false'); $('u-chart-by-departure').setAttribute('aria-pressed', 'true'); renderOffers(); });
+$('u-sort').addEventListener('change', () => { currentPage = 1; renderOffers(); });
+$('u-dedupe').addEventListener('change', () => { currentPage = 1; renderOffers(); });
+$('u-page-size').addEventListener('change', () => { currentPage = 1; renderOffers(); });
+$('u-page-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderOffers(); } });
+$('u-page-next').addEventListener('click', () => { currentPage++; renderOffers(); });
+
+function showConnectView(botUsername, message = '') {
+  workspace.hidden = true;
+  connectCard.hidden = false;
+  if (botUsername) {
+    botLink.href = `https://t.me/${encodeURIComponent(botUsername)}?start=radar`;
+    botLink.hidden = false;
+  } else {
+    botLink.hidden = true;
+  }
+  connectNotice.textContent = message || 'Seu Telegram é vinculado automaticamente pelo link enviado pelo bot.';
+}
+
+async function loadUserState(fillForm = true) {
+  const btn = $('u-refresh');
+  btn.disabled = true;
+  $('u-refresh-status').textContent = 'Atualizando…';
+  try {
+    const res = await fetch('/api/user/state', { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok) {
+      if (res.status === 401) {
+        showConnectView(data.botUsername || session?.botUsername || '', data.error);
+        return;
+      }
+      throw Error(data.error || 'Não foi possível carregar suas viagens.');
+    }
+    session = { ...data.user, botUsername: data.botUsername || '' };
+    maxRoutes = data.maxRoutes ?? 3;
+    offersData = Array.isArray(data.records) ? data.records : [];
+    connectCard.hidden = true;
+    workspace.hidden = false;
+    const who = session.name || `Chat ${session.chatId}`;
+    tgText.textContent = `✓ Telegram vinculado (${who}) — seus alertas chegam direto no seu chat.`;
+
+    if (fillForm) {
+      const existing = Array.isArray(data.routes) ? data.routes : [];
+      if (existing.length) {
+        routesDraft = existing.map((r, index) => {
+          const norm = {
+            ...r,
+            origins: [...(r.origins ?? (r.origin ? [r.origin] : []))],
+            ...(r.originSelection ? { originSelection: [...r.originSelection] } : {}),
+            destinations: [...(r.destinations ?? [])],
+            ...(r.destinationSelection ? { destinationSelection: [...r.destinationSelection] } : {}),
+            airlines: [...(r.airlines ?? [])]
+          };
+          norm.customName = isAutoName(norm.name, norm, index) ? '' : norm.name.trim();
+          return norm;
+        });
+      } else {
+        const firstName = session.name ? session.name.split(' ')[0] : '';
+        routesDraft = [blankRoute(firstName ? `Viagem de ${firstName}` : '')];
+      }
+      if (activeRouteIndex >= routesDraft.length) activeRouteIndex = 0;
+      await loadRouteIntoForm(routesDraft[activeRouteIndex]);
+      notice.textContent = existing.length
+        ? 'Suas viagens estão carregadas. Edite os campos e clique em Salvar minha viagem quando quiser atualizar.'
+        : 'Escolha origem, destino e datas abaixo e clique em Salvar minha viagem para começar a receber alertas.';
+    }
+
+    const activeCount = routesDraft.filter(r => r.enabled !== false && (r.origins?.length || r.origin) && r.destinations?.length).length;
+    $('user-subtitle').textContent = activeCount > 0
+      ? `Você está acompanhando ${activeCount} ${activeCount === 1 ? 'viagem ativa' : 'viagens ativas'} com alertas automáticos no seu Telegram.`
+      : 'Escolha origem, destino e datas para receber alertas no Telegram quando surgir uma boa tarifa.';
+
+    const hours = data.intervalMinutes ? (data.intervalMinutes >= 60 ? `${(data.intervalMinutes / 60).toFixed(data.intervalMinutes % 60 === 0 ? 0 : 1)}h` : `${data.intervalMinutes} min`) : '';
+    scheduleHint.textContent = data.monitorActive
+      ? (data.nextRunAt
+        ? `Monitoramento automático ativo (consultas a cada ${hours}). Próxima verificação prevista para ${new Date(data.nextRunAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.`
+        : `Monitoramento automático ativo (consultas a cada ${hours}).`)
+      : 'As buscas automáticas acontecem assim que o radar estiver ativo no servidor.';
+
+    renderOffers();
+    $('u-refresh-status').textContent = `✓ Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`;
+  } catch (err) {
+    notice.textContent = err.message;
+    $('u-refresh-status').textContent = 'Falha ao atualizar.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$('u-refresh').addEventListener('click', () => loadUserState(false));
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!field('startDate').value) {
+    datePicker.open('start');
+    notice.textContent = `Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de salvar.`;
+    return;
+  }
+  if (!field('endDate').value) {
+    datePicker.open('end');
+    notice.textContent = `Escolha ${(endDateLabel?.textContent || 'a data final').toLowerCase()} antes de salvar.`;
+    return;
+  }
+  datePicker.close();
+  setBusy(true);
+  try {
+    await captureActiveRoute(true);
+    const routes = routesDraft.map((r, index) => {
+      const { customName, ...clean } = r;
+      return { ...clean, name: customName?.trim() || autoTripTitle(r, index) };
+    });
+    const res = await fetch('/api/user/routes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ routes })
+    });
+    const result = await res.json();
+    if (!res.ok) throw Error(result.error || 'Não foi possível salvar sua viagem.');
+    await loadUserState(true);
+    notice.textContent = '✓ Sua viagem foi salva! O radar acompanhará os preços automaticamente e enviará alertas no seu Telegram.';
+  } catch (err) {
+    notice.textContent = err.message;
+  } finally {
+    setBusy(false);
+  }
+});
+
+testTgBtn.addEventListener('click', async () => {
+  setBusy(true);
+  notice.textContent = 'Enviando mensagem de teste para o seu Telegram…';
+  try {
+    const res = await fetch('/api/user/telegram/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    const result = await res.json();
+    if (!res.ok) throw Error(result.error || 'Não foi possível enviar o teste.');
+    notice.textContent = '✓ Mensagem de teste enviada! Confira a conversa com o bot no seu Telegram.';
+  } catch (err) {
+    notice.textContent = err.message;
+  } finally {
+    setBusy(false);
+  }
+});
+
+logoutBtn.addEventListener('click', async () => {
+  try {
+    await fetch('/api/telegram/logout', { method: 'POST' });
+  } catch {}
+  session = null;
+  routesDraft = [];
+  offersData = [];
+  showConnectView('', 'Sessão encerrada neste navegador. Envie /start ao bot no Telegram quando quiser vincular novamente.');
+  const res = await fetch('/api/telegram/session', { cache: 'no-store' }).catch(() => null);
+  if (res?.ok) {
+    const info = await res.json().catch(() => ({}));
+    if (info.botUsername) showConnectView(info.botUsername, 'Sessão encerrada neste navegador. Toque no botão acima e envie /start para vincular novamente.');
+  }
+});
+
+async function bootstrap() {
+  const params = new URLSearchParams(location.search);
+  const tgToken = params.get('tg');
+  let sessionUrl = '/api/telegram/session';
+  if (tgToken) sessionUrl += '?tg=' + encodeURIComponent(tgToken);
+  const res = await fetch(sessionUrl, { cache: 'no-store' });
+  const data = await res.json().catch(() => ({}));
+  if (tgToken) {
+    try { history.replaceState(null, '', location.pathname); } catch {}
+  }
+  if (!res.ok) {
+    showConnectView(data.botUsername || '', data.error || 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.');
+    return;
+  }
+  if (!data.ok || !data.chatId) {
+    showConnectView(data.botUsername || '');
+    return;
+  }
+  session = data;
+  await loadUserState(true);
+}
+
+bootstrap().catch(() => showConnectView('', 'Não foi possível conectar ao servidor. Recarregue a página.'));

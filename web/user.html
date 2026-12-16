@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Minhas Viagens</title><link rel="stylesheet" href="/style.css"><script src="/user.js" type="module"></script></head>
+<body>
+<header><div class="header-inner"><a class="brand" href="/">◈ Radar<span>de Passagens</span></a><span class="tag">MEU RADAR</span></div></header>
+<main>
+  <div class="user-hero">
+    <p class="eyebrow">ALERTAS AUTOMÁTICOS NO TELEGRAM</p>
+    <h1>Acompanhe sua próxima viagem sem esforço.</h1>
+    <p id="user-subtitle">Escolha origem, destino e datas para receber alertas no Telegram quando surgir uma boa tarifa.</p>
+  </div>
+
+  <section id="user-connect-card" class="workspace connect-card" hidden>
+    <p class="eyebrow">ACESSO RÁPIDO</p>
+    <h2>Conecte seu Telegram em 1 toque</h2>
+    <p class="hint">Para criar suas viagens e receber alertas gratuitos no seu celular, abra nosso bot no Telegram, envie <strong>/start</strong> e toque no botão <strong>Configurar minha viagem</strong>.</p>
+    <div class="connect-actions">
+      <a id="user-bot-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir bot no Telegram ↗</a>
+    </div>
+    <p id="user-connect-notice" class="hint connect-note" role="status"></p>
+  </section>
+
+  <div id="user-workspace" hidden>
+    <section class="workspace">
+      <div class="section-head">
+        <div><p class="eyebrow">SUA VIAGEM</p><h2>Configurar alerta de passagens</h2></div>
+        <button type="button" class="plain" id="user-add-route">+ Monitorar outra viagem</button>
+      </div>
+      <div id="user-tg-banner" class="tg-link-banner">
+        <span id="user-tg-text">Telegram vinculado automaticamente.</span>
+        <button type="button" class="plain" id="user-tg-logout">Sair</button>
+      </div>
+      <div id="user-routes-bar" class="routes-bar" hidden>
+        <div class="routes-bar-head"><span class="field-caption">Suas viagens</span><small class="hint">Você pode acompanhar até 3 viagens ao mesmo tempo.</small></div>
+        <div id="user-route-tabs" class="route-tabs" role="tablist" aria-label="Suas viagens monitoradas"></div>
+      </div>
+
+      <form id="user-trip-form" class="trip-form-grid">
+        <div id="user-route-meta" class="route-meta" hidden>
+          <label>Apelido da viagem (opcional)<input type="text" name="routeName" maxlength="80" placeholder="Ex.: Férias de julho"></label>
+          <label class="route-toggle"><input type="checkbox" name="routeEnabled" checked><span>Ativar alertas desta viagem</span></label>
+          <button type="button" class="plain danger-outline" id="user-remove-route">Remover viagem</button>
+        </div>
+
+        <div class="trip-route-inputs">
+          <label>Tipo de viagem<select name="tripType"><option value="one_way">Só de ida</option><option value="round_trip">Ida e volta</option></select></label>
+          <div class="trip-field-wrap"><label>De onde você sai?<span class="destination-entry"><input id="origin-search" list="origin-options" autocomplete="off" placeholder="Cidade, aeroporto ou grupo (SAO, RIO)"><button type="button" id="add-origin" class="plain">Adicionar</button></span><datalist id="origin-options"></datalist></label><input name="origins" type="hidden"></div>
+          <div class="trip-field-wrap"><label>Para onde você vai?<span class="destination-entry"><input id="destination-search" list="destination-options" autocomplete="off" placeholder="Cidade, aeroporto ou grupo (SAO, RIO)"><button type="button" id="add-destination" class="plain">Adicionar</button></span><datalist id="destination-options"></datalist></label><input name="destinations" type="hidden"></div>
+        </div>
+
+        <div class="trip-selected-board">
+          <div class="trip-route-selected">
+            <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Origens selecionadas</span><span id="origin-summary"></span></div><div id="selected-origins" aria-label="Aeroportos de origem selecionados"></div></div>
+            <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Destinos selecionados</span><span id="selection-summary"></span></div><div id="selected-destinations" aria-label="Aeroportos de destino selecionados"></div></div>
+          </div>
+          <small class="board-note">Grupos (SAO, RIO) incluem todos os aeroportos indicados. Use × para remover.</small>
+        </div>
+
+        <div class="trip-dates-wrap" id="trip-dates-wrap">
+          <div class="trip-dates">
+            <div class="date-field"><span id="start-date-label" class="date-field-label">Partida a partir de</span><button type="button" id="start-date-trigger" class="date-trigger" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="start-date-label start-date-value"><span id="start-date-value" class="date-trigger-value is-placeholder">Selecionar data</span><svg class="date-trigger-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M6.5 2.5v3M13.5 2.5v3"/></svg></button><input type="hidden" name="startDate"></div>
+            <div class="date-field"><span id="end-date-label" class="date-field-label">Partida até</span><button type="button" id="end-date-trigger" class="date-trigger" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="end-date-label end-date-value"><span id="end-date-value" class="date-trigger-value is-placeholder">Selecionar data</span><svg class="date-trigger-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M6.5 2.5v3M13.5 2.5v3"/></svg></button><input type="hidden" name="endDate"></div>
+            <label>Adultos<input type="number" name="adults" min="1" max="9" step="1" value="1" required></label>
+            <label>Valor ideal (opcional)<input type="number" name="maxPrice" min="1" placeholder="Ex.: 800 (R$)"></label>
+          </div>
+        </div>
+        <p class="hint field-note">Se informar um valor ideal, passagens até esse preço ganham destaque especial aqui e no seu Telegram.</p>
+
+        <div class="trip-filters">
+          <label>Máximo de escalas<select name="maxStops"><option value="">Qualquer</option><option value="0">Somente voo direto</option><option value="1">Até 1 escala</option><option value="2">Até 2 escalas</option></select></label>
+          <label>Partida a partir das<input type="time" name="departureTimeStart"></label>
+          <label>Partida até as<input type="time" name="departureTimeEnd"></label>
+        </div>
+
+        <div class="control-actions">
+          <button type="submit" id="user-save">Salvar minha viagem</button>
+          <button type="button" class="plain" id="user-test-tg">Testar meu Telegram</button>
+        </div>
+        <div class="control-feedback">
+          <p id="user-notice" role="status" aria-live="polite">Carregando suas viagens…</p>
+          <p id="user-schedule-hint" class="hint"></p>
+        </div>
+      </form>
+    </section>
+
+    <section class="metrics metrics--user" aria-label="Resumo das suas ofertas">
+      <article><span>MENOR PREÇO ENCONTRADO</span><strong id="u-lowest">—</strong><small>Entre as suas cotações</small></article>
+      <article><span>COTAÇÕES SALVAS</span><strong id="u-count">0</strong><small>Das suas viagens monitoradas</small></article>
+      <article><span>ÚLTIMA COTAÇÃO</span><strong id="u-latest">—</strong><small>Horário do seu navegador</small></article>
+    </section>
+
+    <section class="workspace history-section">
+      <div class="section-head">
+        <div><p class="eyebrow">SUAS OFERTAS</p><h2>Passagens encontradas</h2></div>
+        <div class="refresh-control"><button type="button" id="u-refresh">Atualizar ofertas</button><span id="u-refresh-status" role="status" aria-live="polite">Aguardando atualização</span></div>
+      </div>
+
+      <div class="history-toolbar">
+        <div class="view-tabs" role="tablist" aria-label="Visualização das suas ofertas">
+          <button type="button" id="u-tab-table" class="view-tab" role="tab" aria-selected="true" aria-controls="u-panel-table">Ofertas (tabela)</button>
+          <button type="button" id="u-tab-chart" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-chart">Evolução de preços (gráfico)</button>
+        </div>
+        <div class="table-actions">
+          <span id="u-table-count" class="tag"></span>
+          <label id="u-dedupe-wrap" class="dedupe-toggle"><input type="checkbox" id="u-dedupe" checked><span>Agrupar voos repetidos</span></label>
+          <select id="u-sort" class="compact-select" aria-label="Ordenar ofertas"><option value="recent">Mais recentes</option><option value="price">Menor preço</option><option value="departure">Data da viagem</option></select>
+        </div>
+      </div>
+
+      <div id="u-panel-table" role="tabpanel" aria-labelledby="u-tab-table">
+        <div class="table-wrap">
+          <table><thead><tr><th>Rota</th><th>Partida</th><th>Companhia</th><th>Escalas</th><th>Preço</th><th>Consulta</th></tr></thead><tbody id="u-rows"></tbody></table>
+        </div>
+        <div id="u-pagination-bar" class="pagination-bar" hidden>
+          <span id="u-page-summary" class="hint"></span>
+          <div class="pagination-controls">
+            <select id="u-page-size" class="compact-select" aria-label="Ofertas por página"><option value="5" selected>5 por página</option><option value="10">10 por página</option><option value="20">20 por página</option></select>
+            <button type="button" class="plain" id="u-page-prev">← Anterior</button>
+            <span id="u-page-indicator" class="page-indicator">1 / 1</span>
+            <button type="button" class="plain" id="u-page-next">Próxima →</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="u-panel-chart" role="tabpanel" aria-labelledby="u-tab-chart" hidden>
+        <div class="chart-toolbar">
+          <p id="u-chart-hint" class="hint">Cada ponto representa o menor preço observado no dia da consulta.</p>
+          <div class="chart-mode-tabs" role="group" aria-label="Agrupamento do gráfico">
+            <button type="button" id="u-chart-by-checked" class="chart-mode-btn" aria-pressed="true">Por dia da consulta</button>
+            <button type="button" id="u-chart-by-departure" class="chart-mode-btn" aria-pressed="false">Por data da viagem</button>
+          </div>
+        </div>
+        <div id="u-chart" class="chart"></div>
+        <div class="legend"><span id="u-chart-legend-label" class="legend-main">● Menor preço por dia da consulta</span> <span>Valores em BRL · sem garantia de disponibilidade</span></div>
+      </div>
+    </section>
+  </div>
+
+  <footer>Radar de Passagens · Alertas no Telegram<br>Links abrem uma pesquisa para a rota e data. Preços e bagagem devem ser confirmados antes da compra.</footer>
+</main>
+</body></html>

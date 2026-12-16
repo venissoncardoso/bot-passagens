@@ -13,7 +13,7 @@ if (demo) {
   console.log('DEMONSTRAÇÃO: dados fictícios, sem consultas ou envio de mensagens.');
   console.log(message({ origin: 'AJU', destination: 'GRU', price: 749.90, departure: '2026-12-01T10:00:00', arrival: '2026-12-01T12:45:00', carrier: 'EXEMPLO', stops: 0 }));
 } else {
-  const config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
+  let config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
   validate(config);
   await mkdir(new URL('data/', root), { recursive: true });
   const lockPath = new URL('data/monitor.lock', root);
@@ -53,9 +53,10 @@ if (demo) {
     process.once('SIGINT', () => abort.abort());
     process.once('SIGTERM', () => abort.abort());
     process.on('message', msg => { if (msg === 'stop') abort.abort(); });
-    const configuredRoutes = resolveRoutes(config);
-    const hasCustomRoutes = Array.isArray(config.routes) && config.routes.length > 0;
-    const showRouteHeader = configuredRoutes.length > 1;
+    let configuredRoutes = resolveRoutes(config);
+    let hasCustomRoutes = Array.isArray(config.routes) && config.routes.length > 0;
+    let showRouteHeader = configuredRoutes.length > 1;
+    let cycleCount = 0;
     for (const route of configuredRoutes) {
       const filters = filterSummary(route);
       const isRoundTrip = route.tripType === 'round_trip';
@@ -67,6 +68,19 @@ if (demo) {
     }
     if (testAlert) console.log('TESTE: qualquer preço, no máximo uma mensagem, sem alterar os alertas normais.');
     while (!abort.signal.aborted) {
+      if (cycleCount > 0) {
+        try {
+          const latest = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
+          validate(latest);
+          config = latest;
+          configuredRoutes = resolveRoutes(config);
+          hasCustomRoutes = Array.isArray(config.routes) && config.routes.length > 0;
+          showRouteHeader = configuredRoutes.length > 1;
+        } catch (reloadErr) {
+          console.error('Aviso: mantendo configuração anterior neste ciclo:', reloadErr.message);
+        }
+      }
+      cycleCount++;
       const activeRoutes = configuredRoutes.filter(r => r.enabled).map(route => ({ route, days: dates(route) })).filter(item => item.days.length > 0);
       if (!activeRoutes.length) { console.log('Período encerrado.'); break; }
       if (usage.requests >= (config.requestBudget ?? 240)) { console.log('Limite local de consultas atingido. Monitor encerrado.'); break; }

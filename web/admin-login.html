@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Acesso Admin</title><link rel="stylesheet" href="/style.css"><script src="/admin-login.js" defer></script></head>
+<body>
+<header><div class="header-inner"><a class="brand" href="/">◈ Radar<span>de Passagens</span></a><span class="tag">ACESSO ADMIN</span></div></header>
+<main class="login-main">
+  <section class="workspace login-card">
+    <p class="eyebrow">ÁREA RESTRITA</p>
+    <h1>Painel do Administrador</h1>
+    <p class="hint">Informe a senha de administrador para acessar o controle do monitor, todas as viagens e o orçamento de consultas.</p>
+    <p id="login-error" class="login-error" role="alert" hidden></p>
+    <form method="POST" action="/admin/login" class="login-form">
+      <label>Senha de administrador<input type="password" name="password" autocomplete="current-password" required autofocus placeholder="Digite sua senha"></label>
+      <button type="submit">Entrar no Painel Admin</button>
+    </form>
+    <p class="hint login-tip">Dica: você também pode entrar sem digitar senha enviando <strong>/start</strong> para o bot no seu Telegram e tocando em <strong>Abrir Painel Admin</strong>.</p>
+    <a class="login-back" href="/">← Ir para a versão de usuário</a>
+  </section>
+</main>
+</body></html>
