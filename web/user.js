@@ -876,7 +876,15 @@ async function loadUserState(fillForm = true) {
     } else if (!searchStatus.running && searchPollTimer) {
       clearInterval(searchPollTimer);
       searchPollTimer = null;
-      if (prevRunning) notice.textContent = '✓ Busca concluída! Confira as ofertas atualizadas abaixo e no seu Telegram.';
+      if (prevRunning) {
+        if (searchStatus.lastResult === 'error') {
+          notice.textContent = '⚠️ Não foi possível consultar os preços agora (instabilidade temporária do Google Voos). Tente novamente em 1 minuto.';
+        } else if (!offersData.length) {
+          notice.textContent = 'Busca concluída, mas o Google Voos não retornou voos disponíveis para essas datas/aeroportos agora. Tente outras datas ou um grupo (ex.: SAO).';
+        } else {
+          notice.textContent = '✓ Busca concluída! Confira as ofertas atualizadas abaixo e no seu Telegram.';
+        }
+      }
     }
     syncModeUi();
     const who = session.name || `Chat ${session.chatId}`;

@@ -7,6 +7,10 @@ async function request(url, options = {}) {
   return response.json();
 }
 
+function isNoResultsError(data) {
+  return data?.search_metadata?.status === 'Success' && typeof data?.error === 'string' && /hasn't returned any results|no results/i.test(data.error);
+}
+
 export function provider(env, beforeRequest = async () => {}) {
   if (!env.SERPAPI_API_KEY) throw new Error('Preencha SERPAPI_API_KEY no arquivo .env. Crie sua conta em https://serpapi.com/');
   const search = async (config, destination, date, returnDate = null, origin = config.origin) => {
@@ -19,7 +23,12 @@ export function provider(env, beforeRequest = async () => {}) {
     }
     const query = new URLSearchParams(params);
     await beforeRequest();
-    const data = await request('https://serpapi.com/search.json?' + query);
+    let data = await request('https://serpapi.com/search.json?' + query);
+    if (isNoResultsError(data)) {
+      const freshQuery = new URLSearchParams({ ...params, no_cache: 'true' });
+      data = await request('https://serpapi.com/search.json?' + freshQuery);
+      if (isNoResultsError(data)) return [];
+    }
     if (data.error || data.search_metadata?.status === 'Error') throw new Error('SerpApi não concluiu a pesquisa; confira chave, cota e parâmetros no painel.');
     if (data.search_metadata?.status !== 'Success') throw new Error('Resposta SerpApi sem confirmação de sucesso.');
     if (data.best_flights !== undefined && !Array.isArray(data.best_flights) || data.other_flights !== undefined && !Array.isArray(data.other_flights)) throw new Error('Resposta SerpApi inválida.');
@@ -30,7 +39,12 @@ export function provider(env, beforeRequest = async () => {}) {
     const params = { engine: 'google_flights', departure_id: origin, arrival_id: destination, outbound_date: date, return_date: returnDate, type: '1', departure_token: departureToken, adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY };
     const query = new URLSearchParams(params);
     await beforeRequest();
-    const data = await request('https://serpapi.com/search.json?' + query);
+    let data = await request('https://serpapi.com/search.json?' + query);
+    if (isNoResultsError(data)) {
+      const freshQuery = new URLSearchParams({ ...params, no_cache: 'true' });
+      data = await request('https://serpapi.com/search.json?' + freshQuery);
+      if (isNoResultsError(data)) return [];
+    }
     if (data.error || data.search_metadata?.status !== 'Success') return [];
     const best = Array.isArray(data.best_flights) ? data.best_flights : [];
     const other = Array.isArray(data.other_flights) ? data.other_flights : [];
@@ -45,7 +59,12 @@ export function provider(env, beforeRequest = async () => {}) {
     }
     const query = new URLSearchParams(params);
     await beforeRequest();
-    const data = await request('https://serpapi.com/search.json?' + query);
+    let data = await request('https://serpapi.com/search.json?' + query);
+    if (isNoResultsError(data)) {
+      const freshQuery = new URLSearchParams({ ...params, no_cache: 'true' });
+      data = await request('https://serpapi.com/search.json?' + freshQuery);
+      if (isNoResultsError(data)) return [];
+    }
     if (data.error || data.search_metadata?.status !== 'Success' || !Array.isArray(data.prices)) throw new Error('Calendário SerpApi indisponível ou inválido; confira chave e cota no painel.');
     return data.prices;
   };

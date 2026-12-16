@@ -41,13 +41,30 @@ test('pesquisa só ida em BRL com destinos agrupados e combina resultados', asyn
   assert.equal((await search({ origin: 'AJU', adults: 1 }, 'GRU,CGH,VCP', '2026-12-01')).length, 2);
 });
 
-test('distingue erro do serviço de pesquisa bem sucedida sem voos', async t => {
+test('distingue erro do serviço de pesquisa bem sucedida sem voos e refaz consulta sem cache se vier vazia', async t => {
   let payload = { error: 'quota exceeded' };
   t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => payload }));
   const search = provider({ SERPAPI_API_KEY: 'fake' });
   await assert.rejects(search({ origin: 'AJU', adults: 1 }, 'GRU', '2026-12-01'), /SerpApi/);
   payload = { search_metadata: { status: 'Success' } };
   assert.deepEqual(await search({ origin: 'AJU', adults: 1 }, 'GRU', '2026-12-01'), []);
+
+  // Quando SerpApi devolve cache vazio ("hasn't returned any results"), tenta 1x com no_cache=true
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls++;
+    const u = new URL(url);
+    if (calls === 1) {
+      assert.equal(u.searchParams.has('no_cache'), false);
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, error: "Google Flights hasn't returned any results for this query." }) };
+    }
+    assert.equal(u.searchParams.get('no_cache'), 'true');
+    return { ok: true, json: async () => ({ search_metadata: { status: 'Success', google_flights_url: 'https://www.google.com/travel/flights?tfs=ok' }, best_flights: [{ price: 1730 }] }) };
+  });
+  const retried = await search({ origin: 'AJU', adults: 1 }, 'GRU', '2027-01-08');
+  assert.equal(calls, 2);
+  assert.equal(retried.length, 1);
+  assert.equal(retried[0].price, 1730);
 });
 
 test('ida e volta envia type=1, round_trip_days no calendário e return_date na busca detalhada', async t => {
