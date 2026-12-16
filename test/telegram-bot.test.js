@@ -135,6 +135,30 @@ test('usuário comum consulta apenas suas viagens (/viagens), ofertas (/ofertas)
   calls.length = 0;
   await handleTelegramUpdate({ message: { chat: { id: Number(USER_CHAT), type: 'private', first_name: 'Soanny' }, text: '/pausar' } }, opts);
   assert.match(calls[0].body.text, /foram reativadas/);
+
+  // /verificar e botão user:check acionam verificação imediata das viagens salvas
+  let checkedChats = [];
+  const optsWithCheck = {
+    ...opts,
+    dataProvider: {
+      ...dataProvider,
+      async checkUserRoutesNow(cid) {
+        if (checkedChats.includes(cid)) throw new Error('Busca rápida já utilizada recentemente. Disponível novamente em 12h.');
+        checkedChats.push(cid);
+        return { job: { state: 'running' } };
+      }
+    }
+  };
+  calls.length = 0;
+  await handleTelegramUpdate({ message: { chat: { id: Number(USER_CHAT), type: 'private', first_name: 'Soanny' }, text: '/verificar' } }, optsWithCheck);
+  assert.deepEqual(checkedChats, [USER_CHAT]);
+  assert.match(calls[0].body.text, /Verificando preços das suas viagens salvas agora!/);
+
+  // Segunda tentativa retorna aviso amigável de cooldown
+  calls.length = 0;
+  await handleTelegramUpdate({ callback_query: { id: 'cb-chk', from: { first_name: 'Soanny' }, message: { chat: { id: Number(USER_CHAT), type: 'private' } }, data: 'user:check' } }, optsWithCheck);
+  const cdMsg = calls.find(c => c.method === 'sendMessage');
+  assert.match(cdMsg.body.text, /Disponível novamente em 12h/);
 });
 
 test('administrador recebe opções exclusivas (/start, /admin, /status, admin:trips) e menu próprio via setMyCommands', async () => {

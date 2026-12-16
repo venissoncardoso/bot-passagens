@@ -13,6 +13,7 @@ const root = new URL('../', import.meta.url);
 const demo = process.argv.includes('--demo');
 const testAlert = process.argv.includes('--test-alert');
 const noLock = process.argv.includes('--no-lock');
+const includeDefaultRoute = process.argv.includes('--include-default');
 const routeChatArg = process.argv.find(a => a.startsWith('--route-chat='))?.slice('--route-chat='.length) || '';
 if (demo) {
   console.log('DEMONSTRAÇÃO: dados fictícios, sem consultas ou envio de mensagens.');
@@ -129,7 +130,10 @@ if (demo) {
       }
       cycleCount++;
       const scopedRoutes = routeChatArg
-        ? configuredRoutes.filter(r => String(r.telegramChatId ?? '').trim() === routeChatArg)
+        ? configuredRoutes.filter(r => {
+            const rc = String(r.telegramChatId ?? '').trim();
+            return rc === routeChatArg || (includeDefaultRoute && !rc);
+          })
         : configuredRoutes;
       const activeRoutes = scopedRoutes.filter(r => r.enabled).map(route => ({ route, days: dates(route) })).filter(item => item.days.length > 0);
       if (!activeRoutes.length) {

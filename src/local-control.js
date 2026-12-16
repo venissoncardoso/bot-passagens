@@ -476,7 +476,7 @@ export function localControl(base, customLaunch, customTelegram) {
         if ((usage.requests ?? 0) >= Math.floor(budget * 0.85)) {
           throw Error('Cota compartilhada próxima do limite; sua viagem será consultada no próximo ciclo automático.');
         }
-        let args = ['--once', `--route-chat=${cleanChatId}`];
+        let args = ['--once', `--route-chat=${cleanChatId}`, ...(includeDefault ? ['--include-default'] : [])];
         if (monitorProc) {
           let runtime = null;
           try { runtime = JSON.parse(await readFile(new URL('data/runtime.json', base), 'utf8')); } catch {}

@@ -6,6 +6,7 @@ import { resolveRoutes } from './core.js';
 const USER_COMMANDS = [
   { command: 'start', description: 'Menu principal e configurar viagem' },
   { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
+  { command: 'verificar', description: 'Verificar preços das minhas viagens agora' },
   { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
   { command: 'pausar', description: 'Pausar ou reativar minhas viagens' },
   { command: 'ajuda', description: 'Como usar o Radar de Passagens' }
@@ -16,9 +17,10 @@ const ADMIN_COMMANDS = [
   { command: 'admin', description: 'Abrir Painel Admin (acesso direto)' },
   { command: 'status', description: 'Status do monitor, cota e viagens' },
   { command: 'monitor', description: 'Iniciar ou parar o monitor contínuo' },
-  { command: 'buscar', description: 'Executar uma busca manual agora' },
+  { command: 'buscar', description: 'Executar busca manual completa (todas)' },
   { command: 'backup', description: 'Baixar backup JSON aqui no chat' },
   { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
+  { command: 'verificar', description: 'Verificar preços das minhas viagens agora' },
   { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
   { command: 'ajuda', description: 'Comandos disponíveis' }
 ];
@@ -121,6 +123,10 @@ export async function createBotDataProvider(base, controller = null) {
     async addUserRoute(chatId, routeInput, opts = {}) {
       if (!controller?.addUserRoute) throw new Error('Ativação direta indisponível no momento.');
       return controller.addUserRoute(chatId, routeInput, opts);
+    },
+    async checkUserRoutesNow(chatId, opts = {}) {
+      if (!controller?.searchUserRoutes) throw new Error('Verificação imediata indisponível no momento.');
+      return controller.searchUserRoutes(chatId, opts);
     }
   };
 }
@@ -163,10 +169,13 @@ function buildMainKeyboard({ url, isAdmin, adminUrl }) {
   }
   keyboard.push([
     { text: '📋 Minhas viagens', callback_data: 'user:trips' },
-    { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }
+    { text: '⚡ Verificar agora', callback_data: 'user:check' }
   ]);
   keyboard.push([
-    { text: '⏸️ Pausar / Reativar', callback_data: 'user:toggle' },
+    { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' },
+    { text: '⏸️ Pausar / Reativar', callback_data: 'user:toggle' }
+  ]);
+  keyboard.push([
     { text: '❓ Como funciona', callback_data: 'user:help' }
   ]);
   return keyboard;
@@ -193,8 +202,11 @@ function formatUserTripsReply(ownedRoutes, url) {
   if (ownedRoutes.length) {
     const anyActive = ownedRoutes.some(r => r.enabled !== false);
     keyboard.push([
-      { text: anyActive ? '⏸️ Pausar minhas viagens' : '▶️ Reativar minhas viagens', callback_data: 'user:toggle' },
+      { text: '⚡ Verificar agora', callback_data: 'user:check' },
       { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }
+    ]);
+    keyboard.push([
+      { text: anyActive ? '⏸️ Pausar minhas viagens' : '▶️ Reativar minhas viagens', callback_data: 'user:toggle' }
     ]);
   }
   if (!ownedRoutes.length) {
@@ -263,6 +275,7 @@ function formatHelpReply(url, { isAdmin = false, adminUrl = '' } = {}) {
     'Comandos rápidos:',
     '• /start — Menu principal e link de configuração',
     '• /viagens — Lista suas viagens cadastradas',
+    '• /verificar — Consulta preços das suas viagens agora (até 1× a cada 12h)',
     '• /ofertas — Mostra os 5 menores preços encontrados',
     '• /pausar — Pausa ou reativa suas viagens',
     '• /ajuda — Mostra este guia'
@@ -443,6 +456,7 @@ export async function handleTelegramUpdate(update, {
       const targetLine = Number.isFinite(r.maxPrice) && r.maxPrice > 0 ? `\n⭐ Valor ideal: ${brMoney(r.maxPrice)}` : '';
       const replyText = `✅ Viagem ativada com sucesso!\n\n✈️ ${origs} ${arrow} ${dests}\n📅 ${datesText}${targetLine}\n\nSeu Telegram já foi vinculado automaticamente. Se a aba do navegador estiver aberta, ela já atualizou sozinha — e você receberá os alertas direto aqui!`;
       const keyboard = [
+        [{ text: '⚡ Verificar preços agora', callback_data: 'user:check' }],
         ...(url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }]] : []),
         [{ text: '📋 Minhas viagens', callback_data: 'user:trips' }, { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }]
       ];
@@ -551,6 +565,27 @@ export async function handleTelegramUpdate(update, {
   }
 
   // User actions (available to everyone, strictly scoped to own chatId)
+  if (action === 'user:check' || cmd === 'verificar') {
+    if (!dataProvider?.checkUserRoutesNow) {
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }]] : [];
+      return sendReply('Verificação imediata indisponível no momento. Abra o painel pelo botão abaixo.', keyboard);
+    }
+    try {
+      await dataProvider.checkUserRoutesNow(chatId, { includeDefault: isAdmin });
+      const keyboard = [
+        [{ text: '🏷️ Ver melhores ofertas', callback_data: 'user:offers' }],
+        ...(url.startsWith('https://') ? [[{ text: '✈️ Abrir painel', url }]] : [])
+      ];
+      return sendReply('⚡ Verificando preços das suas viagens salvas agora!\n\nIsso leva alguns segundos — assim que concluir, as melhores tarifas chegam aqui e ficam disponíveis no painel.', keyboard);
+    } catch (err) {
+      const keyboard = [
+        [{ text: '📋 Minhas viagens', callback_data: 'user:trips' }, { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }],
+        ...(url.startsWith('https://') ? [[{ text: '✈️ Abrir painel', url }]] : [])
+      ];
+      return sendReply(`⏳ ${err.message}`, keyboard);
+    }
+  }
+
   if (action === 'user:trips' || cmd === 'viagens') {
     const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
     const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin));
