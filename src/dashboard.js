@@ -6,8 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
 import { resolveRoutes, resolveOrigins } from './core.js';
-import { verifyTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
+import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
+import { createPendingTripStore } from './pending-trips.js';
 
 const root = new URL('../', import.meta.url);
 const SESSION_MAX_AGE = 30 * 86400;
@@ -140,7 +141,8 @@ export function dashboardServer({
   adminPassword = process.env.DASHBOARD_ADMIN_PASSWORD || '',
   botToken = null,
   adminChatId = null,
-  botUsername = null
+  botUsername = null,
+  pendingTrips = createPendingTripStore()
 } = {}) {
   const token = randomBytes(32).toString('hex');
   const authPass = readOnly ? '' : String(password ?? '').trim();
@@ -150,6 +152,7 @@ export function dashboardServer({
   const lanEnabled = !readOnly && Boolean(allowLan) && authPass.length > 0 && !demonstration;
   const tailscaleNoAuth = !readOnly && Boolean(allowTailscaleNoAuth) && !demonstration;
   const loginAttempts = new Map();
+  const draftAttempts = new Map();
 
   const getRuntimeSecrets = async () => {
     const envValues = botToken !== null && adminChatId !== null && botUsername !== null ? {} : await readEnvValues(base);
@@ -296,6 +299,53 @@ export function dashboardServer({
       if (path === '/api/telegram/logout' && req.method === 'POST') {
         if (!validSameOrigin(req)) { respond(403, { error: 'Origem inválida.' }); return; }
         respond(200, { ok: true }, { 'Set-Cookie': clearCookie('radar_tg', { secure: secureCookie }) });
+        return;
+      }
+
+      if (path === '/api/user/pending' && req.method === 'POST') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (!validSameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Origem ou formato inválido.' }); return; }
+        const ip = clientKey(req);
+        const now = Date.now();
+        const recentDrafts = (draftAttempts.get(ip) ?? []).filter(ts => now - ts < 10 * 60000);
+        if (recentDrafts.length >= 15) { respond(429, { error: 'Muitas tentativas recentes. Aguarde alguns minutos.' }); return; }
+        recentDrafts.push(now);
+        draftAttempts.set(ip, recentDrafts);
+        const rawBody = await readBody(req);
+        let input; try { input = JSON.parse(rawBody); } catch { respond(400, { error: 'Configuração inválida.' }); return; }
+        try {
+          const sanitized = await controller.validateDraftRoute(input?.route);
+          const created = pendingTrips.create(sanitized);
+          const telegramUrl = secrets.resolvedBotUsername
+            ? `https://t.me/${encodeURIComponent(secrets.resolvedBotUsername)}?start=v_${encodeURIComponent(created.code)}`
+            : '';
+          respond(201, {
+            code: created.code,
+            claimSecret: created.claimSecret,
+            expiresAt: created.expiresAt,
+            telegramUrl,
+            ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {})
+          });
+        } catch (error) {
+          respond(409, { error: error.message });
+        }
+        return;
+      }
+
+      if (path === '/api/user/pending-status' && req.method === 'GET') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        const code = reqUrl.searchParams.get('code') ?? '';
+        const secret = reqUrl.searchParams.get('secret') ?? '';
+        const status = pendingTrips.checkAndClaim(code, secret);
+        if (!status) { respond(404, { error: 'Rascunho não encontrado ou expirado.' }); return; }
+        if (status.status === 'confirmed' && status.user?.chatId && secrets.resolvedBotToken) {
+          const tgCookie = signTelegramLink(secrets.resolvedBotToken, { chatId: status.user.chatId, name: status.user.name });
+          respond(200, { status: 'confirmed', user: status.user }, {
+            'Set-Cookie': makeCookie('radar_tg', tgCookie, { maxAge: SESSION_MAX_AGE, secure: secureCookie })
+          });
+          return;
+        }
+        respond(200, status);
         return;
       }
 
@@ -530,13 +580,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const adminChatId = String(envValues.TELEGRAM_CHAT_ID ?? '').trim();
   const botUsername = String(envValues.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, '');
   const controller = localControl(root);
+  const pendingTrips = createPendingTripStore();
   const server = dashboardServer({
     demonstration: isDemo,
     controller,
     adminPassword,
     botToken: botToken || null,
     adminChatId,
-    botUsername
+    botUsername,
+    pendingTrips
   });
   const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;
   const publicServer = publicPort ? dashboardServer({ readOnly: true, controller }) : null;
@@ -577,6 +629,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           adminSecret,
           base: root,
           controller,
+          pendingTrips,
           signal: botAbort.signal
         });
       }

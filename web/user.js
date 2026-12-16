@@ -9,10 +9,9 @@ const brDateTime = iso => (typeof iso === 'string' && iso.length >= 16 ? `${brDa
 
 const form = $('user-trip-form');
 const field = name => form.elements.namedItem(name);
-const connectCard = $('user-connect-card');
-const connectNotice = $('user-connect-notice');
+const existingBar = $('user-existing-bar');
 const botLink = $('user-bot-link');
-const workspace = $('user-workspace');
+const tgBanner = $('user-tg-banner');
 const tgText = $('user-tg-text');
 const logoutBtn = $('user-tg-logout');
 const routesBar = $('user-routes-bar');
@@ -23,6 +22,11 @@ const removeRouteBtn = $('user-remove-route');
 const saveBtn = $('user-save');
 const quickSearchBtn = $('user-quick-search');
 const testTgBtn = $('user-test-tg');
+const linkedOffers = $('user-linked-offers');
+const pendingBox = $('user-pending-box');
+const pendingSummary = $('user-pending-summary');
+const pendingLink = $('user-pending-link');
+const pendingCancelBtn = $('user-pending-cancel');
 const notice = $('user-notice');
 const scheduleHint = $('user-schedule-hint');
 const startDateLabel = $('start-date-label');
@@ -30,6 +34,8 @@ const endDateLabel = $('end-date-label');
 const weekdaysBox = $('user-weekdays');
 
 let session = null;
+let knownBotUsername = '';
+let pendingPollTimer = null;
 let routesDraft = [];
 let activeRouteIndex = 0;
 let maxRoutes = 3;
@@ -735,16 +741,42 @@ $('u-page-size').addEventListener('change', () => { currentPage = 1; renderOffer
 $('u-page-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderOffers(); } });
 $('u-page-next').addEventListener('click', () => { currentPage++; renderOffers(); });
 
-function showConnectView(botUsername, message = '') {
-  workspace.hidden = true;
-  connectCard.hidden = false;
-  if (botUsername) {
-    botLink.href = `https://t.me/${encodeURIComponent(botUsername)}?start=radar`;
-    botLink.hidden = false;
-  } else {
-    botLink.hidden = true;
+function stopPendingPoll() {
+  if (pendingPollTimer) {
+    clearInterval(pendingPollTimer);
+    pendingPollTimer = null;
   }
-  connectNotice.textContent = message || '';
+  if (pendingBox) pendingBox.hidden = true;
+}
+
+function syncModeUi() {
+  const linked = Boolean(session?.chatId);
+  if (tgBanner) tgBanner.hidden = !linked;
+  if (existingBar) existingBar.hidden = linked || !knownBotUsername;
+  if (botLink && knownBotUsername) botLink.href = `https://t.me/${encodeURIComponent(knownBotUsername)}?start=radar`;
+  if (addRouteBtn) addRouteBtn.hidden = !linked;
+  if (quickSearchBtn) quickSearchBtn.hidden = !linked;
+  if (testTgBtn) testTgBtn.hidden = !linked;
+  if (linkedOffers) linkedOffers.hidden = !linked;
+  if (saveBtn) saveBtn.textContent = linked ? 'Salvar minha viagem' : 'Ativar alertas no Telegram';
+  if (!linked) {
+    routesBar.hidden = true;
+    routeMeta.hidden = true;
+    scheduleHint.textContent = '';
+  }
+}
+
+async function showGuestForm(botUsername = '', message = '') {
+  stopPendingPoll();
+  if (botUsername) knownBotUsername = botUsername;
+  session = null;
+  offersData = [];
+  if (!routesDraft.length) routesDraft = [blankRoute()];
+  activeRouteIndex = 0;
+  syncModeUi();
+  await loadRouteIntoForm(routesDraft[0]);
+  $('user-subtitle').textContent = 'Monte seu roteiro abaixo e ative os alertas gratuitos no Telegram em 1 toque.';
+  notice.textContent = message || 'Escolha origem, destino e datas acima e clique em "Ativar alertas no Telegram".';
 }
 
 async function loadUserState(fillForm = true) {
@@ -756,12 +788,14 @@ async function loadUserState(fillForm = true) {
     const data = await res.json();
     if (!res.ok) {
       if (res.status === 401) {
-        showConnectView(data.botUsername || session?.botUsername || '', data.error);
+        await showGuestForm(data.botUsername || knownBotUsername || '', data.error);
         return;
       }
       throw Error(data.error || 'Não foi possível carregar suas viagens.');
     }
-    session = { ...data.user, botUsername: data.botUsername || '' };
+    stopPendingPoll();
+    if (data.botUsername) knownBotUsername = data.botUsername;
+    session = { ...data.user, botUsername: knownBotUsername };
     maxRoutes = data.maxRoutes ?? 3;
     offersData = Array.isArray(data.records) ? data.records : [];
     const prevRunning = searchStatus.running;
@@ -773,8 +807,7 @@ async function loadUserState(fillForm = true) {
       searchPollTimer = null;
       if (prevRunning) notice.textContent = '✓ Busca inicial concluída! Confira as ofertas encontradas abaixo e no seu Telegram.';
     }
-    connectCard.hidden = true;
-    workspace.hidden = false;
+    syncModeUi();
     const who = session.name || `Chat ${session.chatId}`;
     tgText.textContent = `✓ Telegram vinculado (${who}) — seus alertas chegam direto no seu chat.`;
 
@@ -846,6 +879,46 @@ form.addEventListener('submit', async event => {
   setBusy(true);
   try {
     await captureActiveRoute(true);
+    if (!session?.chatId) {
+      const { customName, ...clean } = routesDraft[0];
+      const draft = { ...clean, name: customName?.trim() || autoTripTitle(routesDraft[0], 0) };
+      const res = await fetch('/api/user/pending', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: draft })
+      });
+      const created = await res.json();
+      if (!res.ok) throw Error(created.error || 'Confira origem, destino e datas antes de continuar.');
+      if (created.botUsername) knownBotUsername = created.botUsername;
+      const origs = (draft.originSelection?.length ? draft.originSelection : draft.origins ?? []).join(', ');
+      const dests = (draft.destinationSelection?.length ? draft.destinationSelection : draft.destinations ?? []).join(', ');
+      const arrow = draft.tripType === 'round_trip' ? '⇄' : '→';
+      const datesLabel = draft.startDate === draft.endDate ? brDate(draft.startDate) : `${brDate(draft.startDate)} até ${brDate(draft.endDate)}`;
+      pendingSummary.textContent = `${origs} ${arrow} ${dests} · ${datesLabel}${draft.maxPrice ? ` · Valor ideal ${money(draft.maxPrice)}` : ''}`;
+      if (created.telegramUrl) {
+        pendingLink.href = created.telegramUrl;
+        pendingLink.hidden = false;
+      } else {
+        pendingLink.hidden = true;
+      }
+      stopPendingPoll();
+      pendingBox.hidden = false;
+      pendingBox.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      notice.textContent = 'Toque em "Abrir Telegram e ativar viagem" acima e clique em Iniciar no bot — sua viagem será salva automaticamente!';
+      pendingPollTimer = setInterval(async () => {
+        try {
+          const stRes = await fetch(`/api/user/pending-status?code=${encodeURIComponent(created.code)}&secret=${encodeURIComponent(created.claimSecret)}`, { cache: 'no-store' });
+          if (stRes.status === 404) { stopPendingPoll(); return; }
+          const st = await stRes.json();
+          if (st.status === 'confirmed' || st.status === 'claimed') {
+            stopPendingPoll();
+            await loadUserState(true);
+            notice.textContent = '✓ Viagem ativada e Telegram vinculado automaticamente! Você já pode clicar em "⚡ Buscar primeiras ofertas" ou aguardar o próximo ciclo.';
+          }
+        } catch {}
+      }, 2000);
+      return;
+    }
     const routes = routesDraft.map((r, index) => {
       const { customName, ...clean } = r;
       return { ...clean, name: customName?.trim() || autoTripTitle(r, index) };
@@ -864,6 +937,11 @@ form.addEventListener('submit', async event => {
   } finally {
     setBusy(false);
   }
+});
+
+pendingCancelBtn?.addEventListener('click', () => {
+  stopPendingPoll();
+  notice.textContent = 'Você pode ajustar sua viagem e clicar novamente em "Ativar alertas no Telegram".';
 });
 
 quickSearchBtn?.addEventListener('click', async () => {
@@ -911,15 +989,8 @@ logoutBtn.addEventListener('click', async () => {
   try {
     await fetch('/api/telegram/logout', { method: 'POST' });
   } catch {}
-  session = null;
-  routesDraft = [];
-  offersData = [];
-  showConnectView('', 'Sessão encerrada neste navegador. Envie /start ao bot no Telegram quando quiser vincular novamente.');
-  const res = await fetch('/api/telegram/session', { cache: 'no-store' }).catch(() => null);
-  if (res?.ok) {
-    const info = await res.json().catch(() => ({}));
-    if (info.botUsername) showConnectView(info.botUsername, 'Sessão encerrada neste navegador. Toque no botão acima e envie /start para vincular novamente.');
-  }
+  routesDraft = [blankRoute()];
+  await showGuestForm(knownBotUsername, 'Sessão encerrada neste navegador. Monte uma nova viagem ou clique em "Entrar pelo Telegram" no topo.');
 });
 
 async function bootstrap() {
@@ -929,22 +1000,23 @@ async function bootstrap() {
   if (tgToken) sessionUrl += '?tg=' + encodeURIComponent(tgToken);
   const res = await fetch(sessionUrl, { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
+  if (data.botUsername) knownBotUsername = data.botUsername;
   if (tgToken) {
     try { history.replaceState(null, '', location.pathname); } catch {}
   }
   if (!res.ok) {
-    showConnectView(data.botUsername || '', data.error || 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.');
+    await showGuestForm(knownBotUsername, data.error || 'Link do Telegram inválido. Monte sua viagem abaixo para gerar um novo link.');
     return;
   }
   if (!data.ok || !data.chatId) {
-    showConnectView(data.botUsername || '');
+    await showGuestForm(knownBotUsername);
     return;
   }
   session = data;
   await loadUserState(true);
 }
 
-bootstrap().catch(() => showConnectView('', 'Não foi possível conectar ao servidor. Recarregue a página.'));
+bootstrap().catch(() => showGuestForm('', 'Não foi possível conectar ao servidor. Recarregue a página.'));
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});

@@ -117,6 +117,10 @@ export async function createBotDataProvider(base, controller = null) {
     async exportBackup() {
       if (!controller?.exportBackup) throw new Error('Exportação de backup indisponível.');
       return controller.exportBackup();
+    },
+    async addUserRoute(chatId, routeInput, opts = {}) {
+      if (!controller?.addUserRoute) throw new Error('Ativação direta indisponível no momento.');
+      return controller.addUserRoute(chatId, routeInput, opts);
     }
   };
 }
@@ -380,6 +384,7 @@ export async function handleTelegramUpdate(update, {
   adminChatId = '',
   adminSecret = '',
   dataProvider = null,
+  pendingTrips = null,
   rateLimiter = null,
   fetchImpl = fetch
 }) {
@@ -415,7 +420,38 @@ export async function handleTelegramUpdate(update, {
 
   // Determine intent from callback_data or slash command
   const action = callback?.data ? String(callback.data) : '';
-  const { cmd } = callback ? { cmd: '' } : parseCommand(msg?.text);
+  const { cmd, arg } = callback ? { cmd: '', arg: '' } : parseCommand(msg?.text);
+
+  // One-tap activation from website draft: /start v_<code>
+  if (cmd === 'start' && arg.startsWith('v_') && pendingTrips) {
+    const code = arg.slice(2).trim();
+    const pending = pendingTrips.get(code);
+    if (!pending || pending.status !== 'pending') {
+      const keyboard = buildMainKeyboard({ url, isAdmin, adminUrl });
+      return sendReply('⏳ Esse link de ativação já foi usado ou expirou (valem por 30 minutos).\n\nUse os botões abaixo para abrir o painel já vinculado ao seu Telegram:', keyboard);
+    }
+    try {
+      const saved = dataProvider?.addUserRoute
+        ? await dataProvider.addUserRoute(chatId, pending.route, { includeDefault: isAdmin })
+        : pending.route;
+      pendingTrips.confirm(code, { chatId, name: fullName, savedRoute: saved });
+      const r = saved || pending.route;
+      const origs = (r.originSelection?.length ? r.originSelection : r.origins ?? []).join(', ');
+      const dests = (r.destinationSelection?.length ? r.destinationSelection : r.destinations ?? []).join(', ');
+      const arrow = r.tripType === 'round_trip' ? '⇄' : '→';
+      const datesText = r.startDate === r.endDate ? brDate(r.startDate) : `${brDate(r.startDate)} até ${brDate(r.endDate)}`;
+      const targetLine = Number.isFinite(r.maxPrice) && r.maxPrice > 0 ? `\n⭐ Valor ideal: ${brMoney(r.maxPrice)}` : '';
+      const replyText = `✅ Viagem ativada com sucesso!\n\n✈️ ${origs} ${arrow} ${dests}\n📅 ${datesText}${targetLine}\n\nSeu Telegram já foi vinculado automaticamente. Se a aba do navegador estiver aberta, ela já atualizou sozinha — e você receberá os alertas direto aqui!`;
+      const keyboard = [
+        ...(url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }]] : []),
+        [{ text: '📋 Minhas viagens', callback_data: 'user:trips' }, { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }]
+      ];
+      return sendReply(replyText, keyboard);
+    } catch (err) {
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }]] : [];
+      return sendReply(`Não foi possível ativar essa viagem automaticamente: ${err.message}`, keyboard);
+    }
+  }
 
   // Admin-only actions (strictly verified against adminChatId)
   if (action === 'admin:status' || cmd === 'status') {
@@ -566,6 +602,7 @@ export function startTelegramBot({
   adminSecret = '',
   base = null,
   controller = null,
+  pendingTrips = null,
   signal,
   fetchImpl = fetch,
   logger = console
@@ -622,6 +659,7 @@ export function startTelegramBot({
               adminChatId,
               adminSecret,
               dataProvider,
+              pendingTrips,
               rateLimiter,
               fetchImpl
             });

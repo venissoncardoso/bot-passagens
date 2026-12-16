@@ -313,6 +313,23 @@ export function localControl(base, customLaunch, customTelegram) {
         return { routes: merged.routes.filter(r => r.telegramChatId === cleanChatId) };
       } finally { if (release) await release(); busy = false; }
     },
+    async validateDraftRoute(routeInput) {
+      const current = await read();
+      const candidate = { ...(routeInput ?? {}), id: 'draft-1', enabled: true, telegramChatId: null };
+      const cleaned = cleanConfig({ ...current, routes: [candidate] });
+      const { id: _id, telegramChatId: _tg, ...sanitized } = cleaned.routes[0];
+      return sanitized;
+    },
+    async addUserRoute(chatId, routeInput, { includeDefault = false, maxPerUser = 3 } = {}) {
+      const cleanChatId = String(chatId ?? '').trim();
+      const current = await read();
+      const existing = resolveRoutes(current);
+      const owned = existing.filter(r => belongsToUser(r, cleanChatId, includeDefault));
+      if (owned.length >= maxPerUser) throw Error(`Você já tem ${maxPerUser} viagens monitoradas. Edite ou remova uma no painel para adicionar outra.`);
+      const nextRoute = { ...(routeInput ?? {}), id: '', enabled: true, telegramChatId: cleanChatId };
+      const result = await this.saveUserRoutes(cleanChatId, [...owned, nextRoute], { includeDefault, maxPerUser });
+      return result.routes.at(-1) ?? null;
+    },
     async search() {
       if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor contínuo antes de executar uma busca manual.' : 'Já existe uma busca ou configuração em andamento.');
       busy = true;
