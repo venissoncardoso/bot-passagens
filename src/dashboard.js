@@ -31,7 +31,8 @@ export function publicOffer(o) {
   const tripType = returnDate || o.tripType === 'round_trip' ? 'round_trip' : 'one_way';
   const routeId = typeof o.routeId === 'string' && o.routeId.trim() ? o.routeId.trim() : null;
   const routeName = typeof o.routeName === 'string' && o.routeName.trim() ? o.routeName.trim() : null;
-  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
+  const durationMinutes = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0 ? o.durationMinutes : null;
+  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, ...(durationMinutes ? { durationMinutes } : {}), adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
 }
 export async function history(path) {
   const records = [];
@@ -317,6 +318,10 @@ export function dashboardServer({
             adults: r.adults,
             maxPrice: r.maxPrice,
             maxStops: r.maxStops,
+            maxDurationHours: r.maxDurationHours,
+            departureWeekdays: r.departureWeekdays,
+            dailyDigestEnabled: r.dailyDigestEnabled,
+            dailyDigestTime: r.dailyDigestTime,
             departureTimeStart: r.departureTimeStart,
             departureTimeEnd: r.departureTimeEnd,
             airlines: r.airlines
@@ -324,6 +329,7 @@ export function dashboardServer({
         const ownedIds = new Set(userRoutes.map(r => r.id));
         const fullHistory = await history(new URL('data/history.jsonl', base));
         const userRecords = fullHistory.records.filter(o => o.routeId && ownedIds.has(o.routeId));
+        const searchStatus = controller.getUserSearchStatus ? await controller.getUserSearchStatus(session.chatId) : { running: false, nextAvailableAt: null, lastResult: null };
         respond(200, {
           user: { chatId: session.chatId, name: session.name },
           routes: userRoutes,
@@ -332,8 +338,23 @@ export function dashboardServer({
           monitorActive: processPresent,
           nextRunAt: health.nextRunAt,
           maxRoutes: 3,
+          searchStatus,
           ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {})
         });
+        return;
+      }
+
+      if (path === '/api/user/search' && req.method === 'POST') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (!validSameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Origem ou formato inválido.' }); return; }
+        const session = resolveUserSession();
+        if (!session) { respond(401, { error: 'Sessão do Telegram expirada. Envie /start ao bot para receber um novo link.' }); return; }
+        const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
+        try {
+          respond(202, await controller.searchUserRoutes(session.chatId, { includeDefault }));
+        } catch (error) {
+          respond(error.status === 429 ? 429 : 409, { error: error.message });
+        }
         return;
       }
 
@@ -368,6 +389,26 @@ export function dashboardServer({
       }
 
       // Admin API endpoints
+      if (path === '/api/admin/backup' && req.method === 'GET') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
+        const backup = await controller.exportBackup();
+        const day = new Date().toISOString().slice(0, 10);
+        respond(200, backup, { 'Content-Disposition': `attachment; filename="radar-backup-${day}.json"` });
+        return;
+      }
+
+      if (path === '/api/admin/restore' && req.method === 'POST') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
+        if (!validSameOrigin(req) || req.headers['x-local-token'] !== token || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Reabra o painel local para autorizar a operação.' }); return; }
+        const raw = await readBody(req, 5 * 1024 * 1024);
+        let input; try { input = JSON.parse(raw); } catch { respond(400, { error: 'Arquivo de backup inválido.' }); return; }
+        try { respond(200, await controller.restoreBackup(input)); }
+        catch (error) { respond(409, { error: error.message }); }
+        return;
+      }
+
       if (path === '/api/control' && req.method === 'GET') {
         if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
         respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), token, adminMode: splitMode });
@@ -381,7 +422,8 @@ export function dashboardServer({
         '/api/monitor/stop': [200, () => controller.stopMonitor()],
         '/api/usage/reset': [200, () => controller.resetUsage()],
         '/api/history/clear': [200, () => controller.clearHistory()],
-        '/api/telegram/test': [200, input => controller.testTelegram(input)]
+        '/api/telegram/test': [200, input => controller.testTelegram(input)],
+        '/api/admin/prune-expired': [200, () => controller.pruneExpiredRoutes()]
       };
       if (writeActions[path] && req.method === 'POST') {
         if (demonstration || readOnly) { respond(403, { error: readOnly ? 'Modo público somente leitura: alterações e buscas estão disponíveis apenas no painel administrativo.' : 'A demonstração não altera configurações nem executa buscas.' }); return; }
@@ -410,7 +452,7 @@ export function dashboardServer({
           const runtime = await json(new URL('data/runtime.json', base), null);
           const health = monitorStatus(runtime, processPresent);
           const origins = resolveOrigins(c);
-          const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, airlines: r.airlines })) : [];
+          const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, airlines: r.airlines })) : [];
           data = { mode: 'live', config: { origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, ...await history(new URL('data/history.jsonl', base)) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
@@ -439,6 +481,7 @@ export function dashboardServer({
         '/airport-search.js': ['airport-search.js', 'text/javascript'],
         '/airport-groups.js': ['airport-groups.js', 'text/javascript'],
         '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'],
+        '/theme.js': ['theme.js', 'text/javascript'],
         '/sw.js': ['sw.js', 'text/javascript'],
         '/manifest.json': ['manifest.json', 'application/manifest+json'],
         '/airports.json': ['airports.json', 'application/json'],

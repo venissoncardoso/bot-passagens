@@ -26,13 +26,20 @@ export function diffDays(startIso, endIso) {
   return Math.round((new Date(`${endIso}T12:00:00Z`) - new Date(`${startIso}T12:00:00Z`)) / 86400000);
 }
 
+const weekdayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
 export function dates(config, now = new Date()) {
   if ((config.tripType ?? 'one_way') === 'round_trip' && !Number.isInteger(config.roundTripDays)) {
     return config.startDate >= today(config.timezone, now) ? [config.startDate] : [];
   }
   const start = [config.startDate, today(config.timezone, now)].sort().at(-1);
+  const allowed = Array.isArray(config.departureWeekdays) && config.departureWeekdays.length
+    ? new Set(config.departureWeekdays)
+    : null;
   const result = [];
-  for (let d = new Date(`${start}T12:00:00Z`); d.toISOString().slice(0, 10) <= config.endDate; d.setUTCDate(d.getUTCDate() + 1)) result.push(d.toISOString().slice(0, 10));
+  for (let d = new Date(`${start}T12:00:00Z`); d.toISOString().slice(0, 10) <= config.endDate; d.setUTCDate(d.getUTCDate() + 1)) {
+    if (!allowed || allowed.has(d.getUTCDay())) result.push(d.toISOString().slice(0, 10));
+  }
   return result;
 }
 
@@ -63,6 +70,12 @@ function validateRoute(r, fallbackTimezone) {
   if (r.startDate > r.endDate || !Number.isInteger(adults) || adults < 1 || adults > 9 || (maxPrice !== null && (!Number.isFinite(maxPrice) || maxPrice <= 0))) throw new Error('Configuração inválida; informe entre 1 e 9 adultos.');
   today(r.timezone ?? fallbackTimezone);
   if (r.maxStops !== undefined && r.maxStops !== null && (!Number.isInteger(r.maxStops) || r.maxStops < 0)) throw new Error('Filtro de escalas inválido.');
+  if (r.maxDurationHours !== undefined && r.maxDurationHours !== null && (!Number.isInteger(r.maxDurationHours) || r.maxDurationHours < 1 || r.maxDurationHours > 48)) throw new Error('Filtro de duração máxima inválido; informe entre 1 e 48 horas.');
+  if (r.departureWeekdays !== undefined && r.departureWeekdays !== null) {
+    if (!Array.isArray(r.departureWeekdays) || r.departureWeekdays.length > 7 || r.departureWeekdays.some(w => !Number.isInteger(w) || w < 0 || w > 6)) throw new Error('Filtro de dias da semana inválido.');
+  }
+  if (r.dailyDigestEnabled !== undefined && typeof r.dailyDigestEnabled !== 'boolean') throw new Error('Opção de resumo diário inválida.');
+  if (r.dailyDigestTime !== undefined && r.dailyDigestTime !== null && (typeof r.dailyDigestTime !== 'string' || !timePattern.test(r.dailyDigestTime))) throw new Error('Horário do resumo diário inválido.');
   for (const key of ['departureTimeStart', 'departureTimeEnd']) {
     if (r[key] !== undefined && r[key] !== null && (typeof r[key] !== 'string' || !timePattern.test(r[key]))) throw new Error('Faixa de horário inválida.');
   }
@@ -99,6 +112,10 @@ export function resolveRoutes(c) {
         adults: r.adults ?? 1,
         maxPrice: r.maxPrice === undefined ? null : r.maxPrice,
         maxStops: r.maxStops === undefined ? null : r.maxStops,
+        maxDurationHours: r.maxDurationHours === undefined ? null : r.maxDurationHours,
+        departureWeekdays: Array.isArray(r.departureWeekdays) ? [...new Set(r.departureWeekdays)].sort((a, b) => a - b) : [],
+        dailyDigestEnabled: Boolean(r.dailyDigestEnabled),
+        dailyDigestTime: typeof r.dailyDigestTime === 'string' && timePattern.test(r.dailyDigestTime) ? r.dailyDigestTime : '19:00',
         departureTimeStart: r.departureTimeStart ?? null,
         departureTimeEnd: r.departureTimeEnd ?? null,
         airlines: Array.isArray(r.airlines) ? [...r.airlines] : [],
@@ -128,6 +145,10 @@ export function resolveRoutes(c) {
     adults: c.adults ?? 1,
     maxPrice: c.maxPrice === undefined ? null : c.maxPrice,
     maxStops: c.maxStops === undefined ? null : c.maxStops,
+    maxDurationHours: c.maxDurationHours === undefined ? null : c.maxDurationHours,
+    departureWeekdays: Array.isArray(c.departureWeekdays) ? [...new Set(c.departureWeekdays)].sort((a, b) => a - b) : [],
+    dailyDigestEnabled: Boolean(c.dailyDigestEnabled),
+    dailyDigestTime: typeof c.dailyDigestTime === 'string' && timePattern.test(c.dailyDigestTime) ? c.dailyDigestTime : '19:00',
     departureTimeStart: c.departureTimeStart ?? null,
     departureTimeEnd: c.departureTimeEnd ?? null,
     airlines: Array.isArray(c.airlines) ? [...c.airlines] : [],
@@ -189,6 +210,16 @@ export function matchesFilters(offer, config = {}) {
   if (config.maxStops !== undefined && config.maxStops !== null) {
     if (!Number.isInteger(offer.stops) || offer.stops > config.maxStops) return false;
   }
+  if (Number.isInteger(config.maxDurationHours) && config.maxDurationHours > 0) {
+    if (Number.isInteger(offer.durationMinutes) && offer.durationMinutes > config.maxDurationHours * 60) return false;
+  }
+  if (Array.isArray(config.departureWeekdays) && config.departureWeekdays.length) {
+    const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(depDate)) {
+      const dow = new Date(`${depDate}T12:00:00Z`).getUTCDay();
+      if (!config.departureWeekdays.includes(dow)) return false;
+    }
+  }
   const start = config.departureTimeStart ?? null;
   const end = config.departureTimeEnd ?? null;
   if (start || end) {
@@ -210,6 +241,10 @@ export function filterSummary(config = {}) {
   const parts = [];
   if (config.maxStops === 0) parts.push('somente voo direto');
   else if (Number.isInteger(config.maxStops) && config.maxStops > 0) parts.push(`até ${config.maxStops} ${config.maxStops === 1 ? 'escala' : 'escalas'}`);
+  if (Number.isInteger(config.maxDurationHours) && config.maxDurationHours > 0) parts.push(`até ${config.maxDurationHours}h`);
+  if (Array.isArray(config.departureWeekdays) && config.departureWeekdays.length && config.departureWeekdays.length < 7) {
+    parts.push('dias: ' + config.departureWeekdays.map(w => weekdayNames[w]).filter(Boolean).join(', '));
+  }
   if (config.departureTimeStart && config.departureTimeEnd) parts.push(`saída ${config.departureTimeStart}–${config.departureTimeEnd}`);
   else if (config.departureTimeStart) parts.push(`saída a partir de ${config.departureTimeStart}`);
   else if (config.departureTimeEnd) parts.push(`saída até ${config.departureTimeEnd}`);
@@ -239,7 +274,11 @@ export function normalize(offer) {
   if (!Array.isArray(segments) || !segments.length || typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return null;
   if (segments.some(s => !s.flight_number || !/^[A-Z]{3}$/.test(s.departure_airport?.id) || !/^[A-Z]{3}$/.test(s.arrival_airport?.id) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.departure_airport?.time) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.arrival_airport?.time))) return null;
   const first = segments[0], last = segments.at(-1);
-  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', ') };
+  const segDuration = segments.reduce((sum, s) => sum + (Number.isInteger(s.duration) && s.duration > 0 ? s.duration : 0), 0);
+  const durationMinutes = Number.isInteger(offer.total_duration) && offer.total_duration > 0
+    ? offer.total_duration
+    : (segDuration > 0 ? segDuration : null);
+  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '), ...(durationMinutes ? { durationMinutes } : {}) };
 }
 
 export function shouldAlert(previous, price, minPriceDrop = 0) {
@@ -276,5 +315,8 @@ export function message(o) {
   const linkLabel = roundTrip
     ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
     : 'Consultar voos no Google Flights (mesma rota e data):';
-  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  const durationPart = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0
+    ? ` | Duração: ${Math.floor(o.durationMinutes / 60)}h${String(o.durationMinutes % 60).padStart(2, '0')}`
+    : '';
+  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

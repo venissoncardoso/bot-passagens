@@ -38,6 +38,10 @@ function cleanRouteFields(input) {
     adults: input.adults === undefined ? 1 : input.adults,
     maxPrice: input.maxPrice === undefined || input.maxPrice === '' ? null : input.maxPrice,
     maxStops: input.maxStops === undefined || input.maxStops === '' ? null : input.maxStops,
+    maxDurationHours: input.maxDurationHours === undefined || input.maxDurationHours === '' ? null : input.maxDurationHours,
+    departureWeekdays: Array.isArray(input.departureWeekdays) ? [...new Set(input.departureWeekdays.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b) : [],
+    dailyDigestEnabled: Boolean(input.dailyDigestEnabled),
+    dailyDigestTime: input.dailyDigestTime === undefined || input.dailyDigestTime === null || String(input.dailyDigestTime).trim() === '' ? '19:00' : String(input.dailyDigestTime).trim(),
     departureTimeStart: input.departureTimeStart === undefined || input.departureTimeStart === '' ? null : input.departureTimeStart,
     departureTimeEnd: input.departureTimeEnd === undefined || input.departureTimeEnd === '' ? null : input.departureTimeEnd,
     airlines: cleanAirlines(input.airlines),
@@ -149,10 +153,27 @@ export function localControl(base, customLaunch, customTelegram) {
     const missing = await missingCredentials(base);
     if (missing.length) throw Error(`Configure ${missing.join(', ')} no arquivo .env antes de iniciar.`);
   };
-  let job = null, busy = false;
+  let job = null, userSearchJob = null, busy = false;
   let monitorProc = null, stoppingMonitor = false;
   let monitorInfo = { state: 'stopped', managed: false, pid: null, startedAt: null, stoppedAt: null, exitCode: null };
   const read = async () => JSON.parse(await readFile(new URL('config.json', base), 'utf8'));
+  const userLimitsPath = new URL('data/user-search-limits.json', base);
+  const readUserLimits = async () => {
+    try { return JSON.parse(await readFile(userLimitsPath, 'utf8')); } catch { return {}; }
+  };
+  const writeUserLimits = async limits => {
+    await mkdir(new URL('data/', base), { recursive: true });
+    const tempPath = new URL('data/user-search-limits.tmp', base);
+    const body = JSON.stringify(limits, null, 2);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await writeFile(tempPath, body);
+      try { await rename(tempPath, userLimitsPath); return; }
+      catch (error) {
+        if ((error.code === 'EPERM' || error.code === 'EBUSY') && attempt < 5) { await sleep(25 * (attempt + 1)); continue; }
+        throw error;
+      }
+    }
+  };
   const readUsage = async () => {
     try { return JSON.parse(await readFile(new URL('data/usage.json', base), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return { requests: 0 }; throw error; }
@@ -397,6 +418,125 @@ export function localControl(base, customLaunch, customTelegram) {
           }
         }
         return { usage: { requests: 0, budget: config.requestBudget ?? 240 } };
+      } finally { if (release) await release(); busy = false; }
+    },
+    async getUserSearchStatus(chatId, { cooldownMs = 12 * 3600 * 1000 } = {}) {
+      const cleanChatId = String(chatId ?? '').trim();
+      const limits = await readUserLimits();
+      const last = Number(limits[cleanChatId]) || 0;
+      const nextAvailableAt = last && Date.now() - last < cooldownMs ? new Date(last + cooldownMs).toISOString() : null;
+      const running = Boolean(userSearchJob?.state === 'running' && userSearchJob.chatId === cleanChatId);
+      const lastResult = userSearchJob?.chatId === cleanChatId ? userSearchJob.state : null;
+      return { running, nextAvailableAt, lastResult };
+    },
+    async searchUserRoutes(chatId, { includeDefault = false, cooldownMs = 12 * 3600 * 1000 } = {}) {
+      const cleanChatId = String(chatId ?? '').trim();
+      if (!/^-?\d{5,20}$/.test(cleanChatId)) throw Error('Sessão do Telegram inválida.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running') {
+        throw Error('Há uma consulta em andamento no momento. Aguarde alguns instantes e tente novamente.');
+      }
+      const limits = await readUserLimits();
+      const lastRun = Number(limits[cleanChatId]) || 0;
+      const elapsed = Date.now() - lastRun;
+      if (lastRun > 0 && elapsed < cooldownMs) {
+        const remainingMin = Math.max(1, Math.ceil((cooldownMs - elapsed) / 60000));
+        const h = Math.floor(remainingMin / 60);
+        const m = remainingMin % 60;
+        const err = new Error(`Busca rápida já utilizada recentemente. Disponível novamente em ${h > 0 ? `${h}h${m ? ` ${m}min` : ''}` : `${m}min`}.`);
+        err.status = 429;
+        throw err;
+      }
+      busy = true;
+      let release;
+      try {
+        await verifyEnv();
+        const config = cleanConfig(await read());
+        const routes = resolveRoutes(config);
+        const ownedActive = routes.filter(r => belongsToUser(r, cleanChatId, includeDefault) && r.enabled && dates(r).length > 0);
+        if (!ownedActive.length) throw Error('Configure e salve pelo menos uma viagem ativa com datas futuras antes de buscar.');
+        const usage = await readUsage();
+        const budget = config.requestBudget ?? 240;
+        if ((usage.requests ?? 0) >= Math.floor(budget * 0.85)) {
+          throw Error('Cota compartilhada próxima do limite; sua viagem será consultada no próximo ciclo automático.');
+        }
+        let args = ['--once', `--route-chat=${cleanChatId}`];
+        if (monitorProc) {
+          let runtime = null;
+          try { runtime = JSON.parse(await readFile(new URL('data/runtime.json', base), 'utf8')); } catch {}
+          if (runtime?.phase === 'running') throw Error('O monitor automático está consultando agora. Aguarde 1 minuto e atualize as ofertas.');
+          args.push('--no-lock');
+        } else {
+          await mkdir(new URL('data/', base), { recursive: true });
+          release = await acquireLock(new URL('data/monitor.lock', base));
+          await release(); release = null;
+        }
+        limits[cleanChatId] = Date.now();
+        await writeUserLimits(limits);
+        const child = launch(config, args);
+        userSearchJob = { state: 'running', chatId: cleanChatId, startedAt: new Date().toISOString(), finishedAt: null, exitCode: null };
+        child.once('error', () => { userSearchJob = { ...userSearchJob, state: 'error', finishedAt: new Date().toISOString(), exitCode: null }; });
+        child.once('exit', code => { userSearchJob = { ...userSearchJob, state: code === 0 ? 'success' : 'error', finishedAt: new Date().toISOString(), exitCode: code }; });
+        return { job: userSearchJob, nextAvailableAt: new Date(limits[cleanChatId] + cooldownMs).toISOString() };
+      } finally { if (release) await release(); busy = false; }
+    },
+    async pruneExpiredRoutes() {
+      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de limpar viagens expiradas.' : 'Há uma operação em andamento. Aguarde o término.');
+      busy = true;
+      let release;
+      try {
+        const current = await read();
+        const existing = resolveRoutes(current);
+        const active = existing.filter(r => dates(r).length > 0);
+        const removed = existing.length - active.length;
+        if (removed === 0) return { removed: 0, remaining: existing.length, config: current };
+        if (!active.length) throw Error('Todas as viagens estão expiradas. Atualize as datas de pelo menos uma viagem antes de limpar.');
+        const merged = cleanConfig({ ...current, routes: active });
+        await mkdir(new URL('data/', base), { recursive: true });
+        release = await acquireLock(new URL('data/monitor.lock', base));
+        await writeConfigAtomic(merged);
+        return { removed, remaining: merged.routes.length, config: merged };
+      } finally { if (release) await release(); busy = false; }
+    },
+    async exportBackup() {
+      const config = await read();
+      const usage = await readUsage();
+      const historyLines = [];
+      try {
+        const raw = await readFile(new URL('data/history.jsonl', base), 'utf8');
+        for (const line of raw.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          try { historyLines.push(JSON.parse(line)); } catch {}
+        }
+      } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      return {
+        exportedAt: new Date().toISOString(),
+        version: 1,
+        config,
+        usage,
+        history: historyLines.slice(-5000)
+      };
+    },
+    async restoreBackup(payload) {
+      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de restaurar um backup.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (!payload || typeof payload !== 'object' || !payload.config) throw Error('Arquivo de backup inválido: campo "config" ausente.');
+      busy = true;
+      let release;
+      try {
+        const validatedConfig = cleanConfig(payload.config);
+        await mkdir(new URL('data/', base), { recursive: true });
+        release = await acquireLock(new URL('data/monitor.lock', base));
+        await writeConfigAtomic(validatedConfig);
+        let restoredHistory = 0;
+        if (Array.isArray(payload.history)) {
+          const validLines = [];
+          for (const item of payload.history.slice(-5000)) {
+            if (!item || !Number.isFinite(item.price) || item.price <= 0 || !/^[A-Z]{3}$/.test(item.origin) || !/^[A-Z]{3}$/.test(item.destination) || !Number.isFinite(Date.parse(item.checkedAt)) || !Number.isFinite(Date.parse(item.departure))) continue;
+            validLines.push(JSON.stringify(item));
+          }
+          await writeFile(new URL('data/history.jsonl', base), validLines.length ? validLines.join('\n') + '\n' : '');
+          restoredHistory = validLines.length;
+        }
+        return { ok: true, routes: validatedConfig.routes?.length ?? 1, restoredHistory };
       } finally { if (release) await release(); busy = false; }
     },
     async clearHistory() {

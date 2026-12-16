@@ -85,6 +85,18 @@ function insightFor(o, stats) {
   const discountPct = g.samples >= 3 && pct >= 5 ? pct : 0;
   return isHistoricalLow || discountPct ? { isHistoricalLow, discountPct } : null;
 }
+function formatDuration(mins) {
+  if (!Number.isInteger(mins) || mins <= 0) return '';
+  return `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}`;
+}
+function shareText(o) {
+  const arrow = o.returnDate ? '⇄' : '→';
+  const dep = `${o.departure.slice(0, 10).split('-').reverse().join('/')} ${o.departure.slice(11, 16)}`;
+  const ret = o.returnDate ? ` · Volta: ${o.returnDate.split('-').reverse().join('/')}` : '';
+  const stops = o.stops === 0 ? 'Voo direto' : Number.isInteger(o.stops) ? `${o.stops} escala(s)` : '—';
+  const dur = formatDuration(o.durationMinutes);
+  return `✈️ ${o.origin} ${arrow} ${o.destination} · ${money(o.price)}\n📅 Saída: ${dep}${ret}\n🛫 ${o.carrier || 'Companhia'} · ${stops}${dur ? ` · ${dur}` : ''}\n🔗 ${flightSearchUrl(o)}`;
+}
 function cell(row, text, label) { const td = document.createElement('td'); td.textContent = text; if (label) td.setAttribute?.('data-label', label); row.append(td); return td; }
 function render() {
   const routeFilter = $('route-filter').value;
@@ -156,7 +168,8 @@ function render() {
   for (const o of pageItems) {
     const row = document.createElement('tr');
     const target = targetFor(o);
-    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, o.stops ?? '—', 'Escalas');
+    const dur = formatDuration(o.durationMinutes);
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${o.departure.replace('T',' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, `${o.stops ?? '—'}${dur ? ` · ${dur}` : ''}`, 'Escalas');
     const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
     if (target !== null) {
       const within = o.price <= target;
@@ -181,7 +194,22 @@ function render() {
     }
     const a = document.createElement('a'); a.textContent='Ver voos'; a.target='_blank'; a.rel='noopener noreferrer';
     a.href=flightSearchUrl(o);
-    cell(row, '', 'Consulta').append(a); $('rows').append(row);
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'copy-offer-btn';
+    copyBtn.textContent = 'Copiar';
+    copyBtn.addEventListener?.('click', async () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) await navigator.clipboard.writeText(shareText(o));
+        copyBtn.textContent = '✓ Copiado!';
+        copyBtn.classList?.add('copied');
+        setTimeout(() => { copyBtn.textContent = 'Copiar'; copyBtn.classList?.remove('copied'); }, 1800);
+      } catch {}
+    });
+    const actWrap = document.createElement('span');
+    actWrap.className = 'offer-actions';
+    actWrap.append(a, copyBtn);
+    cell(row, '', 'Consulta').append(actWrap); $('rows').append(row);
   }
   const countPrefix = deduped && tableList.length < records.length
     ? `${tableList.length} VOOS ÚNICOS (${records.length} COTAÇÕES)`

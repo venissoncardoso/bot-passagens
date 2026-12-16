@@ -7,10 +7,13 @@ import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
 import { evaluateAdminHealthAlerts } from './health-alerts.js';
 import { buildPriceStats, priceInsightFor } from './price-insights.js';
+import { evaluateDailyDigests } from './daily-digest.js';
 
 const root = new URL('../', import.meta.url);
 const demo = process.argv.includes('--demo');
 const testAlert = process.argv.includes('--test-alert');
+const noLock = process.argv.includes('--no-lock');
+const routeChatArg = process.argv.find(a => a.startsWith('--route-chat='))?.slice('--route-chat='.length) || '';
 if (demo) {
   console.log('DEMONSTRAÇÃO: dados fictícios, sem consultas ou envio de mensagens.');
   console.log(message({ origin: 'AJU', destination: 'GRU', price: 749.90, departure: '2026-12-01T10:00:00', arrival: '2026-12-01T12:45:00', carrier: 'EXEMPLO', stops: 0 }));
@@ -20,7 +23,11 @@ if (demo) {
   await mkdir(new URL('data/', root), { recursive: true });
   const lockPath = new URL('data/monitor.lock', root);
   let release;
-  try { release = await acquireLock(lockPath); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  if (noLock) {
+    release = async () => {};
+  } else {
+    try { release = await acquireLock(lockPath); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  }
   if (release) {
   const writeJsonAtomic = async (temp, target, value) => {
     const body = JSON.stringify(value, null, 2);
@@ -55,7 +62,11 @@ if (demo) {
     let adminAlertState;
     try { adminAlertState = JSON.parse(await readFile(adminAlertsPath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; adminAlertState = {}; }
     const saveAdminAlertState = value => writeJsonAtomic(new URL('data/admin-alerts.tmp', root), adminAlertsPath, value);
-    const loadHistoryStats = async () => {
+    const digestStatePath = new URL('data/digest-state.json', root);
+    let digestState;
+    try { digestState = JSON.parse(await readFile(digestStatePath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; digestState = {}; }
+    const saveDigestState = value => writeJsonAtomic(new URL('data/digest-state.tmp', root), digestStatePath, value);
+    const loadHistoryRecords = async () => {
       try {
         const raw = await readFile(new URL('data/history.jsonl', root), 'utf8');
         const records = [];
@@ -63,11 +74,12 @@ if (demo) {
           if (!line.trim()) continue;
           try { const o = JSON.parse(line); if (o && Number.isFinite(o.price) && o.price > 0) records.push(o); } catch {}
         }
-        return buildPriceStats(records);
+        return records;
       } catch {
-        return new Map();
+        return [];
       }
     };
+    const loadHistoryStats = async () => buildPriceStats(await loadHistoryRecords());
     const sendAdminHealthAlerts = async ({ queryFailures = 0, found = 0, routesList = [] }) => {
       if (testAlert) return;
       const evaluated = evaluateAdminHealthAlerts({
@@ -116,7 +128,10 @@ if (demo) {
         }
       }
       cycleCount++;
-      const activeRoutes = configuredRoutes.filter(r => r.enabled).map(route => ({ route, days: dates(route) })).filter(item => item.days.length > 0);
+      const scopedRoutes = routeChatArg
+        ? configuredRoutes.filter(r => String(r.telegramChatId ?? '').trim() === routeChatArg)
+        : configuredRoutes;
+      const activeRoutes = scopedRoutes.filter(r => r.enabled).map(route => ({ route, days: dates(route) })).filter(item => item.days.length > 0);
       if (!activeRoutes.length) {
         await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
         console.log('Período encerrado.');
@@ -236,7 +251,23 @@ if (demo) {
           if (omitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${omitted} ofertas adicionais mantidas apenas no painel.`);
         }
       }
-      await sendAdminHealthAlerts({ queryFailures: failures, found, routesList: configuredRoutes });
+      if (!testAlert && !routeChatArg && !isQuietHours(config)) {
+        const currentRecords = await loadHistoryRecords();
+        const evaluatedDigest = evaluateDailyDigests({
+          routes: configuredRoutes,
+          records: currentRecords,
+          timezone: config.timezone,
+          prevState: digestState
+        });
+        for (const item of evaluatedDigest.digests) {
+          try { await available.telegram(item.text, item.chatId); } catch { console.error('Falha ao enviar resumo diário ao Telegram.'); }
+        }
+        if (evaluatedDigest.digests.length) {
+          digestState = evaluatedDigest.nextState;
+          try { await saveDigestState(digestState); } catch {}
+        }
+      }
+      if (!routeChatArg) await sendAdminHealthAlerts({ queryFailures: failures, found, routesList: configuredRoutes });
       const once = testAlert || process.argv.includes('--once');
       runtime.lastCycle = cycleResult({ startedAt, found, queryFailures: failures, alertFailures, alertsSent, interrupted: abort.signal.aborted });
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';

@@ -19,11 +19,13 @@ const routeTabs = $('user-route-tabs');
 const addRouteBtn = $('user-add-route');
 const removeRouteBtn = $('user-remove-route');
 const saveBtn = $('user-save');
+const quickSearchBtn = $('user-quick-search');
 const testTgBtn = $('user-test-tg');
 const notice = $('user-notice');
 const scheduleHint = $('user-schedule-hint');
 const startDateLabel = $('start-date-label');
 const endDateLabel = $('end-date-label');
+const weekdaysBox = $('user-weekdays');
 
 let session = null;
 let routesDraft = [];
@@ -33,6 +35,36 @@ let offersData = [];
 let chartMode = 'checked';
 let currentPage = 1;
 let busy = false;
+let searchStatus = { running: false, nextAvailableAt: null };
+let searchPollTimer = null;
+
+function readWeekdays() {
+  if (!weekdaysBox) return [];
+  return [...weekdaysBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => Number(el.value)).sort((a, b) => a - b);
+}
+function fillWeekdays(list = []) {
+  if (!weekdaysBox) return;
+  const set = new Set((Array.isArray(list) ? list : []).map(Number));
+  weekdaysBox.querySelectorAll('.weekday-pill').forEach(pill => {
+    const cb = pill.querySelector('input');
+    const checked = set.has(Number(cb.value));
+    cb.checked = checked;
+    pill.classList.toggle('is-checked', checked);
+  });
+}
+weekdaysBox?.addEventListener('change', event => {
+  const pill = event.target?.closest?.('.weekday-pill');
+  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+});
+function syncDigestUi() {
+  const on = Boolean(field('dailyDigestEnabled')?.checked);
+  const timeInput = field('dailyDigestTime');
+  if (timeInput) {
+    timeInput.hidden = !on;
+    if (on && !timeInput.value) timeInput.value = '19:00';
+  }
+}
+field('dailyDigestEnabled')?.addEventListener('change', syncDigestUi);
 
 const pickerReady = fetch('/airports.json')
   .then(r => { if (!r.ok) throw Error('Falha ao carregar aeroportos.'); return r.json(); })
@@ -116,18 +148,41 @@ function blankRoute(defaultName = '') {
     adults: 1,
     maxPrice: null,
     maxStops: null,
+    maxDurationHours: null,
+    departureWeekdays: [],
+    dailyDigestEnabled: false,
+    dailyDigestTime: '19:00',
     departureTimeStart: null,
     departureTimeEnd: null,
     airlines: []
   };
 }
 
+function syncQuickSearchButton() {
+  if (!quickSearchBtn) return;
+  const hasSavedRoute = routesDraft.some(r => r.id && r.enabled !== false);
+  if (searchStatus.running) {
+    quickSearchBtn.disabled = true;
+    quickSearchBtn.textContent = '⏳ Buscando ofertas…';
+    return;
+  }
+  if (searchStatus.nextAvailableAt && Date.parse(searchStatus.nextAvailableAt) > Date.now()) {
+    const when = new Date(searchStatus.nextAvailableAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    quickSearchBtn.disabled = true;
+    quickSearchBtn.textContent = `⚡ Busca rápida às ${when}`;
+    return;
+  }
+  quickSearchBtn.disabled = busy || !hasSavedRoute;
+  quickSearchBtn.textContent = '⚡ Buscar primeiras ofertas';
+}
+
 function setBusy(nextBusy) {
   busy = nextBusy;
-  for (const b of [saveBtn, testTgBtn, addRouteBtn, removeRouteBtn]) if (b) b.disabled = busy;
+  for (const b of [saveBtn, quickSearchBtn, testTgBtn, addRouteBtn, removeRouteBtn]) if (b) b.disabled = busy;
   if (!busy) {
     if (addRouteBtn) addRouteBtn.disabled = routesDraft.length >= maxRoutes;
     if (removeRouteBtn) removeRouteBtn.disabled = routesDraft.length <= 1;
+    syncQuickSearchButton();
   }
 }
 
@@ -168,6 +223,11 @@ async function loadRouteIntoForm(route) {
   field('adults').value = route.adults ?? 1;
   field('maxPrice').value = route.maxPrice ?? '';
   field('maxStops').value = route.maxStops ?? '';
+  if (field('maxDurationHours')) field('maxDurationHours').value = route.maxDurationHours ?? '';
+  fillWeekdays(route.departureWeekdays ?? []);
+  if (field('dailyDigestEnabled')) field('dailyDigestEnabled').checked = Boolean(route.dailyDigestEnabled);
+  if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
+  syncDigestUi();
   field('departureTimeStart').value = route.departureTimeStart ?? '';
   field('departureTimeEnd').value = route.departureTimeEnd ?? '';
   syncTripType();
@@ -200,6 +260,10 @@ async function captureActiveRoute(strict = true) {
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
     maxStops: field('maxStops').value === '' ? null : Number(field('maxStops').value),
+    maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
+    departureWeekdays: readWeekdays(),
+    dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
+    dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
     departureTimeStart: field('departureTimeStart').value || null,
     departureTimeEnd: field('departureTimeEnd').value || null,
     airlines: []
@@ -283,6 +347,38 @@ function flightSearchUrl(o) {
   return url.href;
 }
 
+function formatDuration(mins) {
+  if (!Number.isInteger(mins) || mins <= 0) return '';
+  return `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}`;
+}
+
+function shareOfferText(o) {
+  const arrow = o.returnDate ? '⇄' : '→';
+  const dep = `${o.departure.slice(0, 10).split('-').reverse().join('/')} ${o.departure.slice(11, 16)}`;
+  const ret = o.returnDate ? ` · Volta: ${o.returnDate.split('-').reverse().join('/')}` : '';
+  const stops = o.stops === 0 ? 'Voo direto' : Number.isInteger(o.stops) ? `${o.stops} escala(s)` : '—';
+  const dur = formatDuration(o.durationMinutes);
+  return `✈️ ${o.origin} ${arrow} ${o.destination} · ${money(o.price)}\n📅 Saída: ${dep}${ret}\n🛫 ${o.carrier || 'Companhia'} · ${stops}${dur ? ` · ${dur}` : ''}\n🔗 ${flightSearchUrl(o)}`;
+}
+
+async function copyOffer(o, btn) {
+  const text = shareOfferText(o);
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.append(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    btn.textContent = '✓ Copiado!';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = 'Copiar'; btn.classList.remove('copied'); }, 1800);
+  } catch {}
+}
+
 function cell(row, text, label) {
   const td = document.createElement('td');
   td.textContent = text;
@@ -341,7 +437,8 @@ function renderOffers() {
     cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota');
     cell(row, `${o.departure.replace('T', ' ')}${o.returnDate ? ' · volta ' + o.returnDate : ''}`, 'Partida');
     cell(row, o.carrier, 'Companhia');
-    cell(row, o.stops ?? '—', 'Escalas');
+    const dur = formatDuration(o.durationMinutes);
+    cell(row, `${o.stops ?? '—'}${dur ? ` · ${dur}` : ''}`, 'Escalas');
     const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
     if (target !== null) {
       const within = o.price <= target;
@@ -369,7 +466,16 @@ function renderOffers() {
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.href = flightSearchUrl(o);
-    cell(row, '', 'Consulta').append(a);
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'copy-offer-btn';
+    copyBtn.textContent = 'Copiar';
+    copyBtn.title = 'Copiar oferta para WhatsApp ou Telegram';
+    copyBtn.addEventListener('click', () => copyOffer(o, copyBtn));
+    const actWrap = document.createElement('span');
+    actWrap.className = 'offer-actions';
+    actWrap.append(a, copyBtn);
+    cell(row, '', 'Consulta').append(actWrap);
     tbody.append(row);
   }
 
@@ -537,6 +643,15 @@ async function loadUserState(fillForm = true) {
     session = { ...data.user, botUsername: data.botUsername || '' };
     maxRoutes = data.maxRoutes ?? 3;
     offersData = Array.isArray(data.records) ? data.records : [];
+    const prevRunning = searchStatus.running;
+    searchStatus = data.searchStatus ?? { running: false, nextAvailableAt: null };
+    if (searchStatus.running && !searchPollTimer) {
+      searchPollTimer = setInterval(() => loadUserState(false), 3000);
+    } else if (!searchStatus.running && searchPollTimer) {
+      clearInterval(searchPollTimer);
+      searchPollTimer = null;
+      if (prevRunning) notice.textContent = '✓ Busca inicial concluída! Confira as ofertas encontradas abaixo e no seu Telegram.';
+    }
     connectCard.hidden = true;
     workspace.hidden = false;
     const who = session.name || `Chat ${session.chatId}`;
@@ -580,6 +695,7 @@ async function loadUserState(fillForm = true) {
         : `Monitoramento automático ativo (consultas a cada ${hours}).`)
       : 'As buscas automáticas acontecem assim que o radar estiver ativo no servidor.';
 
+    syncQuickSearchButton();
     renderOffers();
     $('u-refresh-status').textContent = `✓ Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`;
   } catch (err) {
@@ -625,6 +741,28 @@ form.addEventListener('submit', async event => {
     notice.textContent = err.message;
   } finally {
     setBusy(false);
+  }
+});
+
+quickSearchBtn?.addEventListener('click', async () => {
+  setBusy(true);
+  notice.textContent = 'Iniciando busca rápida das suas viagens salvas…';
+  try {
+    const res = await fetch('/api/user/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    const result = await res.json();
+    if (!res.ok) throw Error(result.error || 'Não foi possível iniciar a busca rápida.');
+    searchStatus = { running: true, nextAvailableAt: result.nextAvailableAt ?? null };
+    notice.textContent = '⏳ Buscando primeiras ofertas para sua viagem… isso leva alguns segundos.';
+    if (!searchPollTimer) searchPollTimer = setInterval(() => loadUserState(false), 3000);
+  } catch (err) {
+    notice.textContent = err.message;
+  } finally {
+    setBusy(false);
+    syncQuickSearchButton();
   }
 });
 

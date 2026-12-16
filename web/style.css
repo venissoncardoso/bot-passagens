@@ -47,6 +47,9 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .date-step-btn strong{font-size:.9rem;color:#163b4e}
 .date-step-btn.is-current{background:#eaf7f4;border-color:#087d73;box-shadow:0 0 0 2px #087d7324}
 .date-step-btn.is-current strong{color:#06665d}
+.date-popover-presets{display:flex;gap:6px;flex-wrap:wrap}
+.date-preset-btn{padding:5px 10px;border-radius:999px;background:#eef5f7;border:1px solid #d5e4ea;color:#274c5f;font-size:.76rem;font-weight:600}
+.date-preset-btn:hover{background:#dff3ee;border-color:#84cfc2;color:#065d54}
 .date-popover-nav{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .date-nav-btn{width:36px;height:36px;padding:0;font-size:1.25rem;line-height:1;display:grid;place-items:center}
 .date-month-title{font-size:.96rem;color:#15394c}
@@ -140,6 +143,36 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .header-btn{padding:7px 12px;font-size:.82rem;font-weight:600}
 .install-btn{background:#eaf7f4;color:#06685f;border:1px solid #b8e3d9}
 .install-btn:hover{background:#dcf2ec}
+.theme-btn{width:36px;height:36px;padding:0;display:grid;place-items:center;font-size:1rem;border-radius:8px;flex-shrink:0}
+.trip-extra-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px;align-items:start}
+.weekday-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}
+.weekday-picker{display:flex;gap:6px;flex-wrap:wrap}
+.weekday-pill{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:38px;padding:0 10px;border-radius:8px;background:#f4f8fa;border:1px solid #d1e0e7;color:#355669;font-size:.82rem;font-weight:600;cursor:pointer;user-select:none;flex:0 0 auto}
+.weekday-pill input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;min-height:1px}
+.weekday-pill.is-checked{background:#087d73;border-color:#087d73;color:#ffffff}
+.digest-wrap{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px;background:#f6fafb;border:1px solid #dfeaee;border-radius:10px}
+.digest-inline{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.digest-toggle{display:inline-flex;flex-direction:row;align-items:center;gap:8px;min-width:0;cursor:pointer;font-size:.88rem;font-weight:600;color:#213c50;flex:0 1 auto}
+#search-config .digest-toggle input,.trip-form-grid .digest-toggle input{width:17px;height:17px;min-height:17px;margin:0;flex:0 0 auto}
+#search-config .digest-time,.trip-form-grid .digest-time{width:110px;min-height:36px;padding:5px 8px;font-size:.86rem}
+.digest-time[hidden]{display:none}
+.offer-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.copy-offer-btn{padding:6px 10px;font-size:.78rem;font-weight:600;border-radius:6px;background:#edf4f7;color:#204f66}
+.copy-offer-btn:hover{background:#dcecf1}
+.copy-offer-btn.copied{background:#087d73;color:#ffffff}
+.admin-users-card{margin-top:18px;padding:16px 18px;background:#f6fafb;border:1px solid #dfeaee;border-radius:12px;display:grid;gap:12px}
+.admin-users-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.admin-users-list{display:grid;gap:8px}
+.admin-user-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:white;border:1px solid #e1eaef;border-radius:9px;padding:10px 14px;font-size:.86rem}
+.admin-user-row strong{color:#15384b}
+.admin-user-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#5c7587;font-size:.8rem}
+.status-chip{padding:3px 8px;border-radius:999px;font-size:.73rem;font-weight:700}
+.status-chip.active{background:#e2f6f0;color:#06685f}
+.status-chip.paused{background:#eef3f6;color:#586f80}
+.status-chip.expired{background:#fdf0ee;color:#a63c31}
+.backup-file-input{display:none}
+.user-search-btn{background:#125d69;color:#ffffff;font-weight:600}
+.user-search-btn:hover:not(:disabled){background:#0d4953}
 .user-hero{max-width:740px;margin-bottom:22px}
 .user-hero p#user-subtitle{color:#586f80;font-size:.98rem;margin:0;line-height:1.55}
 .landing-shell{display:grid;gap:24px;margin-top:6px}
@@ -227,7 +260,7 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
 .price-badge.below-avg{background:#dff4ef;color:#065d54;border:1px solid #a7dfd3}
 .best-day-banner{margin:0 0 16px;padding:12px 16px;background:linear-gradient(90deg,#eaf8f4 0%,#f5fbf9 100%);border:1px solid #bee5db;border-left:4px solid #087d73;border-radius:10px;color:#0c4d46;font-size:.9rem;font-weight:600;line-height:1.5}
 .best-day-banner[hidden]{display:none}
-@media(max-width:700px){.route-meta{grid-template-columns:1fr}.route-tab{max-width:none}}
+@media(max-width:700px){.route-meta,.trip-extra-row{grid-template-columns:1fr}.route-tab{max-width:none}}
 @media(max-width:640px){
   header{height:58px}
   .header-inner{padding:0 14px}
@@ -306,3 +339,63 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
   .price-badge{margin-left:6px}
 }
 @media(max-width:350px){.metrics,.metrics--user{grid-template-columns:1fr}.control-actions{grid-template-columns:1fr}}
+
+/* Dark Mode */
+[data-theme="dark"]{color:#e3eff4;background:#0b1922}
+[data-theme="dark"] header{background:#10222e;border-bottom-color:#1e3847}
+[data-theme="dark"] .brand{color:#edf7fb}
+[data-theme="dark"] .tag{border-color:#2a4859;color:#9fc0cf;background:#132a37}
+[data-theme="dark"] .header-link,[data-theme="dark"] .plain{background:#173140;color:#cce3ec}
+[data-theme="dark"] .header-link:hover,[data-theme="dark"] .plain:hover{background:#1f4052}
+[data-theme="dark"] .install-btn{background:#113d3a;color:#7df0dc;border-color:#1f6660}
+[data-theme="dark"] h1,[data-theme="dark"] h2,[data-theme="dark"] h3,[data-theme="dark"] .landing-copy h1,[data-theme="dark"] .feature-card h3,[data-theme="dark"] .landing-steps strong,[data-theme="dark"] .admin-user-row strong,[data-theme="dark"] .route-tab strong,[data-theme="dark"] .selected-airport-heading strong,[data-theme="dark"] .date-month-title,[data-theme="dark"] .page-indicator{color:#edf7fb}
+[data-theme="dark"] .eyebrow,[data-theme="dark"] #refresh-status,[data-theme="dark"] .legend-main{color:#35d6c2!important}
+[data-theme="dark"] #route,[data-theme="dark"] .hint,[data-theme="dark"] .landing-lead,[data-theme="dark"] .feature-card p,[data-theme="dark"] .landing-steps span,[data-theme="dark"] .landing-meta,[data-theme="dark"] article span,[data-theme="dark"] article small,[data-theme="dark"] .field-caption,[data-theme="dark"] label,[data-theme="dark"] .date-field,[data-theme="dark"] .board-note,[data-theme="dark"] .admin-user-meta,[data-theme="dark"] .selected-airport-description,[data-theme="dark"] footer{color:#9ab6c5}
+[data-theme="dark"] .workspace,[data-theme="dark"] article,[data-theme="dark"] .landing-hero,[data-theme="dark"] .feature-card,[data-theme="dark"] .route-tab,[data-theme="dark"] .selected-airport-card,[data-theme="dark"] .admin-user-row,[data-theme="dark"] .date-popover,[data-theme="dark"] .airport-suggestions{background:#112430;border-color:#203a49}
+[data-theme="dark"] .trip-selected-board,[data-theme="dark"] .routes-bar,[data-theme="dark"] .history-filters,[data-theme="dark"] .control-feedback,[data-theme="dark"] .digest-wrap,[data-theme="dark"] .admin-users-card,[data-theme="dark"] .board-note,[data-theme="dark"] .view-tabs,[data-theme="dark"] .chart-mode-tabs{background:#0e1e29;border-color:#1f3847}
+[data-theme="dark"] .trip-selected-pane+.trip-selected-pane,[data-theme="dark"] .board-note,[data-theme="dark"] .history-toolbar,[data-theme="dark"] .pagination-bar,[data-theme="dark"] .advanced-options,[data-theme="dark"] .route-meta,[data-theme="dark"] .landing-steps,[data-theme="dark"] .date-popover-footer,[data-theme="dark"] .login-tip{border-color:#1f3847}
+[data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] .date-trigger,[data-theme="dark"] .dedupe-toggle{background:#0c1a24;border-color:#264556;color:#e5f2f7}
+[data-theme="dark"] .date-trigger-value.is-placeholder{color:#6f8f9f}
+[data-theme="dark"] .date-trigger-icon{color:#8eb0c0}
+[data-theme="dark"] .date-step-btn,[data-theme="dark"] .date-preset-btn,[data-theme="dark"] .weekday-pill,[data-theme="dark"] .selected-airport-members span{background:#152c3a;border-color:#264455;color:#cde3ec}
+[data-theme="dark"] .date-step-btn strong{color:#eef7fb}
+[data-theme="dark"] .date-step-btn.is-current{background:#103a38;border-color:#22b8a6}
+[data-theme="dark"] .date-step-btn.is-current strong{color:#7af0de}
+[data-theme="dark"] .date-day{color:#d8ebf2}
+[data-theme="dark"] .date-day:hover:not(:disabled){background:#1b3847}
+[data-theme="dark"] .date-day:disabled{color:#496473}
+[data-theme="dark"] .date-day.is-in-range{background:#124542;color:#aaf6e8;border-color:#25a998}
+[data-theme="dark"] .date-day.is-preview-range{background:#103536;color:#8be4d6;border-color:#238b7f}
+[data-theme="dark"] .date-range-summary{background:#113d3a;border-color:#217068;color:#8bf3e2}
+[data-theme="dark"] .weekday-pill.is-checked{background:#0e8c7f;border-color:#0e8c7f;color:#ffffff}
+[data-theme="dark"] .route-tab[aria-selected=true]{background:#103838;border-color:#20b2a1}
+[data-theme="dark"] .view-tab,[data-theme="dark"] .chart-mode-btn{color:#9ab8c8}
+[data-theme="dark"] .view-tab[aria-selected=true],[data-theme="dark"] .chart-mode-btn[aria-pressed=true]{background:#173242;color:#eff8fc}
+[data-theme="dark"] .airport-suggestions button{background:#112430;color:#e3eff4;border-bottom-color:#1e3645}
+[data-theme="dark"] .airport-suggestions button:hover,[data-theme="dark"] .airport-suggestions button[aria-selected=true]{background:#163943}
+[data-theme="dark"] th{background:#0d1d27;color:#8fb0c0}
+[data-theme="dark"] td{border-bottom-color:#1c3341;color:#dcebf1}
+[data-theme="dark"] td:nth-child(5){color:#38dec9}
+[data-theme="dark"] td a,[data-theme="dark"] .login-back{color:#6fd4f0}
+[data-theme="dark"] tr.offer-target{background:#0f3130}
+[data-theme="dark"] tr.offer-target td:nth-child(5){color:#66f2df}
+[data-theme="dark"] tr.offer-above td:nth-child(5){color:#9bb5c4}
+[data-theme="dark"] .price-badge.above-target{background:#1a3140;color:#9eb8c7}
+[data-theme="dark"] .price-badge.record-low{background:#3a2d0b;color:#ffd87a;border-color:#695012}
+[data-theme="dark"] .price-badge.below-avg{background:#113b37;color:#7cf0dc;border-color:#1f6a62}
+[data-theme="dark"] .best-day-banner,[data-theme="dark"] .tg-link-banner{background:#103635;border-color:#1f635d;color:#a8f5e8}
+[data-theme="dark"] #notice:not(:empty),[data-theme="dark"] .connect-note{background:#122e3d;border-color:#234c60;color:#b7dbe8}
+[data-theme="dark"] #notice.notice-warn:not(:empty){background:#3a2b10;border-color:#694d18;color:#ffd992}
+[data-theme="dark"] .copy-offer-btn{background:#173445;color:#9cd8ee}
+[data-theme="dark"] .copy-offer-btn:hover{background:#1f4459}
+[data-theme="dark"] .copy-offer-btn.copied{background:#0c8579;color:#ffffff}
+[data-theme="dark"] .danger-outline{background:#381c1d;border-color:#6b3134;color:#f7a7a2}
+[data-theme="dark"] .landing-pill{background:#113b37;border-color:#1f6a62;color:#79f0dc}
+[data-theme="dark"] .feature-icon{background:#113b37;border-color:#1f6a62}
+[data-theme="dark"] #control-notice,[data-theme="dark"] #user-notice,[data-theme="dark"] .digest-toggle,[data-theme="dark"] .quiet-toggle,[data-theme="dark"] .route-toggle{color:#e1f0f5}
+[data-theme="dark"] .status-chip.active{background:#113d3a;color:#7cf0dc}
+[data-theme="dark"] .status-chip.paused{background:#1c313f;color:#9cb7c6}
+[data-theme="dark"] .status-chip.expired{background:#3c1d1f;color:#f7a39d}
+[data-theme="dark"] .chart svg line{stroke:#223e4d}
+[data-theme="dark"] .chart svg text{fill:#9db8c7}
+@media(max-width:640px){[data-theme="dark"] tbody tr{background:#112430;border-color:#203a49}[data-theme="dark"] tbody tr.offer-target{background:#0f3130;border-color:#1e635d}[data-theme="dark"] tbody td{border-bottom-color:#1c3341}[data-theme="dark"] tbody td:first-child{color:#edf7fb}[data-theme="dark"] tbody td:last-child a{background:#173445;color:#9cd8ee}}

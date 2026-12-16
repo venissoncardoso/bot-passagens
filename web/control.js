@@ -9,6 +9,12 @@ const stopMonitorButton = document.getElementById('stop-monitor');
 const resetUsageButton = document.getElementById('reset-usage');
 const clearHistoryButton = document.getElementById('clear-history');
 const testTelegramButton = document.getElementById('test-telegram');
+const pruneExpiredButton = document.getElementById('prune-expired');
+const downloadBackupButton = document.getElementById('download-backup');
+const restoreBackupButton = document.getElementById('restore-backup-btn');
+const restoreBackupFile = document.getElementById('restore-backup-file');
+const adminUsersList = document.getElementById('admin-users-list');
+const adminWeekdaysBox = document.getElementById('admin-weekdays');
 const routesBar = document.getElementById('routes-bar');
 const routeMeta = document.getElementById('route-meta');
 const routeTabs = document.getElementById('route-tabs');
@@ -73,12 +79,39 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
   }
 }));
 pickerReady.catch(() => { controlNotice.textContent='Falha ao carregar o catálogo de aeroportos. Recarregue a página.'; disableAll(); });
-const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','departureTimeStart','departureTimeEnd','telegramChatId'];
+const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','maxDurationHours','departureTimeStart','departureTimeEnd','telegramChatId'];
 const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
 const endDateLabel = document.getElementById('end-date-label');
 const quietHoursFields = document.getElementById('quiet-hours-fields');
+function readAdminWeekdays() {
+  if (!adminWeekdaysBox) return [];
+  return [...adminWeekdaysBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => Number(el.value)).sort((a, b) => a - b);
+}
+function fillAdminWeekdays(list = []) {
+  if (!adminWeekdaysBox) return;
+  const set = new Set((Array.isArray(list) ? list : []).map(Number));
+  adminWeekdaysBox.querySelectorAll('.weekday-pill').forEach(pill => {
+    const cb = pill.querySelector('input');
+    const checked = set.has(Number(cb.value));
+    cb.checked = checked;
+    pill.classList.toggle('is-checked', checked);
+  });
+}
+adminWeekdaysBox?.addEventListener('change', event => {
+  const pill = event.target?.closest?.('.weekday-pill');
+  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+});
+function syncAdminDigestUi() {
+  const on = Boolean(field('dailyDigestEnabled')?.checked);
+  const timeInput = field('dailyDigestTime');
+  if (timeInput) {
+    timeInput.hidden = !on;
+    if (on && !timeInput.value) timeInput.value = '19:00';
+  }
+}
+field('dailyDigestEnabled')?.addEventListener('change', syncAdminDigestUi);
 const datePicker = dateRangePicker({
   container: document.getElementById('trip-dates-wrap'),
   startInput: field('startDate'),
@@ -125,7 +158,7 @@ field('tripType')?.addEventListener('change', () => {
 });
 function disableAll() {
   controlsLocked = true;
-  for (const button of [saveButton, searchButton, startMonitorButton, stopMonitorButton, resetUsageButton, clearHistoryButton, testTelegramButton, addRouteButton, removeRouteButton]) if (button) button.disabled = true;
+  for (const button of [saveButton, searchButton, startMonitorButton, stopMonitorButton, resetUsageButton, clearHistoryButton, testTelegramButton, pruneExpiredButton, restoreBackupButton, addRouteButton, removeRouteButton]) if (button) button.disabled = true;
 }
 function updateCostEstimate() {
   const active = routesDraft.filter(r => r.enabled !== false);
@@ -181,7 +214,32 @@ function renderRouteTabs() {
   });
   if (addRouteButton) addRouteButton.disabled = demoDisabled || controlsLocked || routesDraft.length >= 10;
   if (removeRouteButton) removeRouteButton.disabled = demoDisabled || controlsLocked || routesDraft.length <= 1;
+  renderAdminUsersOverview();
   updateCostEstimate();
+}
+function renderAdminUsersOverview() {
+  if (!adminUsersList) return;
+  adminUsersList.replaceChildren();
+  const todayStr = new Date().toLocaleDateString('sv-SE');
+  routesDraft.forEach((r, index) => {
+    const row = document.createElement('div');
+    row.className = 'admin-user-row';
+    const left = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = r.customName?.trim() || autoTripTitle(r, index);
+    const owner = document.createElement('span');
+    owner.className = 'admin-user-meta';
+    const who = r.telegramChatId ? `Usuário …${String(r.telegramChatId).slice(-4)}` : 'Admin (padrão)';
+    const pairs = (r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0);
+    owner.textContent = `${who} · ${pairs} ${pairs === 1 ? 'par' : 'pares'} de aeroportos${r.endDate ? ' · até ' + r.endDate.split('-').reverse().join('/') : ''}`;
+    left.append(title, owner);
+    const chip = document.createElement('span');
+    const isExpired = Boolean(r.endDate && r.endDate < todayStr);
+    chip.className = 'status-chip ' + (isExpired ? 'expired' : (r.enabled === false ? 'paused' : 'active'));
+    chip.textContent = isExpired ? 'Expirada' : (r.enabled === false ? 'Pausada' : 'Ativa');
+    row.append(left, chip);
+    adminUsersList.append(row);
+  });
 }
 async function loadRouteIntoForm(route) {
   (await pickerReady).fill(route);
@@ -191,7 +249,11 @@ async function loadRouteIntoForm(route) {
   }
   field('routeName').value = route.customName ?? '';
   field('routeEnabled').checked = route.enabled !== false;
-  for (const name of routeFields) field(name).value = route[name] ?? '';
+  for (const name of routeFields) if (field(name)) field(name).value = route[name] ?? '';
+  fillAdminWeekdays(route.departureWeekdays ?? []);
+  if (field('dailyDigestEnabled')) field('dailyDigestEnabled').checked = Boolean(route.dailyDigestEnabled);
+  if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
+  syncAdminDigestUi();
   field('tripType').value = route.tripType ?? 'one_way';
   syncTripType();
   field('adults').value = route.adults ?? 1;
@@ -227,6 +289,10 @@ async function captureActiveRoute(strict = true) {
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
     maxStops: field('maxStops').value === '' ? null : Number(field('maxStops').value),
+    maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
+    departureWeekdays: readAdminWeekdays(),
+    dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
+    dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
     departureTimeStart: field('departureTimeStart').value || null,
     departureTimeEnd: field('departureTimeEnd').value || null,
     airlines: [],
@@ -260,6 +326,8 @@ function syncControls(result) {
   searchButton.disabled = controlsLocked;
   if (resetUsageButton) resetUsageButton.disabled = controlsLocked;
   if (clearHistoryButton) clearHistoryButton.disabled = controlsLocked;
+  if (pruneExpiredButton) pruneExpiredButton.disabled = controlsLocked;
+  if (restoreBackupButton) restoreBackupButton.disabled = controlsLocked;
   if (testTelegramButton) testTelegramButton.disabled = demoDisabled || jobRunning;
   if (addRouteButton) addRouteButton.disabled = controlsLocked || routesDraft.length >= 10;
   if (removeRouteButton) removeRouteButton.disabled = controlsLocked || routesDraft.length <= 1;
@@ -426,6 +494,10 @@ addRouteButton?.addEventListener('click', async () => {
     adults: 1,
     maxPrice: null,
     maxStops: null,
+    maxDurationHours: null,
+    departureWeekdays: [],
+    dailyDigestEnabled: false,
+    dailyDigestTime: '19:00',
     departureTimeStart: null,
     departureTimeEnd: null,
     airlines: [],
@@ -547,6 +619,39 @@ clearHistoryButton?.addEventListener('click', async () => {
     await getControl();
     document.getElementById('refresh').click();
     controlNotice.textContent = 'Histórico de cotações limpo. Suas configurações e o contador local foram mantidos.';
+  } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
+});
+pruneExpiredButton?.addEventListener('click', async () => {
+  if (!confirm('Remover todas as viagens cuja data final já passou?')) return;
+  disableAll();
+  try {
+    const res = await mutate('/api/admin/prune-expired', {});
+    await getControl(true);
+    document.getElementById('refresh').click();
+    controlNotice.textContent = res.removed > 0
+      ? `✓ ${res.removed} ${res.removed === 1 ? 'viagem expirada removida' : 'viagens expiradas removidas'}.`
+      : 'Nenhuma viagem expirada encontrada.';
+  } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
+});
+downloadBackupButton?.addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = '/api/admin/backup';
+  a.download = `radar-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+});
+restoreBackupButton?.addEventListener('click', () => restoreBackupFile?.click());
+restoreBackupFile?.addEventListener('change', async () => {
+  const file = restoreBackupFile.files?.[0];
+  restoreBackupFile.value = '';
+  if (!file) return;
+  if (!confirm(`Restaurar o backup "${file.name}"? Isso substituirá as viagens e o histórico atuais.`)) return;
+  disableAll();
+  try {
+    const parsed = JSON.parse(await file.text());
+    const res = await mutate('/api/admin/restore', parsed);
+    await getControl(true);
+    document.getElementById('refresh').click();
+    controlNotice.textContent = `✓ Backup restaurado com sucesso (${res.routes} viagens e ${res.restoredHistory} cotações).`;
   } catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
 });
 resetUsageButton?.addEventListener('click', async () => {

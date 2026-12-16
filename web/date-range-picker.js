@@ -42,6 +42,37 @@ export function todayIso(now = new Date()) {
   return toIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
+export function shiftIsoDate(iso, days) {
+  const p = parseIsoDate(iso);
+  if (!p) return '';
+  const dt = new Date(p.year, p.month, p.day + days);
+  return toIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+export function computePresetRange(preset, { startDate = '', isRoundTrip = false, now = new Date() } = {}) {
+  const today = todayIso(now);
+  const tomorrow = shiftIsoDate(today, 1);
+  if (preset === 'weekend') {
+    const base = parseIsoDate(tomorrow);
+    const dt = new Date(base.year, base.month, base.day);
+    const daysToFri = (5 - dt.getDay() + 7) % 7;
+    const fri = shiftIsoDate(tomorrow, daysToFri);
+    return { startDate: fri, endDate: shiftIsoDate(fri, 2) };
+  }
+  if (preset === 'plus7' || preset === 'plus15') {
+    const span = preset === 'plus7' ? 7 : 15;
+    const anchor = startDate && startDate >= today ? startDate : tomorrow;
+    return { startDate: anchor, endDate: shiftIsoDate(anchor, span) };
+  }
+  if (preset === 'nextMonth') {
+    const firstNext = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const start = toIsoDate(firstNext.getFullYear(), firstNext.getMonth(), 1);
+    const endDay = isRoundTrip ? 15 : new Date(firstNext.getFullYear(), firstNext.getMonth() + 1, 0).getDate();
+    return { startDate: start, endDate: toIsoDate(firstNext.getFullYear(), firstNext.getMonth(), endDay) };
+  }
+  return null;
+}
+
 export function applyDatePick({ startDate = '', endDate = '', activeField = 'start', pickedInSession = new Set() }, iso) {
   const picked = new Set(pickedInSession);
   if (activeField === 'start') {
@@ -261,6 +292,29 @@ export function dateRangePicker({
       steps.append(stepBtn);
     }
 
+    const presets = document.createElement('div');
+    presets.className = 'date-popover-presets';
+    for (const [id, text] of [['weekend', 'Fim de semana'], ['plus7', '+7 dias'], ['plus15', '+15 dias'], ['nextMonth', 'Próximo mês']]) {
+      const pBtn = document.createElement('button');
+      pBtn.type = 'button';
+      pBtn.className = 'date-preset-btn';
+      pBtn.textContent = text;
+      pBtn.addEventListener('click', () => {
+        const next = computePresetRange(id, { startDate: startInput.value, isRoundTrip: Boolean(labels.isRoundTrip) });
+        if (!next) return;
+        startInput.value = next.startDate;
+        endInput.value = next.endDate;
+        activeField = 'end';
+        pickedInSession = new Set(['start', 'end']);
+        hoverIso = '';
+        onChange?.({ startDate: next.startDate, endDate: next.endDate });
+        setViewToIso(next.startDate);
+        render();
+        updateTriggers();
+      });
+      presets.append(pBtn);
+    }
+
     const nav = document.createElement('div');
     nav.className = 'date-popover-nav';
     const prevBtn = document.createElement('button');
@@ -348,7 +402,7 @@ export function dateRangePicker({
     actions.append(closeBtn, okBtn);
     foot.append(guide, actions);
 
-    popover.append(steps, nav, weekdaysRow, grid, foot);
+    popover.append(steps, presets, nav, weekdaysRow, grid, foot);
   }
 
   startTrigger.addEventListener('click', () => openFor('start'));
