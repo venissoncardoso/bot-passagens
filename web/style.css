@@ -51,16 +51,32 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .date-nav-btn{width:36px;height:36px;padding:0;font-size:1.25rem;line-height:1;display:grid;place-items:center}
 .date-month-title{font-size:.96rem;color:#15394c}
 .date-weekdays{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:.75rem;font-weight:600;color:#6b8394}
-.date-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
-.date-day{height:38px;padding:0;border-radius:8px;background:transparent;color:#183a4d;font-size:.88rem;font-weight:500;display:grid;place-items:center}
-.date-day:hover:not(:disabled){background:#eaf4f6}
+.date-grid{display:grid;grid-template-columns:repeat(7,1fr);row-gap:5px;column-gap:0}
+.date-day{position:relative;height:38px;padding:0;border-radius:10px;background:transparent;color:#183a4d;font-size:.88rem;font-weight:500;display:grid;place-items:center;transition:background .12s,color .12s}
+.date-day:hover:not(:disabled){background:#e6f3f6}
 .date-day:disabled{color:#b7c6d0;opacity:.55;cursor:not-allowed}
 .date-day.is-today{box-shadow:inset 0 0 0 1.5px #087d73}
-.date-day.is-in-range{background:#e3f5f0;color:#095b53;border-radius:4px}
-.date-day.is-start,.date-day.is-end{background:#087d73;color:#ffffff;font-weight:700}
-.date-popover-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid #eaf0f3}
+.date-day.is-in-range{background:#c2ece2;color:#054c45;font-weight:600;border-radius:0;border-top:1.5px solid #5bc4b3;border-bottom:1.5px solid #5bc4b3}
+.date-day.is-in-range:hover:not(:disabled){background:#ace5d8}
+.date-day.is-in-range:nth-child(7n+1){border-top-left-radius:10px;border-bottom-left-radius:10px;border-left:1.5px solid #5bc4b3}
+.date-day.is-in-range:nth-child(7n){border-top-right-radius:10px;border-bottom-right-radius:10px;border-right:1.5px solid #5bc4b3}
+.date-day.is-preview-range{background:#e2f6f1;color:#0b6158;border-radius:0;border-top:1.5px dashed #7ccfc2;border-bottom:1.5px dashed #7ccfc2}
+.date-day.is-preview-range:nth-child(7n+1){border-top-left-radius:10px;border-bottom-left-radius:10px}
+.date-day.is-preview-range:nth-child(7n){border-top-right-radius:10px;border-bottom-right-radius:10px}
+.date-day.is-preview-end,.date-day.is-preview-start{background:#bfece1;color:#054c45;font-weight:700;box-shadow:inset 0 0 0 1.5px #087d73}
+.date-day.is-start,.date-day.is-end{background:#087d73;color:#ffffff;font-weight:700;box-shadow:0 2px 6px #087d7340;z-index:1}
+.date-day.is-start:hover:not(:disabled),.date-day.is-end:hover:not(:disabled){background:#06685f}
+.date-day.is-range-start{border-top-right-radius:0;border-bottom-right-radius:0}
+.date-day.is-range-end{border-top-left-radius:0;border-bottom-left-radius:0}
+.date-day.is-start.is-end{border-radius:10px}
+.date-popover-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px solid #e3edf2}
 .date-popover-footer .hint{margin:0;font-size:.8rem}
+.date-range-summary{display:inline-flex;align-items:center;font-size:.82rem;font-weight:700;color:#065d54;background:#dff4ef;border:1px solid #a7dfd3;border-radius:999px;padding:4px 10px}
+.date-popover-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
 .date-close-btn{padding:7px 12px;font-size:.82rem}
+.date-ok-btn{padding:7px 16px;font-size:.84rem;font-weight:700;background:#087d73;color:#ffffff}
+.date-ok-btn:hover:not(:disabled){background:#06685f}
+.date-ok-btn:disabled{background:#b8cbd4;color:#ffffff;cursor:not-allowed;opacity:.75}
 .trip-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:20px}
 .advanced-options{border-top:1px solid #e2ebef;padding:18px 0 0}
 .advanced-options summary{cursor:pointer;font-size:.95rem;font-weight:600;color:#36566a}

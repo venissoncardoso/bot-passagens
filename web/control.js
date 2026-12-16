@@ -87,7 +87,8 @@ const datePicker = dateRangePicker({
   endTrigger: document.getElementById('end-date-trigger'),
   getLabels: () => ({
     start: startDateLabel?.textContent || 'Partida a partir de',
-    end: endDateLabel?.textContent || 'Partida até'
+    end: endDateLabel?.textContent || 'Partida até',
+    isRoundTrip: field('tripType')?.value === 'round_trip'
   }),
   onChange: ({ startDate, endDate }) => {
     if (routesDraft[activeRouteIndex]) {

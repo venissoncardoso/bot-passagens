@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDatePick, formatBrDate, monthMatrix, parseIsoDate } from '../web/date-range-picker.js';
+import { applyDatePick, diffDaysIso, formatBrDate, formatShortBrDate, monthMatrix, parseIsoDate } from '../web/date-range-picker.js';
 
-test('formata e valida datas ISO para exibição em pt-BR', () => {
+test('formata e valida datas ISO para exibição em pt-BR e calcula diferença em dias', () => {
   assert.equal(formatBrDate('2027-01-05'), '05/01/2027');
+  assert.equal(formatShortBrDate('2027-01-05'), '05/01');
   assert.equal(formatBrDate('2028-02-29'), '29/02/2028');
   assert.equal(parseIsoDate('2027-02-29'), null);
   assert.equal(formatBrDate('invalida'), '');
+  assert.equal(diffDaysIso('2027-01-10', '2027-01-20'), 10);
+  assert.equal(diffDaysIso('2027-01-10', '2027-01-10'), 0);
 });
 
 test('gera matriz mensal alinhada em semanas de 7 dias', () => {
@@ -20,7 +23,7 @@ test('gera matriz mensal alinhada em semanas de 7 dias', () => {
   assert.equal(jan2027.indexOf('2027-01-01'), 5);
 });
 
-test('selecionar ida avança automaticamente para a volta e fecha após escolher a volta', () => {
+test('selecionar ida avança automaticamente para a volta e mantém calendário aberto até clicar OK', () => {
   const afterStart = applyDatePick(
     { startDate: '', endDate: '', activeField: 'start', pickedInSession: new Set() },
     '2027-01-10'
@@ -33,7 +36,13 @@ test('selecionar ida avança automaticamente para a volta e fecha após escolher
   const afterEnd = applyDatePick(afterStart, '2027-01-20');
   assert.equal(afterEnd.startDate, '2027-01-10');
   assert.equal(afterEnd.endDate, '2027-01-20');
-  assert.equal(afterEnd.open, false);
+  assert.equal(afterEnd.open, true);
+
+  // Ajustar a volta antes de clicar OK atualiza o intervalo mantendo aberto
+  const adjustedEnd = applyDatePick(afterEnd, '2027-01-24');
+  assert.equal(adjustedEnd.startDate, '2027-01-10');
+  assert.equal(adjustedEnd.endDate, '2027-01-24');
+  assert.equal(adjustedEnd.open, true);
 });
 
 test('selecionar ida posterior à volta existente limpa a volta e abre seleção da volta', () => {
@@ -47,7 +56,7 @@ test('selecionar ida posterior à volta existente limpa a volta e abre seleção
   assert.equal(res.open, true);
 });
 
-test('selecionar volta primeiro quando ida está vazia avança para ida e fecha sem loop', () => {
+test('selecionar volta primeiro quando ida está vazia avança para ida e mantém aberto para confirmação no OK', () => {
   const afterEnd = applyDatePick(
     { startDate: '', endDate: '', activeField: 'end', pickedInSession: new Set() },
     '2027-01-25'
@@ -60,7 +69,7 @@ test('selecionar volta primeiro quando ida está vazia avança para ida e fecha 
   const afterStart = applyDatePick(afterEnd, '2027-01-18');
   assert.equal(afterStart.startDate, '2027-01-18');
   assert.equal(afterStart.endDate, '2027-01-25');
-  assert.equal(afterStart.open, false);
+  assert.equal(afterStart.open, true);
 });
 
 test('clicar data anterior à ida durante seleção da volta reinicia a ida mantendo volta aberta', () => {
@@ -74,7 +83,7 @@ test('clicar data anterior à ida durante seleção da volta reinicia a ida mant
   assert.equal(res.open, true);
 });
 
-test('permite selecionar o mesmo dia para ida e volta (busca de data única)', () => {
+test('permite selecionar o mesmo dia para ida e volta (busca de data única) aguardando OK', () => {
   const afterStart = applyDatePick(
     { startDate: '', endDate: '', activeField: 'start', pickedInSession: new Set() },
     '2027-01-10'
@@ -82,5 +91,5 @@ test('permite selecionar o mesmo dia para ida e volta (busca de data única)', (
   const afterSameDay = applyDatePick(afterStart, '2027-01-10');
   assert.equal(afterSameDay.startDate, '2027-01-10');
   assert.equal(afterSameDay.endDate, '2027-01-10');
-  assert.equal(afterSameDay.open, false);
+  assert.equal(afterSameDay.open, true);
 });
