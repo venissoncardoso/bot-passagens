@@ -143,8 +143,13 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .header-btn{padding:7px 12px;font-size:.82rem;font-weight:600}
 .install-btn{background:#eaf7f4;color:#06685f;border:1px solid #b8e3d9}
 .install-btn:hover{background:#dcf2ec}
-.theme-switch{display:inline-flex;align-items:center;gap:9px;height:36px;padding:0 10px 0 12px;border-radius:999px;background:#edf3f6;border:1px solid #d3e1e8;color:#27485c;font-size:.8rem;font-weight:600;flex-shrink:0;transition:background .15s,border-color .15s}
+.theme-switch{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 10px 0 11px;border-radius:999px;background:#edf3f6;border:1px solid #d3e1e8;color:#27485c;font-size:.8rem;font-weight:600;flex-shrink:0;transition:background .15s,border-color .15s}
 .theme-switch:hover{background:#e2ecf1}
+.theme-icon{flex-shrink:0}
+.theme-icon-sun{color:#d97706}
+.theme-icon-moon{display:none;color:#7ce8da}
+.theme-switch[aria-checked="true"] .theme-icon-sun{display:none}
+.theme-switch[aria-checked="true"] .theme-icon-moon{display:block}
 .theme-switch-label{white-space:nowrap}
 .theme-switch-track{position:relative;width:36px;height:20px;border-radius:999px;background:#bccdd7;transition:background .18s;flex-shrink:0}
 .theme-switch-thumb{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#ffffff;box-shadow:0 1px 4px #0e243038;transition:transform .18s}
