@@ -172,6 +172,10 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .cell-primary{display:block;font-weight:600;color:#17384b}
 .cell-sub{display:block;font-size:.78rem;color:#627c8d;margin-top:2px}
 .cell-direct{color:#087d73;font-weight:700}
+.cell-leg-head{display:block;font-weight:600;color:#17384b}
+.cell-leg-head.cell-direct{color:#087d73;font-weight:700}
+.cell-layover{display:block;font-size:.76rem;color:#5c7686;margin-top:2px;line-height:1.35}
+.cell-return-leg{margin-top:6px;padding-top:5px;border-top:1px dashed #d8e5ec}
 .cell-price-main{font-weight:800;font-size:.96rem}
 .admin-users-card{margin-top:18px;padding:16px 18px;background:#f6fafb;border:1px solid #dfeaee;border-radius:12px;display:grid;gap:12px}
 .admin-users-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -452,6 +456,10 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
 [data-theme="dark"] .cell-primary{color:#edf7fb}
 [data-theme="dark"] .cell-sub{color:#8eadbe}
 [data-theme="dark"] .cell-direct{color:#4ae3cf}
+[data-theme="dark"] .cell-leg-head{color:#e1f1f8}
+[data-theme="dark"] .cell-leg-head.cell-direct{color:#4ae3cf}
+[data-theme="dark"] .cell-layover{color:#9ab6c6}
+[data-theme="dark"] .cell-return-leg{border-top-color:#264152}
 [data-theme="dark"] .danger-outline{background:#381c1d;border-color:#6b3134;color:#f7a7a2}
 [data-theme="dark"] .landing-pill{background:#113b37;border-color:#1f6a62;color:#79f0dc}
 [data-theme="dark"] .feature-step{background:#113b37;border-color:#1f6a62;color:#79f0dc}

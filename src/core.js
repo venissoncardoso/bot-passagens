@@ -333,17 +333,113 @@ export function flightLink(offer, adults = offer.adults ?? 1) {
   return url.href;
 }
 
+function diffLocalMinutes(startTime, endTime) {
+  if (typeof startTime !== 'string' || typeof endTime !== 'string') return null;
+  const a = Date.parse(startTime.replace(' ', 'T') + ':00Z');
+  const b = Date.parse(endTime.replace(' ', 'T') + ':00Z');
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return null;
+  return Math.round((b - a) / 60000);
+}
+
+function extractLayovers(segments, rawLayovers) {
+  if (!Array.isArray(segments) || segments.length < 2) return [];
+  const out = [];
+  for (let i = 0; i < segments.length - 1; i++) {
+    const prev = segments[i], next = segments[i + 1];
+    const raw = Array.isArray(rawLayovers) ? rawLayovers[i] : null;
+    const rawId = typeof raw?.id === 'string' ? raw.id.trim().toUpperCase() : '';
+    const airport = /^[A-Z]{3}$/.test(rawId) ? rawId : prev.arrival_airport.id;
+    const toAirport = next.departure_airport.id !== prev.arrival_airport.id ? next.departure_airport.id : null;
+    const durationMinutes = Number.isInteger(raw?.duration) && raw.duration > 0
+      ? raw.duration
+      : diffLocalMinutes(prev.arrival_airport.time, next.departure_airport.time);
+    const overnight = Boolean(raw?.overnight) || next.departure_airport.time.slice(0, 10) > prev.arrival_airport.time.slice(0, 10);
+    const sameFlight = prev.flight_number.trim().toUpperCase() === next.flight_number.trim().toUpperCase() && !toAirport;
+    out.push({
+      airport,
+      ...(toAirport ? { toAirport } : {}),
+      ...(Number.isInteger(durationMinutes) && durationMinutes > 0 ? { durationMinutes } : {}),
+      kind: sameFlight ? 'escala' : 'conexao',
+      ...(overnight ? { overnight: true } : {})
+    });
+  }
+  return out;
+}
+
+export function sanitizeLayovers(list) {
+  if (!Array.isArray(list) || !list.length) return [];
+  const out = [];
+  for (const item of list.slice(0, 5)) {
+    if (!item || typeof item !== 'object') continue;
+    const airport = typeof item.airport === 'string' ? item.airport.trim().toUpperCase() : '';
+    if (!/^[A-Z]{3}$/.test(airport)) continue;
+    const toAirport = typeof item.toAirport === 'string' && /^[A-Z]{3}$/.test(item.toAirport.trim().toUpperCase()) ? item.toAirport.trim().toUpperCase() : null;
+    const durationMinutes = Number.isInteger(item.durationMinutes) && item.durationMinutes > 0 && item.durationMinutes <= 7200 ? item.durationMinutes : null;
+    const kind = item.kind === 'escala' ? 'escala' : 'conexao';
+    const overnight = item.overnight === true;
+    out.push({
+      airport,
+      ...(toAirport && toAirport !== airport ? { toAirport } : {}),
+      ...(durationMinutes ? { durationMinutes } : {}),
+      kind,
+      ...(overnight ? { overnight: true } : {})
+    });
+  }
+  return out;
+}
+
+export function sanitizeReturnLeg(leg) {
+  if (!leg || typeof leg !== 'object') return null;
+  if (!Number.isInteger(leg.stops) || leg.stops < 0 || leg.stops > 5) return null;
+  const departure = typeof leg.departure === 'string' && Number.isFinite(Date.parse(leg.departure)) ? leg.departure : null;
+  const arrival = typeof leg.arrival === 'string' && Number.isFinite(Date.parse(leg.arrival)) ? leg.arrival : null;
+  const durationMinutes = Number.isInteger(leg.durationMinutes) && leg.durationMinutes > 0 && leg.durationMinutes <= 7200 ? leg.durationMinutes : null;
+  const carrier = typeof leg.carrier === 'string' && leg.carrier.trim() ? leg.carrier.trim().slice(0, 80) : null;
+  const layovers = sanitizeLayovers(leg.layovers);
+  return {
+    ...(departure ? { departure } : {}),
+    ...(arrival ? { arrival } : {}),
+    stops: leg.stops,
+    ...(durationMinutes ? { durationMinutes } : {}),
+    ...(carrier ? { carrier } : {}),
+    ...(layovers.length ? { layovers } : {})
+  };
+}
+
+export function normalizeReturnLeg(offer) {
+  const segments = offer?.flights;
+  if (!Array.isArray(segments) || !segments.length) return null;
+  if (segments.some(s => !s.flight_number || !/^[A-Z]{3}$/.test(s.departure_airport?.id) || !/^[A-Z]{3}$/.test(s.arrival_airport?.id) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.departure_airport?.time) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.arrival_airport?.time))) return null;
+  const first = segments[0], last = segments.at(-1);
+  const layovers = extractLayovers(segments, offer.layovers);
+  const segDuration = segments.reduce((sum, s) => sum + (Number.isInteger(s.duration) && s.duration > 0 ? s.duration : 0), 0);
+  const layoverDuration = layovers.reduce((sum, l) => sum + (Number.isInteger(l.durationMinutes) ? l.durationMinutes : 0), 0);
+  const durationMinutes = Number.isInteger(offer.total_duration) && offer.total_duration > 0
+    ? offer.total_duration
+    : (segDuration > 0 ? segDuration + layoverDuration : null);
+  return {
+    departure: first.departure_airport.time.replace(' ', 'T'),
+    arrival: last.arrival_airport.time.replace(' ', 'T'),
+    stops: segments.length - 1,
+    carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '),
+    ...(durationMinutes ? { durationMinutes } : {}),
+    ...(layovers.length ? { layovers } : {})
+  };
+}
+
 export function normalize(offer) {
   const segments = offer.flights;
   const price = offer.price;
   if (!Array.isArray(segments) || !segments.length || typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return null;
   if (segments.some(s => !s.flight_number || !/^[A-Z]{3}$/.test(s.departure_airport?.id) || !/^[A-Z]{3}$/.test(s.arrival_airport?.id) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.departure_airport?.time) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.arrival_airport?.time))) return null;
   const first = segments[0], last = segments.at(-1);
+  const layovers = extractLayovers(segments, offer.layovers);
   const segDuration = segments.reduce((sum, s) => sum + (Number.isInteger(s.duration) && s.duration > 0 ? s.duration : 0), 0);
+  const layoverDuration = layovers.reduce((sum, l) => sum + (Number.isInteger(l.durationMinutes) ? l.durationMinutes : 0), 0);
   const durationMinutes = Number.isInteger(offer.total_duration) && offer.total_duration > 0
     ? offer.total_duration
-    : (segDuration > 0 ? segDuration : null);
-  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '), ...(durationMinutes ? { durationMinutes } : {}) };
+    : (segDuration > 0 ? segDuration + layoverDuration : null);
+  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '), ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}) };
 }
 
 export function shouldAlert(previous, price, minPriceDrop = 0) {
@@ -361,6 +457,33 @@ const brDateTime = iso => {
   const timePart = iso.length >= 16 ? iso.slice(11, 16) : '';
   return timePart ? `${datePart} ${timePart}` : datePart;
 };
+
+const fmtDur = mins => {
+  if (!Number.isInteger(mins) || mins <= 0) return '';
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${m}min`;
+};
+function formatLayoverItem(l) {
+  const place = l.toAirport ? `${l.airport}→${l.toAirport}` : l.airport;
+  const dur = fmtDur(l.durationMinutes);
+  const parts = [place, dur ? `(${dur})` : ''].filter(Boolean).join(' ');
+  return l.overnight ? `${parts} · pernoite` : parts;
+}
+function formatLayoverSummary(stops, layovers, durationMinutes) {
+  const dur = fmtDur(durationMinutes);
+  if (stops === 0) return dur ? `Voo direto · ${dur}` : 'Voo direto';
+  const list = Array.isArray(layovers) ? layovers : [];
+  const allEscala = list.length > 0 && list.every(l => l.kind === 'escala');
+  const allConexao = list.length > 0 && list.every(l => l.kind === 'conexao');
+  const word = allEscala
+    ? (stops === 1 ? 'escala' : 'escalas')
+    : allConexao
+      ? (stops === 1 ? 'conexão' : 'conexões')
+      : (stops === 1 ? 'parada' : 'paradas');
+  const head = dur ? `${stops} ${word} · ${dur}` : `${stops} ${word}`;
+  if (!list.length) return head;
+  return `${head} — ${list.map(formatLayoverItem).join(', ')}`;
+}
 
 export function message(o) {
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
@@ -386,12 +509,24 @@ export function message(o) {
   } else if (ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
     insightLine = `\n📉 ${ins.discountPct}% abaixo da média diária observada (${brMoney(ins.avgPrice)})`;
   }
-  const returnLine = roundTrip ? `\nVolta: ${brDate(o.returnDate)}` : '';
+  let returnLine = '';
+  if (roundTrip) {
+    const rl = o.returnLeg;
+    if (rl && Number.isInteger(rl.stops)) {
+      const retTime = rl.departure ? `${brDateTime(rl.departure)}${rl.arrival ? ' → ' + String(rl.arrival).slice(11, 16) : ''}` : brDate(o.returnDate);
+      returnLine = `\nVolta: ${retTime} | ${formatLayoverSummary(rl.stops, rl.layovers, rl.durationMinutes)}`;
+    } else {
+      returnLine = `\nVolta: ${brDate(o.returnDate)}`;
+    }
+  }
   const linkLabel = roundTrip
     ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
     : 'Consultar voos no Google Flights (mesma rota e data):';
   const durationPart = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0
     ? ` | Duração: ${Math.floor(o.durationMinutes / 60)}h${String(o.durationMinutes % 60).padStart(2, '0')}`
     : '';
-  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  const outboundLayovers = Array.isArray(o.layovers) && o.layovers.length
+    ? `\n${o.layovers.every(l => l.kind === 'escala') ? (o.layovers.length === 1 ? 'Escala na ida' : 'Escalas na ida') : (o.layovers.length === 1 ? 'Conexão na ida' : 'Conexões na ida')}: ${o.layovers.map(formatLayoverItem).join(', ')}`
+    : '';
+  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}${outboundLayovers}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

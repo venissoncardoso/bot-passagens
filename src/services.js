@@ -25,6 +25,17 @@ export function provider(env, beforeRequest = async () => {}) {
     if (data.best_flights !== undefined && !Array.isArray(data.best_flights) || data.other_flights !== undefined && !Array.isArray(data.other_flights)) throw new Error('Resposta SerpApi inválida.');
     return [...(data.best_flights ?? []), ...(data.other_flights ?? [])].map(offer => ({ ...offer, searchUrl: data.search_metadata.google_flights_url }));
   };
+  search.returnFlights = async (config, destination, date, returnDate, departureToken, origin = config.origin) => {
+    if (!departureToken || !returnDate) return [];
+    const params = { engine: 'google_flights', departure_id: origin, arrival_id: destination, outbound_date: date, return_date: returnDate, type: '1', departure_token: departureToken, adults: String(config.adults), currency: 'BRL', hl: 'pt-br', gl: 'br', api_key: env.SERPAPI_API_KEY };
+    const query = new URLSearchParams(params);
+    await beforeRequest();
+    const data = await request('https://serpapi.com/search.json?' + query);
+    if (data.error || data.search_metadata?.status !== 'Success') return [];
+    const best = Array.isArray(data.best_flights) ? data.best_flights : [];
+    const other = Array.isArray(data.other_flights) ? data.other_flights : [];
+    return [...best, ...other];
+  };
   search.calendar = async (config, destination, start, end, origin = config.origin) => {
     const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
     const params = { engine: 'google_flights_calendar', departure_id: origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY };

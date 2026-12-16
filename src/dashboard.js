@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
-import { resolveRoutes, resolveOrigins, sanitizeFlightUrl } from './core.js';
+import { resolveRoutes, resolveOrigins, sanitizeFlightUrl, sanitizeLayovers, sanitizeReturnLeg } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
@@ -34,7 +34,9 @@ export function publicOffer(o) {
   const routeName = typeof o.routeName === 'string' && o.routeName.trim() ? o.routeName.trim() : null;
   const durationMinutes = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0 ? o.durationMinutes : null;
   const searchUrl = sanitizeFlightUrl(o.searchUrl);
-  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, ...(durationMinutes ? { durationMinutes } : {}), ...(searchUrl ? { searchUrl } : {}), adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
+  const layovers = sanitizeLayovers(o.layovers);
+  const returnLeg = sanitizeReturnLeg(o.returnLeg);
+  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}), ...(returnLeg ? { returnLeg } : {}), ...(searchUrl ? { searchUrl } : {}), adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
 }
 export async function history(path) {
   const records = [];

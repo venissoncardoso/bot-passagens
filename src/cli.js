@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, addDays, diffDays, validate, normalize, message, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, filterSummary, resolveRoutes } from './core.js';
+import { dates, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -197,9 +197,43 @@ if (demo) {
         const searchOrigin = origin ?? route.origin;
         try {
           const offers = await search(route, destination, day, returnDate ?? null, searchOrigin);
+          const validOffers = [];
           for (const raw of offers) {
             const offer = normalize(raw);
             if (!offer || offer.origin !== searchOrigin || offer.destination !== destination || offer.departure.slice(0, 10) !== day || !isFutureDeparture(offer.departure, route.timezone)) continue;
+            validOffers.push({ raw, offer });
+          }
+          if (returnDate && !testAlert && typeof search.returnFlights === 'function' && validOffers.length) {
+            const matching = validOffers.filter(item => matchesFilters(item.offer, route));
+            const pool = (matching.length ? matching : validOffers)
+              .filter(item => typeof item.raw?.departure_token === 'string' && item.raw.departure_token.trim())
+              .sort((a, b) => a.offer.price - b.offer.price || a.offer.stops - b.offer.stops);
+            const seenTokens = new Set();
+            const topForReturn = [];
+            for (const item of pool) {
+              if (topForReturn.length >= 2) break;
+              if (seenTokens.has(item.raw.departure_token)) continue;
+              seenTokens.add(item.raw.departure_token);
+              topForReturn.push(item);
+            }
+            for (const item of topForReturn) {
+              if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
+              try {
+                const retRawList = await search.returnFlights(route, destination, day, returnDate, item.raw.departure_token, searchOrigin);
+                let bestRet = null;
+                for (const retRaw of retRawList) {
+                  const leg = normalizeReturnLeg(retRaw);
+                  if (!leg) continue;
+                  const retPrice = Number.isFinite(retRaw?.price) && retRaw.price > 0 ? retRaw.price : Infinity;
+                  if (!bestRet || retPrice < bestRet.price || (retPrice === bestRet.price && leg.stops < bestRet.leg.stops) || (retPrice === bestRet.price && leg.stops === bestRet.leg.stops && (leg.durationMinutes ?? Infinity) < (bestRet.leg.durationMinutes ?? Infinity))) {
+                    bestRet = { price: retPrice, leg };
+                  }
+                }
+                if (bestRet) item.offer.returnLeg = bestRet.leg;
+              } catch {}
+            }
+          }
+          for (const { offer } of validOffers) {
             const checkedAt = new Date().toISOString();
             await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt, environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
             if (!testAlert && !matchesFilters(offer, route)) continue;

@@ -14,10 +14,11 @@ const CAL_WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const moneyCompact = n => 'R$ ' + Math.round(n).toLocaleString('pt-BR');
 function dedupeRecords(records) {
   const unique = new Map();
+  const detailScore = o => (o.returnLeg ? 2 : 0) + (Array.isArray(o.layovers) && o.layovers.length ? 1 : 0);
   for (const o of records) {
     const key = `${o.routeId ?? ''}|${o.origin}|${o.destination}|${o.departure}|${o.returnDate ?? ''}|${o.carrier}|${o.stops ?? ''}|${o.adults ?? 1}`;
     const prev = unique.get(key);
-    if (!prev || o.price < prev.price || (o.price === prev.price && o.checkedAt > prev.checkedAt)) unique.set(key, o);
+    if (!prev || o.price < prev.price || (o.price === prev.price && (detailScore(o) > detailScore(prev) || (detailScore(o) === detailScore(prev) && o.checkedAt > prev.checkedAt)))) unique.set(key, o);
   }
   return [...unique.values()];
 }
@@ -135,16 +136,60 @@ function insightFor(o, stats) {
 }
 function formatDuration(mins) {
   if (!Number.isInteger(mins) || mins <= 0) return '';
-  return `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}`;
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${m}min`;
 }
-function formatStopsCell(stops, durationMinutes) {
+function formatLayoverEntry(l) {
+  const place = l.toAirport ? `${l.airport}→${l.toAirport}` : l.airport;
+  const dur = formatDuration(l.durationMinutes);
+  const label = l.kind === 'escala' ? 'Escala' : 'Conexão';
+  const base = dur ? `${label} ${place} (${dur})` : `${label} ${place}`;
+  return l.overnight ? `${base} · pernoite` : base;
+}
+function formatLegHead(stops, layovers, durationMinutes, prefix = '') {
   const dur = formatDuration(durationMinutes);
-  if (stops === 0) return dur ? `Direto · ${dur}` : 'Direto';
+  if (stops === 0) return `${prefix}${dur ? `Direto · ${dur}` : 'Direto'}`;
   if (Number.isInteger(stops) && stops > 0) {
-    const label = stops === 1 ? '1 escala' : `${stops} escalas`;
-    return dur ? `${label} · ${dur}` : label;
+    const list = Array.isArray(layovers) ? layovers : [];
+    const allEscala = list.length > 0 && list.every(l => l.kind === 'escala');
+    const allConexao = list.length > 0 && list.every(l => l.kind === 'conexao');
+    const word = allEscala
+      ? (stops === 1 ? 'escala' : 'escalas')
+      : allConexao
+        ? (stops === 1 ? 'conexão' : 'conexões')
+        : (stops === 1 ? 'escala' : 'escalas');
+    return `${prefix}${stops} ${word}${dur ? ` · ${dur}` : ''}`;
   }
-  return dur || '—';
+  return `${prefix}${dur || '—'}`;
+}
+function renderStopsCell(td, o) {
+  const hasReturn = Boolean(o.returnLeg && Number.isInteger(o.returnLeg.stops));
+  const outHead = document.createElement('span');
+  outHead.className = o.stops === 0 ? 'cell-leg-head cell-direct' : 'cell-leg-head';
+  outHead.textContent = formatLegHead(o.stops, o.layovers, o.durationMinutes, hasReturn ? 'Ida: ' : '');
+  td.append(outHead);
+  if (Array.isArray(o.layovers) && o.layovers.length) {
+    const outSub = document.createElement('small');
+    outSub.className = 'cell-layover';
+    outSub.textContent = o.layovers.map(formatLayoverEntry).join(' · ');
+    td.append(outSub);
+  }
+  if (hasReturn) {
+    const rl = o.returnLeg;
+    const retWrap = document.createElement('div');
+    retWrap.className = 'cell-return-leg';
+    const retHead = document.createElement('span');
+    retHead.className = rl.stops === 0 ? 'cell-leg-head cell-direct' : 'cell-leg-head';
+    retHead.textContent = formatLegHead(rl.stops, rl.layovers, rl.durationMinutes, 'Volta: ');
+    retWrap.append(retHead);
+    if (Array.isArray(rl.layovers) && rl.layovers.length) {
+      const retSub = document.createElement('small');
+      retSub.className = 'cell-layover';
+      retSub.textContent = rl.layovers.map(formatLayoverEntry).join(' · ');
+      retWrap.append(retSub);
+    }
+    td.append(retWrap);
+  }
 }
 function cell(row, text, label) { const td = document.createElement('td'); td.textContent = text; if (label) td.setAttribute?.('data-label', label); row.append(td); return td; }
 function render() {
@@ -229,12 +274,12 @@ function render() {
     if (o.returnDate) {
       const depSub = document.createElement('small');
       depSub.className = 'cell-sub';
-      depSub.textContent = `Volta ${brDate(o.returnDate)}`;
+      depSub.textContent = o.returnLeg?.departure ? `Volta ${brDateTime(o.returnLeg.departure)}` : `Volta ${brDate(o.returnDate)}`;
       depTd.append(depSub);
     }
     cell(row, o.carrier || '—', 'Companhia');
-    const stopsTd = cell(row, formatStopsCell(o.stops, o.durationMinutes), 'Escalas');
-    if (o.stops === 0) stopsTd.className = 'cell-direct';
+    const stopsTd = cell(row, '', 'Escalas / Conexões');
+    renderStopsCell(stopsTd, o);
     const priceTd = cell(row, '', 'Preço');
     const priceMain = document.createElement('span');
     priceMain.className = 'cell-price-main';
