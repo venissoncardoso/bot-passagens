@@ -1,55 +1,489 @@
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
+import { resolveRoutes } from './core.js';
+
+const USER_COMMANDS = [
+  { command: 'start', description: 'Menu principal e configurar viagem' },
+  { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
+  { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
+  { command: 'pausar', description: 'Pausar ou reativar minhas viagens' },
+  { command: 'ajuda', description: 'Como usar o Radar de Passagens' }
+];
+
+const ADMIN_COMMANDS = [
+  { command: 'start', description: 'Menu principal e acesso rápido' },
+  { command: 'admin', description: 'Abrir Painel Admin (acesso direto)' },
+  { command: 'status', description: 'Status do monitor, cota e viagens' },
+  { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
+  { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
+  { command: 'ajuda', description: 'Comandos disponíveis' }
+];
+
+const brMoney = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
+const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
+const brDateTime = iso => {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return '—';
+  return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' });
+};
+
+function parseCommand(text) {
+  const clean = String(text ?? '').trim();
+  const match = clean.match(/^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s+(.*))?$/i);
+  if (!match) return { cmd: '', arg: '' };
+  return { cmd: match[1].toLowerCase(), arg: (match[2] ?? '').trim() };
+}
+
+function isOwner(chatId, adminChatId) {
+  return Boolean(adminChatId && String(chatId).trim() === String(adminChatId).trim());
+}
+
+function belongsToChat(route, chatId, includeDefault) {
+  const rChat = route?.telegramChatId ? String(route.telegramChatId).trim() : '';
+  return rChat === chatId || (includeDefault && !rChat);
+}
+
+async function readJsonSafe(url, fallback) {
+  try { return JSON.parse(await readFile(url, 'utf8')); } catch { return fallback; }
+}
+
+async function readHistoryRecords(base) {
+  if (!base) return [];
+  try {
+    const raw = await readFile(new URL('data/history.jsonl', base), 'utf8');
+    const records = [];
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const o = JSON.parse(line);
+        if (o && Number.isFinite(o.price) && o.price > 0 && o.origin && o.destination && o.departure) records.push(o);
+      } catch {}
+    }
+    return records;
+  } catch {
+    return [];
+  }
+}
+
+export async function createBotDataProvider(base, controller = null) {
+  return {
+    async getSnapshot() {
+      if (!base) return { config: {}, routes: [], usage: { requests: 0, budget: 240 }, runtime: null, monitorActive: false, records: [] };
+      const config = await readJsonSafe(new URL('config.json', base), {});
+      const usage = await readJsonSafe(new URL('data/usage.json', base), { requests: 0 });
+      const runtime = await readJsonSafe(new URL('data/runtime.json', base), null);
+      const lock = await readJsonSafe(new URL('data/monitor.lock', base), null);
+      let monitorActive = false;
+      if (Number.isInteger(lock?.pid) && lock.pid > 0) {
+        try { process.kill(lock.pid, 0); monitorActive = true; } catch {}
+      }
+      const routes = resolveRoutes(config);
+      const records = await readHistoryRecords(base);
+      return {
+        config,
+        routes,
+        usage: { requests: usage.requests ?? 0, budget: config.requestBudget ?? 240 },
+        runtime,
+        monitorActive,
+        records
+      };
+    },
+    async toggleUserRoutes(chatId, { includeDefault = false } = {}) {
+      if (!controller?.saveUserRoutes || !base) throw new Error('Alteração rápida indisponível no momento.');
+      const config = await readJsonSafe(new URL('config.json', base), {});
+      const routes = resolveRoutes(config);
+      const owned = routes.filter(r => belongsToChat(r, chatId, includeDefault));
+      if (!owned.length) return { changed: false, empty: true };
+      const anyActive = owned.some(r => r.enabled !== false);
+      const updated = owned.map(r => ({ ...r, enabled: !anyActive }));
+      await controller.saveUserRoutes(chatId, updated, { includeDefault });
+      return { changed: true, paused: anyActive, count: updated.length };
+    }
+  };
+}
 
 export function welcomeMessage(url, name = '', { isAdmin = false, adminUrl = '' } = {}) {
   const greeting = name ? `Olá, ${name}! ✈️` : 'Olá! ✈️';
-  const base = `${greeting}\n\nToque no link abaixo para configurar sua viagem no Radar de Passagens.\nSeu Telegram já será vinculado automaticamente — não precisa informar nenhum ID!\n\n${url}`;
-  if (isAdmin && adminUrl && !adminUrl.startsWith('https://')) {
-    return `${base}\n\n🛠️ Painel Admin:\n${adminUrl}`;
+  const usesHttpsButton = url.startsWith('https://');
+  const lines = [
+    greeting,
+    '',
+    'Bem-vindo ao Radar de Passagens!',
+    'Aqui você configura suas viagens e recebe alertas automáticos quando aparecer uma boa tarifa.',
+    '',
+    usesHttpsButton
+      ? 'Use os botões abaixo para começar — seu Telegram já entra vinculado com segurança, sem precisar digitar nenhum ID.'
+      : `Acesse o link abaixo para configurar sua viagem:\n${url}`
+  ];
+  if (isAdmin) {
+    lines.push('');
+    lines.push(adminUrl && !adminUrl.startsWith('https://')
+      ? `🛠️ Painel Admin:\n${adminUrl}`
+      : '🛠️ Modo Administrador reconhecido: suas opções exclusivas estão nos botões abaixo e no menu /.');
+  }
+  return lines.join('\n');
+}
+
+function buildMainKeyboard({ url, isAdmin, adminUrl }) {
+  const keyboard = [];
+  if (isAdmin && adminUrl && adminUrl.startsWith('https://')) {
+    keyboard.push([{ text: '🛠️ Abrir Painel Admin', url: adminUrl }]);
+  }
+  if (url.startsWith('https://')) {
+    keyboard.push([{ text: '✈️ Configurar minha viagem', url }]);
   }
   if (isAdmin) {
-    return `${base}\n\n🛠️ Como administrador, você também tem acesso direto ao Painel Admin pelo botão abaixo.`;
+    keyboard.push([
+      { text: '📊 Status do Radar', callback_data: 'admin:status' },
+      { text: '👥 Todas as viagens', callback_data: 'admin:trips' }
+    ]);
   }
-  return base;
+  keyboard.push([
+    { text: '📋 Minhas viagens', callback_data: 'user:trips' },
+    { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }
+  ]);
+  keyboard.push([
+    { text: '⏸️ Pausar / Reativar', callback_data: 'user:toggle' },
+    { text: '❓ Como funciona', callback_data: 'user:help' }
+  ]);
+  return keyboard;
 }
 
-export async function handleTelegramUpdate(update, { token, publicUrl, adminChatId = '', adminSecret = '', fetchImpl = fetch }) {
-  const msg = update?.message;
-  const chat = msg?.chat;
-  if (!chat?.id || chat.type !== 'private') return false;
-  const chatId = String(chat.id);
-  const name = [chat.first_name, chat.last_name].filter(Boolean).join(' ').trim() || chat.username || '';
-  const url = buildSetupUrl(publicUrl, token, { chatId, name });
-  const isAdmin = Boolean(adminChatId && adminSecret && chatId === String(adminChatId).trim());
-  const adminUrl = isAdmin ? buildAdminUrl(publicUrl, adminSecret) : '';
-  const text = welcomeMessage(url, chat.first_name || name, { isAdmin, adminUrl });
+function formatTripLine(route, index) {
+  const status = route.enabled === false ? '⏸️ Pausada' : '🟢 Ativa';
+  const origs = (route.originSelection?.length ? route.originSelection : route.origins ?? []).join(', ') || '—';
+  const dests = (route.destinationSelection?.length ? route.destinationSelection : route.destinations ?? []).join(', ') || '—';
+  const arrow = route.tripType === 'round_trip' ? '⇄' : '→';
+  const dates = route.startDate === route.endDate
+    ? brDate(route.startDate)
+    : `${brDate(route.startDate)} até ${brDate(route.endDate)}`;
+  const target = Number.isFinite(route.maxPrice) && route.maxPrice > 0 ? ` · ⭐ Ideal até ${brMoney(route.maxPrice)}` : '';
+  const stops = route.maxStops === 0 ? ' · Direto' : Number.isInteger(route.maxStops) ? ` · Até ${route.maxStops} esc.` : '';
+  const adults = (route.adults ?? 1) > 1 ? ` · ${route.adults} adultos` : '';
+  const header = route.name && route.name !== `${origs} ${arrow} ${dests}` ? `${index + 1}. ${route.name} (${status})` : `${index + 1}. ${origs} ${arrow} ${dests} (${status})`;
+  return `${header}\n   ✈️ ${origs} ${arrow} ${dests} · 📅 ${dates}${adults}${target}${stops}`;
+}
+
+function formatUserTripsReply(ownedRoutes, url) {
+  const keyboard = [];
+  if (url.startsWith('https://')) keyboard.push([{ text: ownedRoutes.length ? '✈️ Editar minhas viagens' : '✈️ Criar minha primeira viagem', url }]);
+  if (ownedRoutes.length) {
+    const anyActive = ownedRoutes.some(r => r.enabled !== false);
+    keyboard.push([
+      { text: anyActive ? '⏸️ Pausar minhas viagens' : '▶️ Reativar minhas viagens', callback_data: 'user:toggle' },
+      { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' }
+    ]);
+  }
+  if (!ownedRoutes.length) {
+    return {
+      text: '📋 Você ainda não tem nenhuma viagem configurada.\n\nToque no botão abaixo para escolher origem, destino e datas — leva menos de 1 minuto!',
+      keyboard
+    };
+  }
+  const list = ownedRoutes.map((r, i) => formatTripLine(r, i)).join('\n\n');
+  return {
+    text: `📋 Suas viagens monitoradas (${ownedRoutes.length}):\n\n${list}\n\nVocê recebe alertas automáticos aqui sempre que aparecer uma oferta melhor.`,
+    keyboard
+  };
+}
+
+function formatUserOffersReply(ownedRoutes, allRecords, url) {
+  const keyboard = [];
+  if (url.startsWith('https://')) keyboard.push([{ text: '🌐 Ver todas no painel', url }]);
+  keyboard.push([{ text: '📋 Minhas viagens', callback_data: 'user:trips' }]);
+  if (!ownedRoutes.length) {
+    return {
+      text: '🏷️ Configure primeiro sua viagem para acompanhar ofertas por aqui.',
+      keyboard
+    };
+  }
+  const routeMap = new Map(ownedRoutes.map(r => [r.id, r]));
+  const mine = allRecords.filter(o => o.routeId && routeMap.has(o.routeId));
+  if (!mine.length) {
+    return {
+      text: '🏷️ Ainda não há cotações registradas para suas viagens.\n\nAssim que o próximo ciclo automático rodar, as melhores tarifas aparecerão aqui e no painel.',
+      keyboard
+    };
+  }
+  const unique = new Map();
+  for (const o of mine) {
+    const key = `${o.routeId}|${o.origin}|${o.destination}|${o.departure}|${o.returnDate ?? ''}|${o.carrier}|${o.stops ?? ''}`;
+    const prev = unique.get(key);
+    if (!prev || o.price < prev.price) unique.set(key, o);
+  }
+  const top = [...unique.values()].sort((a, b) => a.price - b.price || a.departure.localeCompare(b.departure)).slice(0, 5);
+  const lines = top.map((o, i) => {
+    const route = routeMap.get(o.routeId);
+    const inTarget = Number.isFinite(route?.maxPrice) && o.price <= route.maxPrice;
+    const badge = inTarget ? '🔥 ' : '';
+    const arrow = o.returnDate ? '⇄' : '→';
+    const dep = `${brDate(o.departure)} ${String(o.departure).slice(11, 16)}`;
+    const ret = o.returnDate ? ` (volta ${brDate(o.returnDate)})` : '';
+    const stops = o.stops === 0 ? 'direto' : Number.isInteger(o.stops) ? `${o.stops} esc.` : '—';
+    return `${i + 1}. ${badge}${brMoney(o.price)} — ${o.origin} ${arrow} ${o.destination}\n   📅 ${dep}${ret} · ${o.carrier || 'Cia'} (${stops})`;
+  });
+  return {
+    text: `🏷️ Top ${top.length} menores preços das suas viagens:\n\n${lines.join('\n\n')}\n\nToque no botão abaixo para ver todas as ofertas, gráficos e links diretos de compra.`,
+    keyboard
+  };
+}
+
+function formatHelpReply(url, { isAdmin = false, adminUrl = '' } = {}) {
+  const lines = [
+    '❓ Como usar o Radar de Passagens',
+    '',
+    '1. Toque em "Configurar minha viagem" para abrir sua página pessoal.',
+    '2. Escolha origem, destino, datas e (se quiser) um valor ideal.',
+    '3. Clique em "Salvar minha viagem" — seu Telegram já fica vinculado automaticamente.',
+    '4. Pronto! O radar pesquisa automaticamente e avisa aqui quando surgir uma boa tarifa.',
+    '',
+    'Comandos rápidos:',
+    '• /start — Menu principal e link de configuração',
+    '• /viagens — Lista suas viagens cadastradas',
+    '• /ofertas — Mostra os 5 menores preços encontrados',
+    '• /pausar — Pausa ou reativa suas viagens',
+    '• /ajuda — Mostra este guia'
+  ];
+  if (isAdmin) {
+    lines.push('');
+    lines.push('Comandos exclusivos do administrador:');
+    lines.push('• /admin — Link direto autenticado para /admin');
+    lines.push('• /status — Estado do monitor, cota e viagens do servidor');
+  }
   const keyboard = [];
   if (url.startsWith('https://')) keyboard.push([{ text: '✈️ Configurar minha viagem', url }]);
-  if (isAdmin && adminUrl.startsWith('https://')) keyboard.push([{ text: '🛠️ Abrir Painel Admin', url: adminUrl }]);
-  const body = {
-    chat_id: chatId,
-    text,
-    disable_web_page_preview: true,
-    ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
-  };
-  const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15000)
-  });
-  if (!res.ok) throw new Error(`Telegram sendMessage HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data.ok) throw new Error('Telegram recusou o envio do link.');
-  return true;
+  if (isAdmin && adminUrl && adminUrl.startsWith('https://')) keyboard.push([{ text: '🛠️ Abrir Painel Admin', url: adminUrl }]);
+  return { text: lines.join('\n'), keyboard };
 }
 
-export function startTelegramBot({ token, publicUrl, adminChatId = '', adminSecret = '', signal, fetchImpl = fetch, logger = console }) {
+function formatAdminStatusReply(snapshot, adminUrl) {
+  const status = snapshot.monitorActive ? '🟢 Ativo' : '🔴 Parado';
+  const activeRoutes = snapshot.routes.filter(r => r.enabled !== false);
+  const pausedRoutes = snapshot.routes.length - activeRoutes.length;
+  const distinctUsers = new Set(snapshot.routes.map(r => r.telegramChatId || 'admin')).size;
+  const last = snapshot.runtime?.lastCycle;
+  const lines = [
+    '📊 Status do Radar (Admin)',
+    '',
+    `• Monitor contínuo: ${status}`,
+    `• Cota local usada: ${snapshot.usage.requests} / ${snapshot.usage.budget} tentativas`,
+    `• Viagens: ${activeRoutes.length} ativa(s)${pausedRoutes ? `, ${pausedRoutes} pausada(s)` : ''} · ${distinctUsers} usuário(s)`,
+    `• Cotações no histórico: ${snapshot.records.length}`
+  ];
+  if (snapshot.runtime?.nextRunAt && snapshot.monitorActive) {
+    lines.push(`• Próxima verificação: ${brDateTime(snapshot.runtime.nextRunAt)}`);
+  }
+  if (last) {
+    lines.push(`• Último ciclo (${brDateTime(last.finishedAt)}): ${last.found ?? 0} ofertas · ${last.alertsSent ?? 0} alertas · ${last.queryFailures ?? 0} erros`);
+  }
+  if (snapshot.runtime?.lastError) {
+    lines.push(`• Último erro: ${snapshot.runtime.lastError}`);
+  }
+  const keyboard = [];
+  if (adminUrl && adminUrl.startsWith('https://')) keyboard.push([{ text: '🛠️ Abrir Painel Admin', url: adminUrl }]);
+  keyboard.push([
+    { text: '🔄 Atualizar status', callback_data: 'admin:status' },
+    { text: '👥 Todas as viagens', callback_data: 'admin:trips' }
+  ]);
+  return { text: lines.join('\n'), keyboard };
+}
+
+function formatAdminAllTripsReply(snapshot, adminUrl) {
+  const keyboard = [];
+  if (adminUrl && adminUrl.startsWith('https://')) keyboard.push([{ text: '🛠️ Gerenciar no Painel Admin', url: adminUrl }]);
+  keyboard.push([{ text: '📊 Status do Radar', callback_data: 'admin:status' }]);
+  if (!snapshot.routes.length) {
+    return { text: '👥 Nenhuma viagem cadastrada no servidor ainda.', keyboard };
+  }
+  const lines = snapshot.routes.map((r, i) => {
+    const ownerTag = r.telegramChatId ? `Usuário …${String(r.telegramChatId).slice(-4)}` : 'Admin (padrão)';
+    return `${formatTripLine(r, i)}\n   👤 ${ownerTag}`;
+  });
+  return {
+    text: `👥 Todas as viagens no servidor (${snapshot.routes.length}):\n\n${lines.join('\n\n')}`,
+    keyboard
+  };
+}
+
+async function telegramCall(token, method, payload, fetchImpl = fetch) {
+  const res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!res.ok) throw new Error(`Telegram ${method} HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data.ok) throw new Error(`Telegram recusou ${method}.`);
+  return data;
+}
+
+export async function syncBotCommands({ token, adminChatId = '', fetchImpl = fetch, logger = console }) {
+  try {
+    await telegramCall(token, 'setMyCommands', {
+      commands: USER_COMMANDS,
+      scope: { type: 'default' }
+    }, fetchImpl);
+    const cleanAdmin = String(adminChatId ?? '').trim();
+    if (/^-?\d{5,20}$/.test(cleanAdmin)) {
+      await telegramCall(token, 'setMyCommands', {
+        commands: ADMIN_COMMANDS,
+        scope: { type: 'chat', chat_id: Number(cleanAdmin) }
+      }, fetchImpl);
+    }
+  } catch (err) {
+    logger.error('Bot Telegram: não foi possível registrar menus de comandos:', err.message);
+  }
+}
+
+export async function handleTelegramUpdate(update, {
+  token,
+  publicUrl,
+  adminChatId = '',
+  adminSecret = '',
+  dataProvider = null,
+  rateLimiter = null,
+  fetchImpl = fetch
+}) {
+  const callback = update?.callback_query;
+  const msg = callback?.message ?? update?.message;
+  const chat = msg?.chat;
+  if (!chat?.id || chat.type !== 'private') return false;
+
+  const chatId = String(chat.id);
+  const from = callback?.from ?? msg?.from ?? chat;
+  const firstName = from.first_name || chat.first_name || '';
+  const fullName = [from.first_name || chat.first_name, from.last_name || chat.last_name].filter(Boolean).join(' ').trim() || from.username || chat.username || '';
+  const isAdmin = isOwner(chatId, adminChatId) && Boolean(adminSecret);
+
+  if (callback?.id) {
+    try { await telegramCall(token, 'answerCallbackQuery', { callback_query_id: callback.id }, fetchImpl); } catch {}
+  }
+
+  if (rateLimiter && !rateLimiter(chatId)) return false;
+
+  const url = buildSetupUrl(publicUrl, token, { chatId, name: fullName, ttlSeconds: 7 * 86400 });
+  const adminUrl = isAdmin ? buildAdminUrl(publicUrl, adminSecret, { ttlSeconds: 86400 }) : '';
+  const sendReply = async (text, keyboard = []) => {
+    const body = {
+      chat_id: chatId,
+      text,
+      disable_web_page_preview: true,
+      ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {})
+    };
+    await telegramCall(token, 'sendMessage', body, fetchImpl);
+    return true;
+  };
+
+  // Determine intent from callback_data or slash command
+  const action = callback?.data ? String(callback.data) : '';
+  const { cmd } = callback ? { cmd: '' } : parseCommand(msg?.text);
+
+  // Admin-only actions (strictly verified against adminChatId)
+  if (action === 'admin:status' || cmd === 'status') {
+    if (!isAdmin) {
+      return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], usage: { requests: 0, budget: 240 }, runtime: null, monitorActive: false, records: [] };
+    const { text, keyboard } = formatAdminStatusReply(snapshot, adminUrl);
+    return sendReply(text, keyboard);
+  }
+
+  if (action === 'admin:trips') {
+    if (!isAdmin) {
+      return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], usage: { requests: 0, budget: 240 }, runtime: null, monitorActive: false, records: [] };
+    const { text, keyboard } = formatAdminAllTripsReply(snapshot, adminUrl);
+    return sendReply(text, keyboard);
+  }
+
+  if (cmd === 'admin') {
+    if (!isAdmin) {
+      return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    const text = adminUrl.startsWith('https://')
+      ? '🛠️ Acesso rápido ao Painel Admin\n\nToque no botão abaixo para abrir o painel completo já autenticado (link exclusivo válido por 24h).'
+      : `🛠️ Painel Admin:\n${adminUrl}`;
+    const keyboard = adminUrl.startsWith('https://')
+      ? [[{ text: '🛠️ Abrir Painel Admin', url: adminUrl }], [{ text: '📊 Status do Radar', callback_data: 'admin:status' }]]
+      : [];
+    return sendReply(text, keyboard);
+  }
+
+  // User actions (available to everyone, strictly scoped to own chatId)
+  if (action === 'user:trips' || cmd === 'viagens') {
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
+    const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin));
+    const { text, keyboard } = formatUserTripsReply(owned, url);
+    return sendReply(text, keyboard);
+  }
+
+  if (action === 'user:offers' || cmd === 'ofertas') {
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
+    const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin));
+    const { text, keyboard } = formatUserOffersReply(owned, snapshot.records ?? [], url);
+    return sendReply(text, keyboard);
+  }
+
+  if (action === 'user:toggle' || cmd === 'pausar') {
+    if (!dataProvider?.toggleUserRoutes) {
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Gerenciar no painel', url }]] : [];
+      return sendReply('Use o painel pelo botão abaixo para pausar ou reativar suas viagens.', keyboard);
+    }
+    try {
+      const result = await dataProvider.toggleUserRoutes(chatId, { includeDefault: isAdmin });
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }], [{ text: '📋 Minhas viagens', callback_data: 'user:trips' }]] : [];
+      if (result.empty) return sendReply('Você ainda não tem viagens cadastradas para pausar ou reativar.', keyboard);
+      const statusMsg = result.paused
+        ? `⏸️ Suas viagens (${result.count}) foram pausadas. Você pode reativar quando quiser usando /pausar ou pelo painel.`
+        : `▶️ Suas viagens (${result.count}) foram reativadas! Você voltará a receber alertas automáticos aqui.`;
+      return sendReply(statusMsg, keyboard);
+    } catch (err) {
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Abrir painel', url }]] : [];
+      return sendReply(`Não foi possível alterar o status agora: ${err.message}`, keyboard);
+    }
+  }
+
+  if (action === 'user:help' || cmd === 'ajuda' || cmd === 'help') {
+    const { text, keyboard } = formatHelpReply(url, { isAdmin, adminUrl });
+    return sendReply(text, keyboard);
+  }
+
+  // Default (/start or any free text): show clean menu
+  const text = welcomeMessage(url, firstName || fullName, { isAdmin, adminUrl });
+  const keyboard = buildMainKeyboard({ url, isAdmin, adminUrl });
+  return sendReply(text, keyboard);
+}
+
+export function startTelegramBot({
+  token,
+  publicUrl,
+  adminChatId = '',
+  adminSecret = '',
+  base = null,
+  controller = null,
+  signal,
+  fetchImpl = fetch,
+  logger = console
+}) {
   const cleanToken = String(token ?? '').trim();
   const cleanUrl = String(publicUrl ?? '').trim().replace(/\/+$/, '');
   if (!cleanToken || !/^https?:\/\/.+/.test(cleanUrl)) return null;
 
+  const hits = new Map();
+  const rateLimiter = chatId => {
+    const now = Date.now();
+    const recent = (hits.get(chatId) ?? []).filter(ts => now - ts < 30000);
+    if (recent.length >= 12) { hits.set(chatId, recent); return false; }
+    recent.push(now);
+    hits.set(chatId, recent);
+    return true;
+  };
+
   const loop = (async () => {
+    const dataProvider = base ? await createBotDataProvider(base, controller) : null;
+    await syncBotCommands({ token: cleanToken, adminChatId, fetchImpl, logger });
     let offset = 0;
     let backoffMs = 3000;
     try {
@@ -63,13 +497,13 @@ export function startTelegramBot({ token, publicUrl, adminChatId = '', adminSecr
       if (signal?.aborted) return;
       logger.error('Bot Telegram: falha inicial ao sincronizar atualizações:', error.message);
     }
-    logger.log('Bot Telegram ativo: enviando link personalizado para quem iniciar conversa.');
+    logger.log('Bot Telegram ativo: comandos interativos e links seguros habilitados.');
     while (!signal?.aborted) {
       try {
         const params = new URLSearchParams({
           offset: String(offset),
           timeout: '25',
-          allowed_updates: JSON.stringify(['message'])
+          allowed_updates: JSON.stringify(['message', 'callback_query'])
         });
         const res = await fetchImpl(`https://api.telegram.org/bot${cleanToken}/getUpdates?${params}`, { signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -79,7 +513,15 @@ export function startTelegramBot({ token, publicUrl, adminChatId = '', adminSecr
         for (const update of data.result) {
           if (typeof update.update_id === 'number' && update.update_id >= offset) offset = update.update_id + 1;
           try {
-            await handleTelegramUpdate(update, { token: cleanToken, publicUrl: cleanUrl, adminChatId, adminSecret, fetchImpl });
+            await handleTelegramUpdate(update, {
+              token: cleanToken,
+              publicUrl: cleanUrl,
+              adminChatId,
+              adminSecret,
+              dataProvider,
+              rateLimiter,
+              fetchImpl
+            });
           } catch (err) {
             logger.error('Bot Telegram: falha ao responder mensagem:', err.message);
           }

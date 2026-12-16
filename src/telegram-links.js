@@ -13,15 +13,20 @@ function verifyTag(secret, payload, provided) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function signTelegramLink(secret, { chatId, name = '' }) {
+export function signTelegramLink(secret, { chatId, name = '', ttlSeconds = null, now = Date.now() }) {
   const cleanId = String(chatId ?? '').trim();
   if (!secret || !chatIdPattern.test(cleanId)) throw new Error('Dados inválidos para gerar link do Telegram.');
   const cleanName = String(name ?? '').trim().slice(0, 40);
-  const payload = Buffer.from(JSON.stringify({ c: cleanId, ...(cleanName ? { n: cleanName } : {}) }), 'utf8').toString('base64url');
+  const exp = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.floor(now / 1000) + Math.max(60, Math.floor(ttlSeconds)) : null;
+  const payload = Buffer.from(JSON.stringify({
+    c: cleanId,
+    ...(cleanName ? { n: cleanName } : {}),
+    ...(exp ? { e: exp } : {})
+  }), 'utf8').toString('base64url');
   return `${payload}.${hmacTag(secret, payload)}`;
 }
 
-export function verifyTelegramLink(secret, token) {
+export function verifyTelegramLink(secret, token, { now = Date.now() } = {}) {
   if (!secret || typeof token !== 'string') return null;
   const parts = token.trim().split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
@@ -31,6 +36,9 @@ export function verifyTelegramLink(secret, token) {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     const chatId = String(parsed?.c ?? '').trim();
     if (!chatIdPattern.test(chatId)) return null;
+    if (parsed?.e !== undefined) {
+      if (!Number.isInteger(parsed.e) || parsed.e <= Math.floor(now / 1000)) return null;
+    }
     const name = typeof parsed?.n === 'string' ? parsed.n.trim().slice(0, 40) : '';
     return { chatId, name };
   } catch {
@@ -38,14 +46,14 @@ export function verifyTelegramLink(secret, token) {
   }
 }
 
-export function buildSetupUrl(publicUrl, secret, { chatId, name = '' }) {
+export function buildSetupUrl(publicUrl, secret, { chatId, name = '', ttlSeconds = 7 * 86400, now = Date.now() }) {
   const base = String(publicUrl ?? '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\/.+/.test(base)) throw new Error('URL pública inválida para gerar link do Telegram.');
-  const token = signTelegramLink(secret, { chatId, name });
+  const token = signTelegramLink(secret, { chatId, name, ttlSeconds, now });
   return `${base}/?tg=${encodeURIComponent(token)}`;
 }
 
-export function signAdminToken(secret, { ttlSeconds = 7 * 86400, now = Date.now() } = {}) {
+export function signAdminToken(secret, { ttlSeconds = 86400, now = Date.now() } = {}) {
   const cleanSecret = String(secret ?? '').trim();
   if (!cleanSecret) throw new Error('Segredo inválido para gerar token de administrador.');
   const exp = Math.floor(now / 1000) + Math.max(60, Math.floor(ttlSeconds));

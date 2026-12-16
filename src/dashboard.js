@@ -507,6 +507,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           publicUrl: envValues.DASHBOARD_PUBLIC_URL,
           adminChatId,
           adminSecret,
+          base: root,
+          controller,
           signal: botAbort.signal
         });
       }
