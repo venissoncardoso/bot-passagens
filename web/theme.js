@@ -18,9 +18,11 @@ function applyTheme(theme) {
   if (meta) meta.setAttribute('content', isDark ? '#0b1922' : '#0f3340');
   const btn = document.getElementById('theme-toggle');
   if (btn) {
-    btn.textContent = isDark ? '☀️' : '🌙';
-    btn.setAttribute('aria-label', isDark ? 'Ativar modo claro' : 'Ativar modo escuro');
-    btn.title = isDark ? 'Modo claro' : 'Modo escuro';
+    btn.setAttribute('aria-checked', String(isDark));
+    btn.setAttribute('aria-label', isDark ? 'Tema escuro ativo. Mudar para tema claro' : 'Tema claro ativo. Mudar para tema escuro');
+    btn.title = isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro';
+    const label = btn.querySelector('.theme-switch-label');
+    if (label) label.textContent = isDark ? 'Tema escuro' : 'Tema claro';
   }
 }
 

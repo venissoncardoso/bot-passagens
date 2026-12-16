@@ -143,7 +143,13 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .header-btn{padding:7px 12px;font-size:.82rem;font-weight:600}
 .install-btn{background:#eaf7f4;color:#06685f;border:1px solid #b8e3d9}
 .install-btn:hover{background:#dcf2ec}
-.theme-btn{width:36px;height:36px;padding:0;display:grid;place-items:center;font-size:1rem;border-radius:8px;flex-shrink:0}
+.theme-switch{display:inline-flex;align-items:center;gap:9px;height:36px;padding:0 10px 0 12px;border-radius:999px;background:#edf3f6;border:1px solid #d3e1e8;color:#27485c;font-size:.8rem;font-weight:600;flex-shrink:0;transition:background .15s,border-color .15s}
+.theme-switch:hover{background:#e2ecf1}
+.theme-switch-label{white-space:nowrap}
+.theme-switch-track{position:relative;width:36px;height:20px;border-radius:999px;background:#bccdd7;transition:background .18s;flex-shrink:0}
+.theme-switch-thumb{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#ffffff;box-shadow:0 1px 4px #0e243038;transition:transform .18s}
+.theme-switch[aria-checked="true"] .theme-switch-track{background:#129688}
+.theme-switch[aria-checked="true"] .theme-switch-thumb{transform:translateX(16px)}
 .trip-extra-row{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px;align-items:start}
 .weekday-wrap{display:flex;flex-direction:column;gap:8px;min-width:0}
 .weekday-picker{display:flex;gap:6px;flex-wrap:wrap}
@@ -321,6 +327,10 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
   .metrics--user article:last-child{grid-column:1/-1}
   .header-right{gap:6px}
   .header-link,.header-btn{padding:6px 9px;font-size:.74rem}
+  .theme-switch{height:32px;padding:0 7px 0 9px;gap:6px;font-size:.72rem}
+  .theme-switch-track{width:30px;height:17px}
+  .theme-switch-thumb{width:13px;height:13px}
+  .theme-switch[aria-checked="true"] .theme-switch-thumb{transform:translateX(13px)}
   .trip-route-inputs .destination-entry>button{padding:0 13px;font-size:.85rem}
   .date-popover{width:100%;padding:13px}
   .date-day{height:40px}
@@ -378,6 +388,10 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
 [data-theme="dark"] .header-link,[data-theme="dark"] .plain{background:#173140;color:#cce3ec}
 [data-theme="dark"] .header-link:hover,[data-theme="dark"] .plain:hover{background:#1f4052}
 [data-theme="dark"] .install-btn{background:#113d3a;color:#7df0dc;border-color:#1f6660}
+[data-theme="dark"] .theme-switch{background:#152c39;border-color:#28485a;color:#d6e9f2}
+[data-theme="dark"] .theme-switch:hover{background:#1c3848}
+[data-theme="dark"] .theme-switch-track{background:#2d4c5d}
+[data-theme="dark"] .theme-switch[aria-checked="true"] .theme-switch-track{background:#18a797}
 [data-theme="dark"] h1,[data-theme="dark"] h2,[data-theme="dark"] h3,[data-theme="dark"] .landing-copy h1,[data-theme="dark"] .feature-card h3,[data-theme="dark"] .landing-steps strong,[data-theme="dark"] .admin-user-row strong,[data-theme="dark"] .route-tab strong,[data-theme="dark"] .selected-airport-heading strong,[data-theme="dark"] .date-month-title,[data-theme="dark"] .page-indicator{color:#edf7fb}
 [data-theme="dark"] .eyebrow,[data-theme="dark"] #refresh-status,[data-theme="dark"] .legend-main{color:#35d6c2!important}
 [data-theme="dark"] #route,[data-theme="dark"] .hint,[data-theme="dark"] .landing-lead,[data-theme="dark"] .feature-card p,[data-theme="dark"] .landing-steps span,[data-theme="dark"] .landing-meta,[data-theme="dark"] article span,[data-theme="dark"] article small,[data-theme="dark"] .field-caption,[data-theme="dark"] label,[data-theme="dark"] .date-field,[data-theme="dark"] .board-note,[data-theme="dark"] .admin-user-meta,[data-theme="dark"] .selected-airport-description,[data-theme="dark"] footer{color:#9ab6c5}
