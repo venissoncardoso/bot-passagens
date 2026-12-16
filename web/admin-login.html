@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Acesso Admin</title><link rel="stylesheet" href="/style.css"><script src="/admin-login.js" defer></script></head>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Acesso Admin</title><link rel="icon" type="image/jpeg" href="/bot-avatar.jpg"><link rel="apple-touch-icon" href="/bot-avatar.jpg"><link rel="stylesheet" href="/style.css"><script src="/admin-login.js" defer></script></head>
 <body>
-<header><div class="header-inner"><a class="brand" href="/">◈ Radar<span>de Passagens</span></a><span class="tag">ACESSO ADMIN</span></div></header>
+<header><div class="header-inner"><a class="brand" href="/"><img class="brand-avatar" src="/bot-avatar.jpg" alt="" width="30" height="30"><span><strong>Radar</strong> de Passagens</span></a><span class="tag">ACESSO ADMIN</span></div></header>
 <main class="login-main">
   <section class="workspace login-card">
-    <p class="eyebrow">ÁREA RESTRITA</p>
-    <h1>Painel do Administrador</h1>
+    <div class="login-brand-row">
+      <img class="login-avatar" src="/bot-avatar.jpg" alt="Radar de Passagens" width="52" height="52">
+      <div><p class="eyebrow">ÁREA RESTRITA</p><h1>Painel do Administrador</h1></div>
+    </div>
     <p class="hint">Informe a senha de administrador para acessar o controle do monitor, todas as viagens e o orçamento de consultas.</p>
     <p id="login-error" class="login-error" role="alert" hidden></p>
     <form method="POST" action="/admin/login" class="login-form">

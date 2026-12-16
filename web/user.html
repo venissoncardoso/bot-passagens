@@ -1,25 +1,76 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Minhas Viagens</title><link rel="stylesheet" href="/style.css"><script src="/user.js" type="module"></script></head>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Minhas Viagens</title><link rel="icon" type="image/jpeg" href="/bot-avatar.jpg"><link rel="apple-touch-icon" href="/bot-avatar.jpg"><link rel="stylesheet" href="/style.css"><script src="/user.js" type="module"></script></head>
 <body>
-<header><div class="header-inner"><a class="brand" href="/">◈ Radar<span>de Passagens</span></a><span class="tag">MEU RADAR</span></div></header>
+<header><div class="header-inner"><a class="brand" href="/"><img class="brand-avatar" src="/bot-avatar.jpg" alt="" width="30" height="30"><span><strong>Radar</strong> de Passagens</span></a><span class="tag">MEU RADAR</span></div></header>
 <main>
-  <div class="user-hero">
-    <p class="eyebrow">ALERTAS AUTOMÁTICOS NO TELEGRAM</p>
-    <h1>Acompanhe sua próxima viagem sem esforço.</h1>
-    <p id="user-subtitle">Escolha origem, destino e datas para receber alertas no Telegram quando surgir uma boa tarifa.</p>
-  </div>
+  <section id="user-connect-card" class="landing-shell" hidden>
+    <div class="landing-hero">
+      <div class="landing-copy">
+        <span class="landing-pill">✦ ALERTAS AUTOMÁTICOS NO TELEGRAM</span>
+        <h1>Acompanhe sua próxima viagem sem precisar buscar todo dia.</h1>
+        <p class="landing-lead">Escolha origem, destino e datas. O Radar monitora os preços automaticamente e avisa direto no seu celular assim que surgir uma boa tarifa.</p>
+        <div class="connect-actions">
+          <a id="user-bot-link" class="btn-link btn-link--lg" href="#" target="_blank" rel="noopener noreferrer" hidden>
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M21.9 4.2a1.2 1.2 0 0 0-1.3-.2L2.8 11a1.2 1.2 0 0 0 .1 2.2l4.4 1.5 1.7 5.3a1 1 0 0 0 1.6.4l2.5-2.3 4.6 3.4a1.3 1.3 0 0 0 2-.8L22.3 5.5a1.2 1.2 0 0 0-.4-1.3ZM9.4 14.3l8.6-6.2-6.8 7.5-.4 2.7-1.4-4Z"/></svg>
+            <span>Abrir bot no Telegram</span>
+          </a>
+          <span class="landing-meta">Gratuito · Vínculo em 1 toque</span>
+        </div>
+        <p id="user-connect-notice" class="hint connect-note" role="status"></p>
+        <ol class="landing-steps">
+          <li><strong>1. Envie /start</strong><span>Toque no botão acima e inicie a conversa com o bot no Telegram.</span></li>
+          <li><strong>2. Configure seu roteiro</strong><span>Clique em "Configurar minha viagem" — seu Telegram já entra vinculado.</span></li>
+          <li><strong>3. Receba alertas</strong><span>Quando o preço cair ou atingir seu valor ideal, o aviso chega na hora.</span></li>
+        </ol>
+      </div>
 
-  <section id="user-connect-card" class="workspace connect-card" hidden>
-    <p class="eyebrow">ACESSO RÁPIDO</p>
-    <h2>Conecte seu Telegram em 1 toque</h2>
-    <p class="hint">Para criar suas viagens e receber alertas gratuitos no seu celular, abra nosso bot no Telegram, envie <strong>/start</strong> e toque no botão <strong>Configurar minha viagem</strong>.</p>
-    <div class="connect-actions">
-      <a id="user-bot-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir bot no Telegram ↗</a>
+      <aside class="landing-showcase" aria-label="Exemplo de alerta no Telegram">
+        <div class="showcase-head">
+          <img class="showcase-avatar" src="/bot-avatar.jpg" alt="Ícone do Radar de Passagens" width="54" height="54">
+          <div class="showcase-title">
+            <strong>Radar de Passagens</strong>
+            <span>● Monitoramento ativo no Telegram</span>
+          </div>
+        </div>
+        <div class="showcase-bubble">
+          <div class="showcase-badge">🔥 ÓTIMO PREÇO ENCONTRADO</div>
+          <div class="showcase-route"><strong>SAO ⇄ MCZ</strong><span>R$ 1.189</span></div>
+          <p>Ida 10/01 · Volta 20/01 · Voo direto · GOL</p>
+          <div class="showcase-link">Ver voos no Google Flights ↗</div>
+        </div>
+        <div class="showcase-pills">
+          <span>📅 Calendário inteligente</span>
+          <span>🎯 Destaque de valor ideal</span>
+          <span>🔒 Acesso seguro sem senha</span>
+        </div>
+      </aside>
     </div>
-    <p id="user-connect-notice" class="hint connect-note" role="status"></p>
+
+    <div class="landing-features">
+      <article class="feature-card">
+        <span class="feature-icon" aria-hidden="true">✈️</span>
+        <h3>Cidades ou grupos inteiros</h3>
+        <p>Monitore aeroportos específicos ou selecione grupos como São Paulo (SAO) e Rio de Janeiro (RIO) de uma só vez.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-icon" aria-hidden="true">🎯</span>
+        <h3>Destaque pelo seu valor ideal</h3>
+        <p>Informe quanto gostaria de pagar para destacar as melhores tarifas no painel e no Telegram, sem esconder as demais.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-icon" aria-hidden="true">📈</span>
+        <h3>Histórico e gráfico de preços</h3>
+        <p>Acompanhe até 3 viagens ao mesmo tempo, visualize a evolução dos valores e pause ou reative direto pelo bot.</p>
+      </article>
+    </div>
   </section>
 
   <div id="user-workspace" hidden>
+    <div class="user-hero">
+      <p class="eyebrow">ALERTAS AUTOMÁTICOS NO TELEGRAM</p>
+      <h1>Acompanhe sua próxima viagem sem esforço.</h1>
+      <p id="user-subtitle">Escolha origem, destino e datas para receber alertas no Telegram quando surgir uma boa tarifa.</p>
+    </div>
     <section class="workspace">
       <div class="section-head">
         <div><p class="eyebrow">SUA VIAGEM</p><h2>Configurar alerta de passagens</h2></div>

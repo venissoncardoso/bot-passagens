@@ -434,6 +434,7 @@ export function dashboardServer({
         '/airport-groups.js': ['airport-groups.js', 'text/javascript'],
         '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'],
         '/airports.json': ['airports.json', 'application/json'],
+        '/bot-avatar.jpg': ['bot-avatar.jpg', 'image/jpeg'],
         '/style.css': ['style.css', 'text/css']
       };
       if (!files[path]) { res.writeHead(404); res.end('Não encontrado'); return; }

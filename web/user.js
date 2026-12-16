@@ -490,7 +490,7 @@ function showConnectView(botUsername, message = '') {
   } else {
     botLink.hidden = true;
   }
-  connectNotice.textContent = message || 'Seu Telegram é vinculado automaticamente pelo link enviado pelo bot.';
+  connectNotice.textContent = message || '';
 }
 
 async function loadUserState(fillForm = true) {
