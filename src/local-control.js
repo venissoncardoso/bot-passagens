@@ -118,7 +118,7 @@ export function cleanConfig(input) {
   return config;
 }
 
-async function readEnvValues(base, env = process.env) {
+export async function readEnvValues(base, env = process.env) {
   const values = {};
   try {
     const raw = await readFile(new URL('.env', base), 'utf8');

@@ -4,8 +4,10 @@ import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
-import { localControl } from './local-control.js';
+import { localControl, readEnvValues } from './local-control.js';
 import { resolveRoutes, resolveOrigins } from './core.js';
+import { verifyTelegramLink } from './telegram-links.js';
+import { startTelegramBot } from './telegram-bot.js';
 
 const root = new URL('../', import.meta.url);
 export function monitorStatus(runtime, processPresent) {
@@ -81,7 +83,7 @@ function validBasicAuth(header, expectedUser, expectedPass) {
   if (sep < 0) return false;
   return safeEqual(decoded.slice(0, sep), expectedUser) && safeEqual(decoded.slice(sep + 1), expectedPass);
 }
-export function dashboardServer({ base = root, demonstration = false, readOnly = false, controller = localControl(base), allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true', allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true', username = process.env.DASHBOARD_USER || 'admin', password = process.env.DASHBOARD_PASSWORD || '' } = {}) {
+export function dashboardServer({ base = root, demonstration = false, readOnly = false, controller = localControl(base), allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true', allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true', username = process.env.DASHBOARD_USER || 'admin', password = process.env.DASHBOARD_PASSWORD || '', botToken = null } = {}) {
   const token = randomBytes(32).toString('hex');
   const authPass = readOnly ? '' : String(password ?? '').trim();
   const authUser = String(username || 'admin').trim() || 'admin';
@@ -96,12 +98,22 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
     const hostAllowed = readOnly || isLocalHost || (lanEnabled && isPrivateLanHost(host)) || (tailscaleNoAuth && isTailscaleHost(host));
     if (!hostAllowed) { res.writeHead(403); res.end('Host inválido'); return; }
     try {
-      const path = new URL(req.url, 'http://localhost').pathname;
+      const reqUrl = new URL(req.url, 'http://localhost');
+      const path = reqUrl.pathname;
       const respond = (code, value) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
       if (path === '/health' && req.method === 'GET') { respond(200, { ok: true }); return; }
       if (authPass && !demonstration && !validBasicAuth(req.headers.authorization, authUser, authPass)) {
         res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Radar de Passagens", charset="UTF-8"' });
         res.end('Autenticação necessária.');
+        return;
+      }
+      if (path === '/api/telegram/session' && req.method === 'GET') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        const tgToken = reqUrl.searchParams.get('tg') ?? '';
+        const secret = botToken ?? (await readEnvValues(base)).TELEGRAM_BOT_TOKEN ?? '';
+        const session = verifyTelegramLink(secret, tgToken);
+        if (!session) { respond(400, { error: 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.' }); return; }
+        respond(200, { ok: true, ...session });
         return;
       }
       if (path === '/api/control' && req.method === 'GET') {
@@ -164,10 +176,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const server = dashboardServer({ demonstration: isDemo, controller });
   const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;
   const publicServer = publicPort ? dashboardServer({ readOnly: true, controller }) : null;
+  const botAbort = new AbortController();
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    botAbort.abort();
     server.close();
     server.closeIdleConnections?.();
     publicServer?.close();
@@ -189,6 +203,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       controller.resumeMonitorIfWanted?.()
         .then(resumed => { if (resumed) console.log('Monitor contínuo retomado automaticamente após reinício.'); })
         .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message));
+      readEnvValues(root).then(envValues => {
+        if (envValues.TELEGRAM_BOT_TOKEN && envValues.DASHBOARD_PUBLIC_URL) {
+          startTelegramBot({ token: envValues.TELEGRAM_BOT_TOKEN, publicUrl: envValues.DASHBOARD_PUBLIC_URL, signal: botAbort.signal });
+        }
+      }).catch(err => console.error('Bot Telegram não iniciado:', err.message));
     }
   });
   if (publicServer) {

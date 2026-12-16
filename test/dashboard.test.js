@@ -42,6 +42,19 @@ test('acesso LAN exige senha (Basic Auth), bloqueia hosts públicos e libera /he
   assert.equal(ts.status,200);
  }finally{await new Promise(resolve=>lan.close(resolve));}
 
+ const { signTelegramLink } = await import('../src/telegram-links.js');
+ const tgServer=dashboardServer({botToken:'123456:segredo-bot'});
+ await new Promise(resolve=>tgServer.listen(0,'127.0.0.1',resolve));
+ try{
+  const base=`http://127.0.0.1:${tgServer.address().port}`;
+  const validToken=signTelegramLink('123456:segredo-bot',{chatId:'8936308502',name:'Soanny'});
+  const good=await fetch(`${base}/api/telegram/session?tg=${encodeURIComponent(validToken)}`);
+  assert.equal(good.status,200);
+  assert.deepEqual(await good.json(),{ok:true,chatId:'8936308502',name:'Soanny'});
+  const bad=await fetch(`${base}/api/telegram/session?tg=adulterado`);
+  assert.equal(bad.status,400);
+ }finally{await new Promise(resolve=>tgServer.close(resolve));}
+
  const tsOnly=dashboardServer({allowTailscaleNoAuth:true,password:''});
  await new Promise(resolve=>tsOnly.listen(0,'127.0.0.1',resolve));
  try{

@@ -1,0 +1,42 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+const chatIdPattern = /^-?\d{5,20}$/;
+
+function hmacTag(secret, payload) {
+  return createHmac('sha256', String(secret)).update(payload).digest('base64url').slice(0, 22);
+}
+
+export function signTelegramLink(secret, { chatId, name = '' }) {
+  const cleanId = String(chatId ?? '').trim();
+  if (!secret || !chatIdPattern.test(cleanId)) throw new Error('Dados inválidos para gerar link do Telegram.');
+  const cleanName = String(name ?? '').trim().slice(0, 40);
+  const payload = Buffer.from(JSON.stringify({ c: cleanId, ...(cleanName ? { n: cleanName } : {}) }), 'utf8').toString('base64url');
+  return `${payload}.${hmacTag(secret, payload)}`;
+}
+
+export function verifyTelegramLink(secret, token) {
+  if (!secret || typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const [payload, provided] = parts;
+  const expected = hmacTag(secret, payload);
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const chatId = String(parsed?.c ?? '').trim();
+    if (!chatIdPattern.test(chatId)) return null;
+    const name = typeof parsed?.n === 'string' ? parsed.n.trim().slice(0, 40) : '';
+    return { chatId, name };
+  } catch {
+    return null;
+  }
+}
+
+export function buildSetupUrl(publicUrl, secret, { chatId, name = '' }) {
+  const base = String(publicUrl ?? '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/.+/.test(base)) throw new Error('URL pública inválida para gerar link do Telegram.');
+  const token = signTelegramLink(secret, { chatId, name });
+  return `${base}/?tg=${encodeURIComponent(token)}`;
+}
