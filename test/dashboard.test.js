@@ -9,7 +9,7 @@ import { dashboardServer, history, publicOffer } from '../src/dashboard.js';
 const record={origin:'AJU',destination:'GRU',price:900,departure:'2026-12-01T10:00:00',checkedAt:'2026-11-27T10:00:00Z',carrier:'GOL',stops:0};
 test('filtra campos privados e ignora linhas interrompidas do histórico',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'radar-history-'));
- try{const path=join(dir,'h.jsonl');await writeFile(path,JSON.stringify({...record,token:'segredo',searchUrl:'privado'})+'\n{"incompleto"\n');const h=await history(path);assert.equal(h.records.length,1);assert.equal(h.skipped,1);assert.equal(JSON.stringify(h).includes('segredo'),false);assert.equal(publicOffer({...record,price:-1}),null);}finally{await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+ try{const path=join(dir,'h.jsonl');const validUrl='https://www.google.com/travel/flights?hl=pt-br&gl=br&curr=BRL&tfs=CBwQAhoeEgoyMDI3LTA0LTA5agcIARIDQUpVcgcIARIDR1JVAA';await writeFile(path,JSON.stringify({...record,token:'segredo',searchUrl:'privado'})+'\n'+JSON.stringify({...record,searchUrl:validUrl})+'\n{"incompleto"\n');const h=await history(path);assert.equal(h.records.length,2);assert.equal(h.skipped,1);assert.equal(JSON.stringify(h).includes('segredo'),false);assert.equal(JSON.stringify(h).includes('privado'),false);assert.equal(h.records[0].searchUrl,undefined);assert.equal(h.records[1].searchUrl,validUrl);assert.equal(publicOffer({...record,price:-1}),null);}finally{await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
 test('servidor serve demo, bloqueia arquivos privados e métodos de escrita',async()=>{
  const server=dashboardServer({demonstration:true});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

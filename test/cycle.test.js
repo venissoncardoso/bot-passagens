@@ -179,7 +179,9 @@ test('busca e alerta para múltiplos adultos envia adults na SerpApi, grava no h
       const url = new URL(input);
       if (url.hostname === 'api.telegram.org') {
         const body = JSON.parse(opts.body);
-        if (!body.text.includes('para 2 adultos') || !body.text.includes('for+2+adults')) throw Error('Mensagem inesperada: ' + body.text);
+        const m = body.text.match(/https:\\/\\/www\\.google\\.com\\/travel\\/flights\\?[^\\s]+/);
+        const tfs = m ? new URL(m[0]).searchParams.get('tfs') : '';
+        if (!body.text.includes('para 2 adultos') || !tfs || !Buffer.from(tfs, 'base64url').includes(Buffer.from([0x40, 0x01, 0x40, 0x01]))) throw Error('Mensagem inesperada: ' + body.text);
         return { ok: true, json: async () => ({ ok: true }) };
       }
       if (url.hostname !== 'serpapi.com') throw Error('Rede inesperada');

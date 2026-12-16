@@ -347,16 +347,48 @@ function sortRecords(records) {
   return [...records].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
 }
 
+const TFS_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+function encodeGoogleFlightsTfs(origin, destination, departureDate, returnDate, adults) {
+  const from = String(origin ?? '').trim().toUpperCase();
+  const to = String(destination ?? '').trim().toUpperCase();
+  const dep = typeof departureDate === 'string' ? departureDate.slice(0, 10) : '';
+  const ret = typeof returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(returnDate.slice(0, 10)) ? returnDate.slice(0, 10) : null;
+  if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to) || !/^\d{4}-\d{2}-\d{2}$/.test(dep)) return null;
+  const count = Number.isInteger(adults) && adults >= 1 && adults <= 9 ? adults : 1;
+  const vi = n => { const r = []; while (n > 0x7f) { r.push((n & 0x7f) | 0x80); n >>= 7; } r.push(n & 0x7f); return r; };
+  const asc = s => { const r = []; for (let i = 0; i < s.length; i++) r.push(s.charCodeAt(i) & 0x7f); return r; };
+  const vf = (f, v) => [...vi((f << 3) | 0), ...vi(v)];
+  const bf = (f, p) => [...vi((f << 3) | 2), ...vi(p.length), ...p];
+  const place = iata => [...vf(1, 1), ...bf(2, asc(iata))];
+  const leg = (date, o, d) => [...bf(2, asc(date)), ...bf(13, place(o)), ...bf(14, place(d))];
+  const pax = [];
+  for (let i = 0; i < count; i++) pax.push(...vf(8, 1));
+  const bytes = [...vf(1, 28), ...vf(2, 2), ...bf(3, leg(dep, from, to)), ...(ret ? bf(3, leg(ret, to, from)) : []), ...pax, ...vf(9, 1), ...vf(14, 1), ...vf(19, ret ? 1 : 2)];
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += TFS_B64[(n >> 18) & 63] + TFS_B64[(n >> 12) & 63];
+    if (i + 1 < bytes.length) out += TFS_B64[(n >> 6) & 63];
+    if (i + 2 < bytes.length) out += TFS_B64[n & 63];
+  }
+  return out;
+}
+
 function flightSearchUrl(o) {
+  if (typeof o?.searchUrl === 'string' && o.searchUrl) {
+    try {
+      const saved = new URL(o.searchUrl);
+      if (saved.protocol === 'https:' && saved.hostname === 'www.google.com' && saved.pathname === '/travel/flights' && saved.searchParams.has('tfs') && !saved.searchParams.has('api_key')) return saved.href;
+    } catch {}
+  }
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
-  const passengers = `${adults} ${adults === 1 ? 'adult' : 'adults'}`;
-  const query = o.returnDate
-    ? `Round trip flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0, 10)} returning ${o.returnDate} for ${passengers}`
-    : `One way flights from ${o.origin} to ${o.destination} on ${o.departure.slice(0, 10)} for ${passengers}`;
+  const tfs = encodeGoogleFlightsTfs(o.origin, o.destination, o.departure, o.returnDate, adults);
   const url = new URL('https://www.google.com/travel/flights');
-  url.searchParams.set('q', query);
-  url.searchParams.set('curr', 'BRL');
   url.searchParams.set('hl', 'pt-BR');
+  url.searchParams.set('gl', 'BR');
+  url.searchParams.set('curr', 'BRL');
+  if (tfs) url.searchParams.set('tfs', tfs);
   return url.href;
 }
 

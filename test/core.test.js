@@ -40,14 +40,25 @@ test('alerta novo preço ou queda, sem repetir preço igual ou maior', () => {
   assert.throws(() => validate({ ...config, maxAlertsPerCycle: 51 }), /1 e 50/);
 });
 
-test('permite teto nulo e gera link sem credenciais para a rota e data', async () => {
- const { flightLink, message } = await import('../src/core.js');
+test('permite teto nulo e gera link tfs estruturado sem credenciais para a rota e data', async () => {
+ const { flightLink, encodeGoogleFlightsTfs, message } = await import('../src/core.js');
  validate({ ...config, maxPrice: null });
  const o = { origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T13:00', price: 1500, carrier: 'GOL', stops: 0, searchUrl: 'https://serpapi.com/search?api_key=segredo' };
  const url = new URL(flightLink(o));
  assert.equal(url.hostname, 'www.google.com');
- assert.match(url.searchParams.get('q'), /AJU.*GRU.*2026-12-01/);
+ assert.equal(url.pathname, '/travel/flights');
+ assert.equal(url.searchParams.has('q'), false);
  assert.equal(url.searchParams.has('api_key'), false);
+ const tfs = url.searchParams.get('tfs');
+ assert.ok(tfs);
+ const decoded = Buffer.from(tfs, 'base64url').toString('latin1');
+ assert.ok(decoded.includes('2026-12-01'));
+ assert.ok(decoded.includes('AJU'));
+ assert.ok(decoded.includes('GRU'));
+ assert.equal(
+   encodeGoogleFlightsTfs({ origin: 'AJU', destination: 'GRU', departureDate: '2027-04-09', returnDate: '2027-04-11', adults: 1 }),
+   'CBwQAhoeEgoyMDI3LTA0LTA5agcIARIDQUpVcgcIARIDR1JVGh4SCjIwMjctMDQtMTFqBwgBEgNHUlVyBwgBEgNBSlVAAUgBcAGYAQE'
+ );
  assert.match(message(o), /R\$ 1\.500,00/);
  assert.ok(message(o).includes(url.href));
  const original='https://www.google.com/travel/flights?tfs=example&curr=BRL';
@@ -107,7 +118,8 @@ test('suporta de 1 a 9 adultos na validação, link e mensagem', async () => {
   assert.throws(() => validate({ ...config, adults: 2.5 }), /1 e 9 adultos/);
   const o = { origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T13:00', price: 2100, carrier: 'GOL', stops: 0, adults: 3 };
   const url = new URL(flightLink(o));
-  assert.match(url.searchParams.get('q'), /for 3 adults/);
+  const raw = Buffer.from(url.searchParams.get('tfs'), 'base64url');
+  assert.ok(raw.includes(Buffer.from([0x40, 0x01, 0x40, 0x01, 0x40, 0x01])));
   const text = message(o);
   assert.match(text, /R\$ 2\.100,00 para 3 adultos \(total cotado; ~R\$ 700,00 por adulto\)/);
   assert.ok(text.includes(url.href));
@@ -133,7 +145,11 @@ test('valida ida e volta, calcula retorno e formata link e mensagem', async () =
   assert.throws(() => validate({ ...config, tripType: 'round_trip', roundTripDays: 91 }), /Duração/);
   const o = { origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T12:45', returnDate: '2026-12-08', price: 1450, carrier: 'GOL', stops: 0, adults: 2 };
   const url = new URL(flightLink(o));
-  assert.match(url.searchParams.get('q'), /Round trip flights from AJU to GRU on 2026-12-01 returning 2026-12-08 for 2 adults/);
+  const raw = Buffer.from(url.searchParams.get('tfs'), 'base64url');
+  assert.ok(raw.toString('latin1').includes('2026-12-01'));
+  assert.ok(raw.toString('latin1').includes('2026-12-08'));
+  assert.ok(raw.includes(Buffer.from([0x40, 0x01, 0x40, 0x01])));
+  assert.equal(raw.at(-1), 1);
   const text = message(o);
   assert.match(text, /Passagem ida e volta: AJU ⇄ GRU/);
   assert.match(text, /Saída: 01\/12\/2026 10:00/);

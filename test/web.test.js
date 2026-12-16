@@ -149,7 +149,14 @@ test('exportação CSV respeita filtros, inclui BOM UTF-8 e neutraliza fórmulas
   const text = await exportedBlob.text();
   assert.equal(text.startsWith('origem,destino,rota,tipo_viagem,partida,volta,companhia,escalas,adultos,preco_brl,consultado_em,link_google_flights\r\n'), true);
   assert.match(text, /AJU,GRU,Férias SP,ida_e_volta,2026-12-01 08:30:00,2026-12-08,"'=SUM\(A1\), ""GOL""",0,2,1400\.50/);
-  assert.match(text, /Round\+trip\+flights\+from\+AJU\+to\+GRU\+on\+2026-12-01\+returning\+2026-12-08\+for\+2\+adults/);
+  const linkMatch = text.match(/https:\/\/www\.google\.com\/travel\/flights\?[^\r\n,]+/);
+  assert.ok(linkMatch);
+  const linkUrl = new URL(linkMatch[0]);
+  assert.equal(linkUrl.searchParams.has('q'), false);
+  const tfsBuf = Buffer.from(linkUrl.searchParams.get('tfs'), 'base64url');
+  assert.ok(tfsBuf.toString('latin1').includes('2026-12-01'));
+  assert.ok(tfsBuf.toString('latin1').includes('2026-12-08'));
+  assert.ok(tfsBuf.includes(Buffer.from([0x40, 0x01, 0x40, 0x01])));
   assert.doesNotMatch(text, /LATAM/);
 
   get('max').value = '100';
