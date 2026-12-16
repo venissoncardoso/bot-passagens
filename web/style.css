@@ -167,10 +167,12 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 #search-config .digest-toggle input,.trip-form-grid .digest-toggle input{width:17px;height:17px;min-height:17px;margin:0;flex:0 0 auto}
 #search-config .digest-time,.trip-form-grid .digest-time{width:110px;min-height:36px;padding:5px 8px;font-size:.86rem}
 .digest-time[hidden]{display:none}
-.offer-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
-.copy-offer-btn{padding:6px 10px;font-size:.78rem;font-weight:600;border-radius:6px;background:#edf4f7;color:#204f66}
-.copy-offer-btn:hover{background:#dcecf1}
-.copy-offer-btn.copied{background:#087d73;color:#ffffff}
+.offer-open-link{display:inline-flex;align-items:center;gap:4px;padding:7px 13px;border-radius:7px;background:#eaf4f7;color:#144d66;text-decoration:none;font-size:.84rem;font-weight:700;transition:background .15s}
+.offer-open-link:hover{background:#d7eaf0}
+.cell-primary{display:block;font-weight:600;color:#17384b}
+.cell-sub{display:block;font-size:.78rem;color:#627c8d;margin-top:2px}
+.cell-direct{color:#087d73;font-weight:700}
+.cell-price-main{font-weight:800;font-size:.96rem}
 .admin-users-card{margin-top:18px;padding:16px 18px;background:#f6fafb;border:1px solid #dfeaee;border-radius:12px;display:grid;gap:12px}
 .admin-users-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .admin-users-list{display:grid;gap:8px}
@@ -445,9 +447,11 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
 [data-theme="dark"] .best-day-banner,[data-theme="dark"] .tg-link-banner{background:#103635;border-color:#1f635d;color:#a8f5e8}
 [data-theme="dark"] #notice:not(:empty),[data-theme="dark"] .connect-note{background:#122e3d;border-color:#234c60;color:#b7dbe8}
 [data-theme="dark"] #notice.notice-warn:not(:empty){background:#3a2b10;border-color:#694d18;color:#ffd992}
-[data-theme="dark"] .copy-offer-btn{background:#173445;color:#9cd8ee}
-[data-theme="dark"] .copy-offer-btn:hover{background:#1f4459}
-[data-theme="dark"] .copy-offer-btn.copied{background:#0c8579;color:#ffffff}
+[data-theme="dark"] .offer-open-link{background:#163445;color:#8bdcf2}
+[data-theme="dark"] .offer-open-link:hover{background:#1e455c}
+[data-theme="dark"] .cell-primary{color:#edf7fb}
+[data-theme="dark"] .cell-sub{color:#8eadbe}
+[data-theme="dark"] .cell-direct{color:#4ae3cf}
 [data-theme="dark"] .danger-outline{background:#381c1d;border-color:#6b3134;color:#f7a7a2}
 [data-theme="dark"] .landing-pill{background:#113b37;border-color:#1f6a62;color:#79f0dc}
 [data-theme="dark"] .feature-step{background:#113b37;border-color:#1f6a62;color:#79f0dc}

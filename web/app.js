@@ -95,13 +95,14 @@ function formatDuration(mins) {
   if (!Number.isInteger(mins) || mins <= 0) return '';
   return `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}`;
 }
-function shareText(o) {
-  const arrow = o.returnDate ? '⇄' : '→';
-  const dep = `${o.departure.slice(0, 10).split('-').reverse().join('/')} ${o.departure.slice(11, 16)}`;
-  const ret = o.returnDate ? ` · Volta: ${o.returnDate.split('-').reverse().join('/')}` : '';
-  const stops = o.stops === 0 ? 'Voo direto' : Number.isInteger(o.stops) ? `${o.stops} escala(s)` : '—';
-  const dur = formatDuration(o.durationMinutes);
-  return `✈️ ${o.origin} ${arrow} ${o.destination} · ${money(o.price)}\n📅 Saída: ${dep}${ret}\n🛫 ${o.carrier || 'Companhia'} · ${stops}${dur ? ` · ${dur}` : ''}\n🔗 ${flightSearchUrl(o)}`;
+function formatStopsCell(stops, durationMinutes) {
+  const dur = formatDuration(durationMinutes);
+  if (stops === 0) return dur ? `Direto · ${dur}` : 'Direto';
+  if (Number.isInteger(stops) && stops > 0) {
+    const label = stops === 1 ? '1 escala' : `${stops} escalas`;
+    return dur ? `${label} · ${dur}` : label;
+  }
+  return dur || '—';
 }
 function cell(row, text, label) { const td = document.createElement('td'); td.textContent = text; if (label) td.setAttribute?.('data-label', label); row.append(td); return td; }
 function render() {
@@ -174,48 +175,56 @@ function render() {
   for (const o of pageItems) {
     const row = document.createElement('tr');
     const target = targetFor(o);
-    const dur = formatDuration(o.durationMinutes);
-    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota'); cell(row, `${brDateTime(o.departure)}${o.returnDate ? ' · volta ' + brDate(o.returnDate) : ''}`, 'Partida'); cell(row, o.carrier, 'Companhia'); cell(row, `${o.stops ?? '—'}${dur ? ` · ${dur}` : ''}`, 'Escalas');
-    const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
+    cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota');
+    const depTd = cell(row, '', 'Partida');
+    const depMain = document.createElement('span');
+    depMain.className = 'cell-primary';
+    depMain.textContent = brDateTime(o.departure);
+    depTd.append(depMain);
+    if (o.returnDate) {
+      const depSub = document.createElement('small');
+      depSub.className = 'cell-sub';
+      depSub.textContent = `Volta ${brDate(o.returnDate)}`;
+      depTd.append(depSub);
+    }
+    cell(row, o.carrier || '—', 'Companhia');
+    const stopsTd = cell(row, formatStopsCell(o.stops, o.durationMinutes), 'Escalas');
+    if (o.stops === 0) stopsTd.className = 'cell-direct';
+    const priceTd = cell(row, '', 'Preço');
+    const priceMain = document.createElement('span');
+    priceMain.className = 'cell-price-main';
+    priceMain.textContent = o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price);
+    priceTd.append(priceMain);
+    const ins = insightFor(o, allStats);
     if (target !== null) {
       const within = o.price <= target;
       row.className = within ? 'offer-target' : 'offer-above';
       const tag = document.createElement('span');
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
-      tag.textContent = within ? `★ Até ${money(target)}` : `Acima (+${money(o.price - target)})`;
+      tag.textContent = within
+        ? (ins?.isHistoricalLow ? '★ Ideal · Menor preço' : `★ Até ${money(target)}`)
+        : `+${money(o.price - target)}`;
       priceTd.append(tag);
-    }
-    const ins = insightFor(o, allStats);
-    if (ins?.isHistoricalLow) {
+    } else if (ins?.isHistoricalLow) {
+      row.className = 'offer-target';
       const lowTag = document.createElement('span');
       lowTag.className = 'price-badge record-low';
-      lowTag.textContent = '🏆 Menor histórico';
+      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor preço · -${ins.discountPct}%` : '🏆 Menor preço';
       priceTd.append(lowTag);
-    }
-    if (ins?.discountPct >= 5) {
+    } else if (ins?.discountPct >= 5) {
       const avgTag = document.createElement('span');
       avgTag.className = 'price-badge below-avg';
       avgTag.textContent = `📉 -${ins.discountPct}% da média`;
       priceTd.append(avgTag);
     }
-    const a = document.createElement('a'); a.textContent='Ver voos'; a.target='_blank'; a.rel='noopener noreferrer';
-    a.href=flightSearchUrl(o);
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'copy-offer-btn';
-    copyBtn.textContent = 'Copiar';
-    copyBtn.addEventListener?.('click', async () => {
-      try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) await navigator.clipboard.writeText(shareText(o));
-        copyBtn.textContent = '✓ Copiado!';
-        copyBtn.classList?.add('copied');
-        setTimeout(() => { copyBtn.textContent = 'Copiar'; copyBtn.classList?.remove('copied'); }, 1800);
-      } catch {}
-    });
-    const actWrap = document.createElement('span');
-    actWrap.className = 'offer-actions';
-    actWrap.append(a, copyBtn);
-    cell(row, '', 'Consulta').append(actWrap); $('rows').append(row);
+    const a = document.createElement('a');
+    a.className = 'offer-open-link';
+    a.textContent = 'Ver voos ↗';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.href = flightSearchUrl(o);
+    cell(row, '', 'Consulta').append(a);
+    $('rows').append(row);
   }
   const countPrefix = deduped && tableList.length < records.length
     ? `${tableList.length} VOOS ÚNICOS (${records.length} COTAÇÕES)`

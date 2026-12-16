@@ -341,8 +341,8 @@ function dedupeRecords(records) {
 }
 
 function sortRecords(records) {
-  const mode = $('u-sort')?.value || 'recent';
-  if (mode === 'price') return [...records].sort((a, b) => a.price - b.price || a.departure.localeCompare(b.departure) || b.checkedAt.localeCompare(a.checkedAt));
+  const mode = $('u-sort')?.value || 'price';
+  if (mode === 'price') return [...records].sort((a, b) => a.price - b.price || (a.stops ?? 99) - (b.stops ?? 99) || a.departure.localeCompare(b.departure));
   if (mode === 'departure') return [...records].sort((a, b) => a.departure.localeCompare(b.departure) || a.price - b.price || b.checkedAt.localeCompare(a.checkedAt));
   return [...records].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
 }
@@ -365,31 +365,14 @@ function formatDuration(mins) {
   return `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}`;
 }
 
-function shareOfferText(o) {
-  const arrow = o.returnDate ? '⇄' : '→';
-  const dep = `${o.departure.slice(0, 10).split('-').reverse().join('/')} ${o.departure.slice(11, 16)}`;
-  const ret = o.returnDate ? ` · Volta: ${o.returnDate.split('-').reverse().join('/')}` : '';
-  const stops = o.stops === 0 ? 'Voo direto' : Number.isInteger(o.stops) ? `${o.stops} escala(s)` : '—';
-  const dur = formatDuration(o.durationMinutes);
-  return `✈️ ${o.origin} ${arrow} ${o.destination} · ${money(o.price)}\n📅 Saída: ${dep}${ret}\n🛫 ${o.carrier || 'Companhia'} · ${stops}${dur ? ` · ${dur}` : ''}\n🔗 ${flightSearchUrl(o)}`;
-}
-
-async function copyOffer(o, btn) {
-  const text = shareOfferText(o);
-  try {
-    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-    else {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.append(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    btn.textContent = '✓ Copiado!';
-    btn.classList.add('copied');
-    setTimeout(() => { btn.textContent = 'Copiar'; btn.classList.remove('copied'); }, 1800);
-  } catch {}
+function formatStopsCell(stops, durationMinutes) {
+  const dur = formatDuration(durationMinutes);
+  if (stops === 0) return dur ? `Direto · ${dur}` : 'Direto';
+  if (Number.isInteger(stops) && stops > 0) {
+    const label = stops === 1 ? '1 escala' : `${stops} escalas`;
+    return dur ? `${label} · ${dur}` : label;
+  }
+  return dur || '—';
 }
 
 function cell(row, text, label) {
@@ -554,47 +537,54 @@ function renderOffers() {
     const row = document.createElement('tr');
     const target = targetFor(o);
     cell(row, `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`, 'Rota');
-    cell(row, `${brDateTime(o.departure)}${o.returnDate ? ' · volta ' + brDate(o.returnDate) : ''}`, 'Partida');
-    cell(row, o.carrier, 'Companhia');
-    const dur = formatDuration(o.durationMinutes);
-    cell(row, `${o.stops ?? '—'}${dur ? ` · ${dur}` : ''}`, 'Escalas');
-    const priceTd = cell(row, o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price), 'Preço');
+    const depTd = cell(row, '', 'Partida');
+    const depMain = document.createElement('span');
+    depMain.className = 'cell-primary';
+    depMain.textContent = brDateTime(o.departure);
+    depTd.append(depMain);
+    if (o.returnDate) {
+      const depSub = document.createElement('small');
+      depSub.className = 'cell-sub';
+      depSub.textContent = `Volta ${brDate(o.returnDate)}`;
+      depTd.append(depSub);
+    }
+    cell(row, o.carrier || '—', 'Companhia');
+    const stopsTd = cell(row, formatStopsCell(o.stops, o.durationMinutes), 'Escalas');
+    if (o.stops === 0) stopsTd.className = 'cell-direct';
+    const priceTd = cell(row, '', 'Preço');
+    const priceMain = document.createElement('span');
+    priceMain.className = 'cell-price-main';
+    priceMain.textContent = o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price);
+    priceTd.append(priceMain);
+    const ins = priceInsightFor(o, allStats);
     if (target !== null) {
       const within = o.price <= target;
       row.className = within ? 'offer-target' : 'offer-above';
       const tag = document.createElement('span');
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
-      tag.textContent = within ? `★ Até ${money(target)}` : `Acima (+${money(o.price - target)})`;
+      tag.textContent = within
+        ? (ins?.isHistoricalLow ? '★ Ideal · Menor preço' : `★ Até ${money(target)}`)
+        : `+${money(o.price - target)}`;
       priceTd.append(tag);
-    }
-    const ins = priceInsightFor(o, allStats);
-    if (ins?.isHistoricalLow) {
+    } else if (ins?.isHistoricalLow) {
+      row.className = 'offer-target';
       const lowTag = document.createElement('span');
       lowTag.className = 'price-badge record-low';
-      lowTag.textContent = '🏆 Menor histórico';
+      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor preço · -${ins.discountPct}%` : '🏆 Menor preço';
       priceTd.append(lowTag);
-    }
-    if (ins?.discountPct >= 5) {
+    } else if (ins?.discountPct >= 5) {
       const avgTag = document.createElement('span');
       avgTag.className = 'price-badge below-avg';
       avgTag.textContent = `📉 -${ins.discountPct}% da média`;
       priceTd.append(avgTag);
     }
     const a = document.createElement('a');
-    a.textContent = 'Ver voos';
+    a.className = 'offer-open-link';
+    a.textContent = 'Ver voos ↗';
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.href = flightSearchUrl(o);
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'copy-offer-btn';
-    copyBtn.textContent = 'Copiar';
-    copyBtn.title = 'Copiar oferta para WhatsApp ou Telegram';
-    copyBtn.addEventListener('click', () => copyOffer(o, copyBtn));
-    const actWrap = document.createElement('span');
-    actWrap.className = 'offer-actions';
-    actWrap.append(a, copyBtn);
-    cell(row, '', 'Consulta').append(actWrap);
+    cell(row, '', 'Consulta').append(a);
     tbody.append(row);
   }
 
@@ -606,12 +596,10 @@ function renderOffers() {
     tbody.append(row);
   }
 
-  const countPrefix = deduped && tableList.length < records.length
-    ? `${tableList.length} VOOS ÚNICOS (${records.length} COTAÇÕES)`
-    : `${tableList.length} REGISTROS`;
-  $('u-table-count').textContent = inTarget + aboveTarget > 0
-    ? `${countPrefix} · ${inTarget} EM DESTAQUE · ${aboveTarget} ACIMA`
-    : countPrefix;
+  const countLabel = `${tableList.length} ${tableList.length === 1 ? 'oferta' : 'ofertas'}`;
+  $('u-table-count').textContent = inTarget > 0
+    ? `${countLabel} · ${inTarget} em destaque`
+    : countLabel;
 
   $('u-pagination-bar').hidden = tableList.length === 0;
   $('u-page-summary').textContent = tableList.length ? `Exibindo ${startIndex + 1}–${startIndex + pageItems.length} de ${tableList.length}` : '';
