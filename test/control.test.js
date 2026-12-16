@@ -148,7 +148,7 @@ test('salva múltiplas rotas com orçamento compartilhado e exige pelo menos uma
    timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
    routes:[{id:'exata',name:'Exata',enabled:true,origin:'AJU',destinations:['GRU'],tripType:'round_trip',roundTripDays:null,startDate:f.config.startDate,endDate:new Date(Date.now()+6*86400000).toISOString().slice(0,10),adults:1,maxPrice:null}]
   });
-  assert.equal((await c.get()).maxCalls,1);
+  assert.equal((await c.get()).maxCalls,3);
   await assert.rejects(c.save({
    timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
    routes:[{id:'pausada',name:'Pausada',enabled:false,origin:'AJU',destinations:['GRU'],startDate:f.config.startDate,endDate:f.config.endDate,adults:1,maxPrice:null}]

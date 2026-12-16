@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
-import { resolveRoutes, resolveOrigins, sanitizeFlightUrl, sanitizeLayovers, sanitizeReturnLeg } from './core.js';
+import { resolveRoutes, resolveOrigins, sanitizeFlightUrl, sanitizeLayovers, sanitizeReturnLeg, offerMatchesRoute } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
@@ -132,28 +132,6 @@ async function readBody(req, limit = 50000) {
   return body;
 }
 
-function offerMatchesRoute(offer, route) {
-  if (!offer || !route) return false;
-  const origins = Array.isArray(route.origins) && route.origins.length ? route.origins : (route.origin ? [route.origin] : []);
-  const destinations = Array.isArray(route.destinations) ? route.destinations : [];
-  if (origins.length && !origins.includes(offer.origin)) return false;
-  if (destinations.length && !destinations.includes(offer.destination)) return false;
-  const routeTrip = route.tripType ?? 'one_way';
-  const offerTrip = offer.returnDate || offer.tripType === 'round_trip' ? 'round_trip' : 'one_way';
-  if (offerTrip !== routeTrip) return false;
-  if ((offer.adults ?? 1) !== (route.adults ?? 1)) return false;
-  const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(depDate)) return false;
-  if (routeTrip === 'round_trip' && !route.roundTripDays) {
-    if (route.startDate && depDate !== route.startDate) return false;
-    if (route.endDate && offer.returnDate !== route.endDate) return false;
-  } else {
-    if (route.startDate && depDate < route.startDate) return false;
-    if (route.endDate && depDate > route.endDate) return false;
-  }
-  return true;
-}
-
 export function dashboardServer({
   base = root,
   demonstration = false,
@@ -188,7 +166,26 @@ export function dashboardServer({
     return { resolvedBotToken, resolvedAdminChatId, resolvedBotUsername, adminSecret };
   };
 
-  const clientKey = req => String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket?.remoteAddress || 'local';
+  const clientKey = req => {
+    const remote = req.socket?.remoteAddress || 'local';
+    const isLoopback = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+    if (isLoopback && typeof req.headers['x-forwarded-for'] === 'string' && req.headers['x-forwarded-for'].trim()) {
+      const hops = req.headers['x-forwarded-for'].split(',').map(s => s.trim()).filter(Boolean);
+      if (hops.length) return hops.at(-1);
+    }
+    return remote;
+  };
+  const pruneRateMaps = now => {
+    if (loginAttempts.size > 200) {
+      for (const [k, v] of loginAttempts) if (now - v.firstAt > 5 * 60000) loginAttempts.delete(k);
+    }
+    if (draftAttempts.size > 200) {
+      for (const [k, arr] of draftAttempts) {
+        const kept = arr.filter(ts => now - ts < 10 * 60000);
+        if (kept.length) draftAttempts.set(k, kept); else draftAttempts.delete(k);
+      }
+    }
+  };
   const isRateLimited = ip => {
     const now = Date.now();
     const entry = loginAttempts.get(ip);
@@ -198,6 +195,7 @@ export function dashboardServer({
   };
   const recordLoginFailure = ip => {
     const now = Date.now();
+    pruneRateMaps(now);
     const entry = loginAttempts.get(ip);
     if (!entry || now - entry.firstAt > 5 * 60000) loginAttempts.set(ip, { count: 1, firstAt: now });
     else entry.count++;
@@ -307,8 +305,9 @@ export function dashboardServer({
         if (tgToken !== null) {
           const session = verifyTelegramLink(secrets.resolvedBotToken, tgToken);
           if (!session) { respond(400, { error: 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.' }); return; }
+          const sessionCookie = signTelegramLink(secrets.resolvedBotToken, { chatId: session.chatId, name: session.name, ttlSeconds: SESSION_MAX_AGE });
           respond(200, { ok: true, ...session, ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {}) }, {
-            'Set-Cookie': makeCookie('radar_tg', tgToken, { maxAge: SESSION_MAX_AGE, secure: secureCookie })
+            'Set-Cookie': makeCookie('radar_tg', sessionCookie, { maxAge: SESSION_MAX_AGE, secure: secureCookie })
           });
           return;
         }
@@ -332,6 +331,7 @@ export function dashboardServer({
         if (!validSameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Origem ou formato inválido.' }); return; }
         const ip = clientKey(req);
         const now = Date.now();
+        pruneRateMaps(now);
         const recentDrafts = (draftAttempts.get(ip) ?? []).filter(ts => now - ts < 10 * 60000);
         if (recentDrafts.length >= 15) { respond(429, { error: 'Muitas tentativas recentes. Aguarde alguns minutos.' }); return; }
         recentDrafts.push(now);
@@ -364,7 +364,7 @@ export function dashboardServer({
         const status = pendingTrips.checkAndClaim(code, secret);
         if (!status) { respond(404, { error: 'Rascunho não encontrado ou expirado.' }); return; }
         if (status.status === 'confirmed' && status.user?.chatId && secrets.resolvedBotToken) {
-          const tgCookie = signTelegramLink(secrets.resolvedBotToken, { chatId: status.user.chatId, name: status.user.name });
+          const tgCookie = signTelegramLink(secrets.resolvedBotToken, { chatId: status.user.chatId, name: status.user.name, ttlSeconds: SESSION_MAX_AGE });
           respond(200, { status: 'confirmed', user: status.user }, {
             'Set-Cookie': makeCookie('radar_tg', tgCookie, { maxAge: SESSION_MAX_AGE, secure: secureCookie })
           });
@@ -462,7 +462,7 @@ export function dashboardServer({
           let searchMessage = null;
           if (input?.autoSearch === true && result.searchChanged && typeof controller.searchUserRoutes === 'function') {
             try {
-              const s = await controller.searchUserRoutes(session.chatId, { includeDefault, isAdmin: includeDefault, cooldownMs: 60 * 1000 });
+              const s = await controller.searchUserRoutes(session.chatId, { includeDefault, isAdmin: includeDefault });
               searchStarted = true;
               nextAvailableAt = s.nextAvailableAt ?? null;
             } catch (searchErr) {

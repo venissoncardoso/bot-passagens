@@ -136,6 +136,17 @@ export function airportPicker(catalog, form, { onChange } = {}) {
       originSide.fill(initialOrigins);
       destinationSide.fill(initialDestinations);
     },
+    draftValues() {
+      const origins = originSide.expanded();
+      const destinations = destinationSide.expanded();
+      return {
+        origin: origins[0] ?? '',
+        origins,
+        originSelection: originSide.selection(),
+        destinations,
+        destinationSelection: destinationSide.selection()
+      };
+    },
     values() {
       originSide.confirmPending('a origem');
       destinationSide.confirmPending('o destino');

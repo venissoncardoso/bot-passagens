@@ -74,20 +74,14 @@ test('fluxo direto sem vai-e-volta: usuário monta viagem em /, ativa em 1 toque
     assert.equal(waitPoll.status, 200);
     assert.equal((await waitPoll.json()).status, 'pending');
 
-    // 3. Usuário toca "Iniciar" no Telegram (/start v_<code>) -> bot salva viagem e confirma!
+    // 3. Usuário abre /start v_<code> no Telegram -> bot mostra resumo e exige botão explícito de confirmação (anti-CSRF)
     const tgCalls = [];
     const fakeFetch = async (url, opts) => {
-      tgCalls.push(JSON.parse(opts.body));
+      tgCalls.push({ url, body: JSON.parse(opts.body) });
       return { ok: true, json: async () => ({ ok: true }) };
     };
     const dataProvider = await createBotDataProvider(baseUrl, controller);
-    await handleTelegramUpdate({
-      update_id: 1,
-      message: {
-        chat: { id: 8936308502, type: 'private', first_name: 'Soanny' },
-        text: `/start v_${created.code}`
-      }
-    }, {
+    const botOpts = {
       token: botToken,
       publicUrl: 'https://radar-passagens.tail050eea.ts.net',
       adminChatId: '524372768',
@@ -95,10 +89,34 @@ test('fluxo direto sem vai-e-volta: usuário monta viagem em /, ativa em 1 toque
       dataProvider,
       pendingTrips,
       fetchImpl: fakeFetch
-    });
+    };
+    await handleTelegramUpdate({
+      update_id: 1,
+      message: {
+        chat: { id: 8936308502, type: 'private', first_name: 'Soanny' },
+        text: `/start v_${created.code}`
+      }
+    }, botOpts);
     assert.equal(tgCalls.length, 1);
-    assert.match(tgCalls[0].text, /Viagem ativada com sucesso!/);
-    assert.match(tgCalls[0].text, /AJU ⇄ REC/);
+    assert.match(tgCalls[0].body.text, /Confirmar ativação desta viagem/);
+    assert.match(tgCalls[0].body.text, /AJU ⇄ REC/);
+    // Antes do clique de confirmação, polling continua pending (não entrega sessão)
+    const stillPending = await (await fetch(`${origin}/api/user/pending-status?code=${encodeURIComponent(created.code)}&secret=${encodeURIComponent(created.claimSecret)}`)).json();
+    assert.equal(stillPending.status, 'pending');
+
+    // 3b. Usuário toca em "✅ Confirmar e ativar viagem" -> bot salva viagem e confirma!
+    await handleTelegramUpdate({
+      update_id: 2,
+      callback_query: {
+        id: 'cb-confirm-1',
+        from: { id: 8936308502, first_name: 'Soanny' },
+        data: `pending:confirm:${created.code}`,
+        message: { chat: { id: 8936308502, type: 'private', first_name: 'Soanny' } }
+      }
+    }, botOpts);
+    const confirmMsg = tgCalls.find(c => c.url.includes('/sendMessage') && /Viagem ativada com sucesso!/.test(c.body.text));
+    assert.ok(confirmMsg);
+    assert.match(confirmMsg.body.text, /AJU ⇄ REC/);
 
     // 4. Polling da aba aberta recebe status=confirmed + cookie HttpOnly radar_tg automaticamente!
     const claimRes = await fetch(`${origin}/api/user/pending-status?code=${encodeURIComponent(created.code)}&secret=${encodeURIComponent(created.claimSecret)}`);
@@ -124,7 +142,7 @@ test('fluxo direto sem vai-e-volta: usuário monta viagem em /, ativa em 1 toque
       update_id: 2,
       message: { chat: { id: 8936308502, type: 'private', first_name: 'Soanny' }, text: `/start v_${created.code}` }
     }, { token: botToken, publicUrl: 'https://radar-passagens.tail050eea.ts.net', dataProvider, pendingTrips, fetchImpl: fakeFetch });
-    assert.match(tgCalls[0].text, /já foi usado ou expirou/);
+    assert.match(tgCalls[0].body.text, /já foi usado ou expirou/);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

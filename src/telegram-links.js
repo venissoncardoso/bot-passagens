@@ -13,15 +13,16 @@ function verifyTag(secret, payload, provided) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function signTelegramLink(secret, { chatId, name = '', ttlSeconds = null, now = Date.now() }) {
+export function signTelegramLink(secret, { chatId, name = '', ttlSeconds = 30 * 86400, now = Date.now() }) {
   const cleanId = String(chatId ?? '').trim();
   if (!secret || !chatIdPattern.test(cleanId)) throw new Error('Dados inválidos para gerar link do Telegram.');
   const cleanName = String(name ?? '').trim().slice(0, 40);
-  const exp = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.floor(now / 1000) + Math.max(60, Math.floor(ttlSeconds)) : null;
+  const resolvedTtl = Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.max(60, Math.floor(ttlSeconds)) : 30 * 86400;
+  const exp = Math.floor(now / 1000) + resolvedTtl;
   const payload = Buffer.from(JSON.stringify({
     c: cleanId,
     ...(cleanName ? { n: cleanName } : {}),
-    ...(exp ? { e: exp } : {})
+    e: exp
   }), 'utf8').toString('base64url');
   return `${payload}.${hmacTag(secret, payload)}`;
 }
@@ -36,9 +37,7 @@ export function verifyTelegramLink(secret, token, { now = Date.now() } = {}) {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     const chatId = String(parsed?.c ?? '').trim();
     if (!chatIdPattern.test(chatId)) return null;
-    if (parsed?.e !== undefined) {
-      if (!Number.isInteger(parsed.e) || parsed.e <= Math.floor(now / 1000)) return null;
-    }
+    if (!Number.isInteger(parsed?.e) || parsed.e <= Math.floor(now / 1000)) return null;
     const name = typeof parsed?.n === 'string' ? parsed.n.trim().slice(0, 40) : '';
     return { chatId, name };
   } catch {

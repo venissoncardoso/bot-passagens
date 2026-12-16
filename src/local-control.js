@@ -1,4 +1,5 @@
 import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -65,7 +66,7 @@ const cleanTime = value => (value === '' || value === undefined || value === nul
 const cleanMinPriceDrop = value => (value === '' || value === undefined || value === null || value === 0 ? null : value);
 const cleanMaxAlerts = value => (value === '' || value === undefined || value === null ? 5 : value);
 
-export function cleanConfig(input) {
+export function cleanConfig(input, { allowAllPaused = false } = {}) {
   const quietHoursStart = cleanTime(input.quietHoursStart);
   const quietHoursEnd = cleanTime(input.quietHoursEnd);
   const minPriceDrop = cleanMinPriceDrop(input.minPriceDrop);
@@ -100,8 +101,10 @@ export function cleanConfig(input) {
       routes
     };
     validate(config);
-    if (!routes.some(r => r.enabled)) throw Error('Mantenha pelo menos uma rota ativa.');
-    if (!routes.some(r => r.enabled && dates({ ...r, timezone: config.timezone }).length > 0)) throw Error('O período da viagem já terminou em todas as rotas ativas.');
+    if (!allowAllPaused) {
+      if (!routes.some(r => r.enabled)) throw Error('Mantenha pelo menos uma rota ativa.');
+      if (!routes.some(r => r.enabled && dates({ ...r, timezone: config.timezone }).length > 0)) throw Error('O período da viagem já terminou em todas as rotas ativas.');
+    }
     return config;
   }
   const fields = cleanRouteFields(input);
@@ -260,13 +263,19 @@ export function localControl(base, customLaunch, customTelegram) {
       const config = await read();
       const usage = await readUsage();
       const routes = resolveRoutes(config);
-      const active = routes.filter(r => r.enabled);
+      const active = routes.filter(r => {
+        if (!r.enabled) return false;
+        try { return dates(r).length > 0; } catch { return false; }
+      });
       const calendarCalls = active.reduce((sum, r) => sum + r.origins.length * r.destinations.length, 0);
       const details = config.maxDetailsPerCycle ?? 3;
       const allSingleDay = active.length > 0 && active.every(r => {
         try { return dates(r).length === 1; } catch { return false; }
       });
-      const maxCalls = calendarCalls === 0 ? 0 : (allSingleDay && calendarCalls <= details ? calendarCalls : calendarCalls + details);
+      const detailCount = calendarCalls === 0 ? 0 : (allSingleDay && calendarCalls <= details ? calendarCalls : Math.min(details, calendarCalls > 0 ? details : 0));
+      const hasRoundTrip = active.some(r => r.tripType === 'round_trip');
+      const returnCalls = hasRoundTrip ? detailCount * 2 : 0;
+      const maxCalls = calendarCalls === 0 ? 0 : (allSingleDay && calendarCalls <= details ? calendarCalls + returnCalls : calendarCalls + detailCount + returnCalls);
       return {
         config, routes, job,
         monitor: await monitorSnapshot(),
@@ -275,7 +284,7 @@ export function localControl(base, customLaunch, customTelegram) {
       };
     },
     async save(input) {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de alterar a configuração.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de alterar a configuração.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
       try {
@@ -286,18 +295,19 @@ export function localControl(base, customLaunch, customTelegram) {
         return { config };
       } finally { if (release) await release(); busy = false; }
     },
-    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, maxPerUser = 3 } = {}) {
+    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3 } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       if (!/^-?\d{5,20}$/.test(cleanChatId)) throw Error('Sessão do Telegram inválida.');
       if (!Array.isArray(userRoutes)) throw Error('Lista de viagens inválida.');
       if (userRoutes.length > maxPerUser) throw Error(`Você pode acompanhar até ${maxPerUser} viagens simultaneamente.`);
-      if (busy || job?.state === 'running') throw Error('Há uma operação em andamento. Aguarde alguns segundos e tente novamente.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running') throw Error('Há uma operação em andamento. Aguarde alguns segundos e tente novamente.');
       busy = true;
       let release;
       try {
         const current = await read();
         const existingRoutes = resolveRoutes(current);
         const prevUserRoutes = existingRoutes.filter(r => belongsToUser(r, cleanChatId, includeDefault));
+        const prevById = new Map(prevUserRoutes.map(r => [r.id, r]));
         const prevSigById = new Map(prevUserRoutes.map(r => [r.id, routeSearchSignature(r)]));
         const ownedIds = new Set(prevUserRoutes.map(r => r.id));
         const otherRoutes = existingRoutes.filter(r => !belongsToUser(r, cleanChatId, includeDefault));
@@ -309,20 +319,22 @@ export function localControl(base, customLaunch, customTelegram) {
           const requestedId = typeof r?.id === 'string' ? r.id.trim() : '';
           let id = requestedId && ownedIds.has(requestedId) && !usedIds.has(requestedId.toLowerCase()) ? requestedId : '';
           if (!id) {
-            for (let n = 1; n <= 99; n++) {
-              const candidate = `u-${suffix}-${n}`;
+            for (let n = 0; n < 20; n++) {
+              const candidate = `u-${suffix}-${randomBytes(3).toString('hex')}`;
               if (!usedIds.has(candidate.toLowerCase())) { id = candidate; break; }
             }
             if (!id) id = `u-${suffix}-${Date.now()}`;
           }
           usedIds.add(id.toLowerCase());
-          return { ...(r ?? {}), id, telegramChatId: cleanChatId };
+          const prevRoute = prevById.get(id);
+          const preserveDefaultNull = includeDefault && prevRoute && !prevRoute.telegramChatId;
+          return { ...(r ?? {}), id, telegramChatId: preserveDefaultNull ? null : cleanChatId };
         });
-        const merged = cleanConfig({ ...current, routes: [...otherRoutes, ...sanitizedUserRoutes] });
+        const merged = cleanConfig({ ...current, routes: [...otherRoutes, ...sanitizedUserRoutes] }, { allowAllPaused: true });
         await mkdir(new URL('data/', base), { recursive: true });
         if (!monitorProc) release = await acquireLock(new URL('data/monitor.lock', base));
         await writeConfigAtomic(merged);
-        const savedRoutes = merged.routes.filter(r => r.telegramChatId === cleanChatId);
+        const savedRoutes = merged.routes.filter(r => belongsToUser(r, cleanChatId, includeDefault));
         const searchChanged = savedRoutes.some(r => r.enabled !== false && prevSigById.get(r.id) !== routeSearchSignature(r));
         return { routes: savedRoutes, searchChanged };
       } finally { if (release) await release(); busy = false; }
@@ -334,7 +346,7 @@ export function localControl(base, customLaunch, customTelegram) {
       const { id: _id, telegramChatId: _tg, ...sanitized } = cleaned.routes[0];
       return sanitized;
     },
-    async addUserRoute(chatId, routeInput, { includeDefault = false, maxPerUser = 3 } = {}) {
+    async addUserRoute(chatId, routeInput, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3 } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       const current = await read();
       const existing = resolveRoutes(current);
@@ -345,7 +357,7 @@ export function localControl(base, customLaunch, customTelegram) {
       return result.routes.at(-1) ?? null;
     },
     async search() {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor contínuo antes de executar uma busca manual.' : 'Já existe uma busca ou configuração em andamento.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor contínuo antes de executar uma busca manual.' : 'Já existe uma busca ou configuração em andamento.');
       busy = true;
       let release;
       try {
@@ -364,7 +376,7 @@ export function localControl(base, customLaunch, customTelegram) {
       } finally { if (release) await release(); busy = false; }
     },
     async startMonitor() {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'O monitor já está em execução pelo painel.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'O monitor já está em execução pelo painel.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
       try {
@@ -406,10 +418,12 @@ export function localControl(base, customLaunch, customTelegram) {
       const child = monitorProc;
       await new Promise(resolve => {
         let settled = false;
-        const done = () => { if (!settled) { settled = true; clearTimeout(fallback); resolve(); } };
+        const done = () => { if (!settled) { settled = true; clearTimeout(fallback); clearTimeout(hardFallback); resolve(); } };
         child.once('exit', done);
         child.once('error', done);
-        const fallback = setTimeout(() => { try { child.kill?.(); } catch {} done(); }, 5000);
+        const hardFallback = setTimeout(() => done(), 7500);
+        hardFallback.unref?.();
+        const fallback = setTimeout(() => { try { child.kill?.('SIGKILL'); } catch {} }, 5000);
         fallback.unref?.();
         if (typeof child.send === 'function' && child.connected) {
           try { child.send('stop'); } catch { try { child.kill?.('SIGTERM'); } catch {} }
@@ -426,7 +440,7 @@ export function localControl(base, customLaunch, customTelegram) {
       return true;
     },
     async resetUsage() {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de zerar o contador local.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de zerar o contador local.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
       try {
@@ -466,20 +480,20 @@ export function localControl(base, customLaunch, customTelegram) {
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running') {
         throw Error('Há uma consulta em andamento no momento. Aguarde alguns instantes e tente novamente.');
       }
-      const limits = await readUserLimits();
-      const lastRun = Number(limits[cleanChatId]) || 0;
-      const elapsed = Date.now() - lastRun;
-      if (lastRun > 0 && elapsed < cooldownMs) {
-        const remainingMin = Math.max(1, Math.ceil((cooldownMs - elapsed) / 60000));
-        const h = Math.floor(remainingMin / 60);
-        const m = remainingMin % 60;
-        const err = new Error(`Busca rápida já utilizada recentemente. Disponível novamente em ${h > 0 ? `${h}h${m ? ` ${m}min` : ''}` : `${m}min`}.`);
-        err.status = 429;
-        throw err;
-      }
       busy = true;
       let release;
       try {
+        const limits = await readUserLimits();
+        const lastRun = Number(limits[cleanChatId]) || 0;
+        const elapsed = Date.now() - lastRun;
+        if (lastRun > 0 && elapsed < cooldownMs) {
+          const remainingMin = Math.max(1, Math.ceil((cooldownMs - elapsed) / 60000));
+          const h = Math.floor(remainingMin / 60);
+          const m = remainingMin % 60;
+          const err = new Error(`Busca rápida já utilizada recentemente. Disponível novamente em ${h > 0 ? `${h}h${m ? ` ${m}min` : ''}` : `${m}min`}.`);
+          err.status = 429;
+          throw err;
+        }
         await verifyEnv();
         const config = cleanConfig(await read());
         const routes = resolveRoutes(config);
@@ -511,7 +525,7 @@ export function localControl(base, customLaunch, customTelegram) {
       } finally { if (release) await release(); busy = false; }
     },
     async pruneExpiredRoutes() {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de limpar viagens expiradas.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de limpar viagens expiradas.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
       try {
@@ -548,7 +562,7 @@ export function localControl(base, customLaunch, customTelegram) {
       };
     },
     async restoreBackup(payload) {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de restaurar um backup.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de restaurar um backup.' : 'Há uma operação em andamento. Aguarde o término.');
       if (!payload || typeof payload !== 'object' || !payload.config) throw Error('Arquivo de backup inválido: campo "config" ausente.');
       busy = true;
       let release;
@@ -571,7 +585,7 @@ export function localControl(base, customLaunch, customTelegram) {
       } finally { if (release) await release(); busy = false; }
     },
     async clearHistory() {
-      if (busy || job?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de limpar o histórico.' : 'Há uma operação em andamento. Aguarde o término.');
+      if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'Pare o monitor antes de limpar o histórico.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
       try {

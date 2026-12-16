@@ -29,13 +29,18 @@ export function diffDays(startIso, endIso) {
 const weekdayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 export function dates(config, now = new Date()) {
-  if ((config.tripType ?? 'one_way') === 'round_trip' && !Number.isInteger(config.roundTripDays)) {
-    return config.startDate >= today(config.timezone, now) ? [config.startDate] : [];
-  }
-  const start = [config.startDate, today(config.timezone, now)].sort().at(-1);
   const allowed = Array.isArray(config.departureWeekdays) && config.departureWeekdays.length
     ? new Set(config.departureWeekdays)
     : null;
+  if ((config.tripType ?? 'one_way') === 'round_trip' && !Number.isInteger(config.roundTripDays)) {
+    if (config.startDate < today(config.timezone, now)) return [];
+    if (allowed) {
+      const dow = new Date(`${config.startDate}T12:00:00Z`).getUTCDay();
+      if (!allowed.has(dow)) return [];
+    }
+    return [config.startDate];
+  }
+  const start = [config.startDate, today(config.timezone, now)].sort().at(-1);
   const result = [];
   for (let d = new Date(`${start}T12:00:00Z`); d.toISOString().slice(0, 10) <= config.endDate; d.setUTCDate(d.getUTCDate() + 1)) {
     if (!allowed || allowed.has(d.getUTCDay())) result.push(d.toISOString().slice(0, 10));
@@ -206,13 +211,49 @@ export function validate(c) {
   validateRoute(c, c.timezone);
 }
 
-export function matchesFilters(offer, config = {}) {
+export function offerMatchesRoute(offer, route) {
+  if (!offer || !route) return false;
+  const origins = Array.isArray(route.origins) && route.origins.length ? route.origins : (route.origin ? [route.origin] : []);
+  const destinations = Array.isArray(route.destinations) ? route.destinations : [];
+  if (origins.length && !origins.includes(offer.origin)) return false;
+  if (destinations.length && !destinations.includes(offer.destination)) return false;
+  const routeTrip = route.tripType ?? 'one_way';
+  const offerTrip = offer.returnDate || offer.tripType === 'round_trip' ? 'round_trip' : 'one_way';
+  if (offerTrip !== routeTrip) return false;
+  if (Number.isInteger(route.adults) && (offer.adults ?? 1) !== route.adults) return false;
+  const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(depDate)) return false;
+  if (routeTrip === 'round_trip' && !Number.isInteger(route.roundTripDays)) {
+    if (route.startDate && depDate !== route.startDate) return false;
+    if (route.endDate && offer.returnDate !== route.endDate) return false;
+  } else {
+    if (route.startDate && depDate < route.startDate) return false;
+    if (route.endDate && depDate > route.endDate) return false;
+    if (routeTrip === 'round_trip' && Number.isInteger(route.roundTripDays) && typeof offer.returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(offer.returnDate)) {
+      if (diffDays(depDate, offer.returnDate) !== route.roundTripDays) return false;
+    }
+  }
+  return true;
+}
+
+export function matchesLegFilters(leg, config = {}) {
+  if (!leg) return true;
   if (config.maxStops !== undefined && config.maxStops !== null) {
-    if (!Number.isInteger(offer.stops) || offer.stops > config.maxStops) return false;
+    if (!Number.isInteger(leg.stops) || leg.stops > config.maxStops) return false;
   }
   if (Number.isInteger(config.maxDurationHours) && config.maxDurationHours > 0) {
-    if (Number.isInteger(offer.durationMinutes) && offer.durationMinutes > config.maxDurationHours * 60) return false;
+    if (Number.isInteger(leg.durationMinutes) && leg.durationMinutes > config.maxDurationHours * 60) return false;
   }
+  if (Array.isArray(config.airlines) && config.airlines.length && leg.carrier) {
+    const carrier = foldText(leg.carrier);
+    if (!config.airlines.some(a => carrier.includes(foldText(a)))) return false;
+  }
+  return true;
+}
+
+export function matchesFilters(offer, config = {}) {
+  if (!matchesLegFilters(offer, config)) return false;
+  if (offer.returnLeg && !matchesLegFilters(offer.returnLeg, config)) return false;
   if (Array.isArray(config.departureWeekdays) && config.departureWeekdays.length) {
     const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(depDate)) {
@@ -229,10 +270,6 @@ export function matchesFilters(offer, config = {}) {
       if (start <= end ? (time < start || time > end) : (time < start && time > end)) return false;
     } else if (start && time < start) return false;
     else if (end && time > end) return false;
-  }
-  if (Array.isArray(config.airlines) && config.airlines.length) {
-    const carrier = foldText(offer.carrier);
-    if (!config.airlines.some(a => carrier.includes(foldText(a)))) return false;
   }
   return true;
 }

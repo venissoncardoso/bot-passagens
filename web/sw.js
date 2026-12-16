@@ -1,4 +1,4 @@
-const CACHE_NAME = 'radar-passagens-v1';
+const CACHE_NAME = 'radar-passagens-v2';
 const STATIC_ASSETS = ['/style.css', '/icon-192.png', '/icon-512.png', '/bot-avatar.jpg', '/manifest.json'];
 
 self.addEventListener('install', event => {
@@ -22,6 +22,15 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return;
   event.respondWith(
-    fetch(req).catch(() => caches.match(req))
+    fetch(req).then(res => {
+      if (res.ok && STATIC_ASSETS.includes(url.pathname)) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+      }
+      return res;
+    }).catch(async () => {
+      const cached = await caches.match(req);
+      return cached || new Response('Sem conexão com o Radar de Passagens no momento.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    })
   );
 });

@@ -1,21 +1,31 @@
 export function insightGroupKey(o) {
   if (!o) return '';
-  if (o.routeId) return `r:${o.routeId}`;
   const trip = o.returnDate || o.tripType === 'round_trip' ? 'rt' : 'ow';
-  return `${o.origin || ''}|${o.destination || ''}|${trip}`;
+  const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
+  const base = `${o.origin || ''}|${o.destination || ''}|${trip}|a${adults}`;
+  return o.routeId ? `r:${o.routeId}|${base}` : base;
 }
 
-function observationDay(o) {
-  const raw = typeof o?.checkedAt === 'string' ? o.checkedAt.slice(0, 10) : '';
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+function observationDay(o, timeZone = null) {
+  const raw = typeof o?.checkedAt === 'string' ? o.checkedAt : '';
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (Number.isFinite(ms)) {
+    try {
+      const opts = { year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}) };
+      return new Intl.DateTimeFormat('en-CA', opts).format(new Date(ms));
+    } catch {}
+  }
+  const iso = raw.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
 }
 
-export function buildPriceStats(records) {
+export function buildPriceStats(records, { timeZone = null } = {}) {
   const groups = new Map();
   for (const o of (Array.isArray(records) ? records : [])) {
     if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
     const key = insightGroupKey(o);
-    const day = observationDay(o);
+    const day = observationDay(o, timeZone);
     if (!key || !day) continue;
     let g = groups.get(key);
     if (!g) {
@@ -48,7 +58,7 @@ export function buildPriceStats(records) {
   return stats;
 }
 
-export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, currentDay = null } = {}) {
+export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, currentDay = null, timeZone = null } = {}) {
   if (!offer || !Number.isFinite(offer.price) || offer.price <= 0 || !(stats instanceof Map)) return null;
   const g = stats.get(insightGroupKey(offer));
   if (!g) return null;
@@ -56,7 +66,7 @@ export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, 
   if (strictLowerThanHistory) {
     const todayKey = typeof currentDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(currentDay)
       ? currentDay
-      : (observationDay(offer) || new Date().toISOString().slice(0, 10));
+      : (observationDay(offer, timeZone) || new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}) }).format(new Date()));
     const priorLows = [];
     for (const [day, low] of g.dailyMin) {
       if (day !== todayKey) priorLows.push(low);

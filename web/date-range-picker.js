@@ -253,7 +253,7 @@ export function dateRangePicker({
         : `Agora selecione: ${labels.end.toLowerCase()}`;
     }
     const diff = diffDaysIso(sVal, eVal);
-    if (diff === 0) return `Data única · ${formatBrDate(sVal)}`;
+    if (diff === 0) return labels.isRoundTrip ? 'A volta deve ser posterior à ida' : `Data única · ${formatBrDate(sVal)}`;
     const arrow = labels.isRoundTrip ? '⇄' : '→';
     const count = labels.isRoundTrip ? diff : diff + 1;
     const unit = count === 1 ? 'dia' : 'dias';
@@ -265,7 +265,7 @@ export function dateRangePicker({
     const today = todayIso();
     const sVal = startInput.value;
     const eVal = endInput.value;
-    const readyToConfirm = Boolean(sVal && eVal && eVal >= sVal);
+    const readyToConfirm = Boolean(sVal && eVal && (labels.isRoundTrip ? eVal > sVal : eVal >= sVal));
     const rs = rangeState();
     const cells = monthMatrix(viewYear, viewMonth);
 

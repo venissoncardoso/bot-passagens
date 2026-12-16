@@ -58,6 +58,15 @@ export function createPendingTripStore({ ttlMs = DEFAULT_TTL_MS } = {}) {
       return item;
     },
 
+    cancel(code, { now = Date.now() } = {}) {
+      prune(now);
+      const key = String(code ?? '').trim();
+      const item = entries.get(key);
+      if (!item || item.status !== 'pending') return false;
+      entries.delete(key);
+      return true;
+    },
+
     checkAndClaim(code, claimSecret, { now = Date.now() } = {}) {
       prune(now);
       const item = entries.get(String(code ?? '').trim());

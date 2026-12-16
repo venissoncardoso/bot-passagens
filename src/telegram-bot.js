@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
-import { resolveRoutes } from './core.js';
+import { resolveRoutes, offerMatchesRoute, matchesFilters, isFutureDeparture } from './core.js';
 
 const USER_COMMANDS = [
   { command: 'start', description: 'Menu principal e configurar viagem' },
@@ -222,7 +222,7 @@ function formatUserTripsReply(ownedRoutes, url) {
   };
 }
 
-function formatUserOffersReply(ownedRoutes, allRecords, url) {
+function formatUserOffersReply(ownedRoutes, allRecords, url, timezone = 'America/Fortaleza') {
   const keyboard = [];
   if (url.startsWith('https://')) keyboard.push([{ text: '🌐 Ver todas no painel', url }]);
   keyboard.push([{ text: '📋 Minhas viagens', callback_data: 'user:trips' }]);
@@ -233,7 +233,11 @@ function formatUserOffersReply(ownedRoutes, allRecords, url) {
     };
   }
   const routeMap = new Map(ownedRoutes.map(r => [r.id, r]));
-  const mine = allRecords.filter(o => o.routeId && routeMap.has(o.routeId));
+  const mine = allRecords.filter(o => {
+    const route = o?.routeId ? routeMap.get(o.routeId) : null;
+    if (!route) return false;
+    return offerMatchesRoute(o, route) && matchesFilters(o, route) && isFutureDeparture(o.departure, route.timezone || timezone);
+  });
   if (!mine.length) {
     return {
       text: '🏷️ Ainda não há cotações registradas para suas viagens.\n\nAssim que o próximo ciclo automático rodar, as melhores tarifas aparecerão aqui e no painel.',
@@ -410,7 +414,7 @@ export async function handleTelegramUpdate(update, {
   const from = callback?.from ?? msg?.from ?? chat;
   const firstName = from.first_name || chat.first_name || '';
   const fullName = [from.first_name || chat.first_name, from.last_name || chat.last_name].filter(Boolean).join(' ').trim() || from.username || chat.username || '';
-  const isAdmin = isOwner(chatId, adminChatId) && Boolean(adminSecret);
+  const isAdmin = isOwner(chatId, adminChatId);
 
   if (callback?.id) {
     try { await telegramCall(token, 'answerCallbackQuery', { callback_query_id: callback.id }, fetchImpl); } catch {}
@@ -419,7 +423,7 @@ export async function handleTelegramUpdate(update, {
   if (rateLimiter && !rateLimiter(chatId)) return false;
 
   const url = buildSetupUrl(publicUrl, token, { chatId, name: fullName, ttlSeconds: 7 * 86400 });
-  const adminUrl = isAdmin ? buildAdminUrl(publicUrl, adminSecret, { ttlSeconds: 86400 }) : '';
+  const adminUrl = isAdmin && adminSecret ? buildAdminUrl(publicUrl, adminSecret, { ttlSeconds: 86400 }) : '';
   const sendReply = async (text, keyboard = []) => {
     const body = {
       chat_id: chatId,
@@ -435,9 +439,35 @@ export async function handleTelegramUpdate(update, {
   const action = callback?.data ? String(callback.data) : '';
   const { cmd, arg } = callback ? { cmd: '', arg: '' } : parseCommand(msg?.text);
 
-  // One-tap activation from website draft: /start v_<code>
+  // Pending trip activation from website draft: show trip summary and require explicit confirmation tap (prevents 1-click login CSRF)
   if (cmd === 'start' && arg.startsWith('v_') && pendingTrips) {
     const code = arg.slice(2).trim();
+    const pending = pendingTrips.get(code);
+    if (!pending || pending.status !== 'pending') {
+      const keyboard = buildMainKeyboard({ url, isAdmin, adminUrl });
+      return sendReply('⏳ Esse link de ativação já foi usado ou expirou (valem por 30 minutos).\n\nUse os botões abaixo para abrir o painel já vinculado ao seu Telegram:', keyboard);
+    }
+    const r = pending.route;
+    const origs = (r.originSelection?.length ? r.originSelection : r.origins ?? []).join(', ');
+    const dests = (r.destinationSelection?.length ? r.destinationSelection : r.destinations ?? []).join(', ');
+    const arrow = r.tripType === 'round_trip' ? '⇄' : '→';
+    const datesText = r.startDate === r.endDate ? brDate(r.startDate) : `${brDate(r.startDate)} até ${brDate(r.endDate)}`;
+    const targetLine = Number.isFinite(r.maxPrice) && r.maxPrice > 0 ? `\n⭐ Valor ideal: ${brMoney(r.maxPrice)}` : '';
+    const promptText = `✈️ Confirmar ativação desta viagem?\n\n${origs} ${arrow} ${dests}\n📅 ${datesText}${targetLine}\n\nSe foi você quem montou esta viagem no site, toque abaixo para ativar os alertas e vincular seu navegador. Caso contrário, toque em Cancelar.`;
+    return sendReply(promptText, [
+      [{ text: '✅ Confirmar e ativar viagem', callback_data: `pending:confirm:${code}` }],
+      [{ text: '❌ Cancelar', callback_data: `pending:cancel:${code}` }]
+    ]);
+  }
+
+  if (action.startsWith('pending:cancel:') && pendingTrips) {
+    const code = action.slice('pending:cancel:'.length).trim();
+    pendingTrips.cancel(code);
+    return sendReply('Operação cancelada. Nenhuma viagem foi adicionada e nenhum navegador foi vinculado.');
+  }
+
+  if (action.startsWith('pending:confirm:') && pendingTrips) {
+    const code = action.slice('pending:confirm:'.length).trim();
     const pending = pendingTrips.get(code);
     if (!pending || pending.status !== 'pending') {
       const keyboard = buildMainKeyboard({ url, isAdmin, adminUrl });
@@ -489,6 +519,9 @@ export async function handleTelegramUpdate(update, {
   if (cmd === 'admin') {
     if (!isAdmin) {
       return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    if (!adminUrl) {
+      return sendReply('🛠️ Defina DASHBOARD_ADMIN_PASSWORD no servidor para habilitar o link direto do Painel Admin.');
     }
     const text = adminUrl.startsWith('https://')
       ? '🛠️ Acesso rápido ao Painel Admin\n\nToque no botão abaixo para abrir o painel completo já autenticado (link exclusivo válido por 24h).'
@@ -571,7 +604,7 @@ export async function handleTelegramUpdate(update, {
       return sendReply('Verificação imediata indisponível no momento. Abra o painel pelo botão abaixo.', keyboard);
     }
     try {
-      await dataProvider.checkUserRoutesNow(chatId, { includeDefault: isAdmin });
+      await dataProvider.checkUserRoutesNow(chatId, { includeDefault: isAdmin, isAdmin });
       const keyboard = [
         [{ text: '🏷️ Ver melhores ofertas', callback_data: 'user:offers' }],
         ...(url.startsWith('https://') ? [[{ text: '✈️ Abrir painel', url }]] : [])
@@ -596,7 +629,7 @@ export async function handleTelegramUpdate(update, {
   if (action === 'user:offers' || cmd === 'ofertas') {
     const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
     const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin));
-    const { text, keyboard } = formatUserOffersReply(owned, snapshot.records ?? [], url);
+    const { text, keyboard } = formatUserOffersReply(owned, snapshot.records ?? [], url, snapshot.config?.timezone);
     return sendReply(text, keyboard);
   }
 

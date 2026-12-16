@@ -1,4 +1,4 @@
-import { flightLink, today } from './core.js';
+import { flightLink, today, dates, offerMatchesRoute, matchesFilters, isFutureDeparture } from './core.js';
 
 const brMoney = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
 const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
@@ -33,7 +33,16 @@ export function evaluateDailyDigests({
     if (nowHm < targetHm) continue;
     if (nextState[route.id] === todayStr) continue;
 
-    const matching = records.filter(o => o && o.routeId === route.id && Number.isFinite(o.price) && o.price > 0);
+    const routeTz = route.timezone || timezone;
+    if (route.startDate && route.endDate && dates({ ...route, timezone: routeTz }, now).length === 0) continue;
+
+    const matching = records.filter(o =>
+      o && o.routeId === route.id &&
+      Number.isFinite(o.price) && o.price > 0 &&
+      offerMatchesRoute(o, route) &&
+      matchesFilters(o, route) &&
+      (typeof o.departure === 'string' ? isFutureDeparture(o.departure, routeTz, now) : true)
+    );
     if (!matching.length) continue;
     let best = matching[0];
     for (const o of matching) {

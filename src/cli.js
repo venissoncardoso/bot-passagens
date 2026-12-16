@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, filterSummary, resolveRoutes } from './core.js';
+import { dates, today, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, matchesLegFilters, offerMatchesRoute, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -44,29 +44,39 @@ if (demo) {
       }
     }
   };
+  const pidTag = process.pid;
+  const scopedQuickSearch = Boolean(routeChatArg);
   let runtime = { phase: 'starting', nextRunAt: null, lastCycle: null, lastError: null };
-  const saveRuntime = () => writeJsonAtomic(new URL('data/runtime.tmp', root), new URL('data/runtime.json', root), runtime);
+  const saveRuntime = async () => {
+    if (scopedQuickSearch) return;
+    await writeJsonAtomic(new URL(`data/runtime.${pidTag}.tmp`, root), new URL('data/runtime.json', root), runtime);
+  };
+  const abort = new AbortController();
+  process.once('SIGINT', () => abort.abort());
+  process.once('SIGTERM', () => abort.abort());
+  process.on('message', msg => { if (msg === 'stop') abort.abort(); });
   try {
-    try { const previous = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8')); runtime.lastCycle = previous.lastCycle ?? null; } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    await saveRuntime();
+    if (!scopedQuickSearch) {
+      try { const previous = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8')); runtime.lastCycle = previous.lastCycle ?? null; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      await saveRuntime();
+    }
     const available = channels(process.env);
     if (!available.telegram) throw new Error('Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env antes de iniciar.');
     const usagePath = new URL('data/usage.json', root);
-    let usage;
-    try { usage = JSON.parse(await readFile(usagePath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; usage = { requests: 0 }; }
-    const search = provider(process.env, () => reserveUsage(usage, config.requestBudget ?? 240, value => writeJsonAtomic(new URL('data/usage.tmp', root), usagePath, value)));
+    const readJsonFile = async (path, fallback) => {
+      try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; return fallback; }
+    };
+    let usage = await readJsonFile(usagePath, { requests: 0 });
+    const search = provider(process.env, () => reserveUsage(usage, config.requestBudget ?? 240, value => writeJsonAtomic(new URL(`data/usage.${pidTag}.tmp`, root), usagePath, value)), { signal: abort.signal });
     const statePath = new URL('data/alerts.json', root);
-    let state;
-    try { state = JSON.parse(await readFile(statePath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; state = {}; }
-    const save = value => writeJsonAtomic(new URL('data/alerts.tmp', root), statePath, value);
+    let state = await readJsonFile(statePath, {});
+    const save = value => writeJsonAtomic(new URL(`data/alerts.${pidTag}.tmp`, root), statePath, value);
     const adminAlertsPath = new URL('data/admin-alerts.json', root);
-    let adminAlertState;
-    try { adminAlertState = JSON.parse(await readFile(adminAlertsPath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; adminAlertState = {}; }
-    const saveAdminAlertState = value => writeJsonAtomic(new URL('data/admin-alerts.tmp', root), adminAlertsPath, value);
+    let adminAlertState = await readJsonFile(adminAlertsPath, {});
+    const saveAdminAlertState = value => writeJsonAtomic(new URL(`data/admin-alerts.${pidTag}.tmp`, root), adminAlertsPath, value);
     const digestStatePath = new URL('data/digest-state.json', root);
-    let digestState;
-    try { digestState = JSON.parse(await readFile(digestStatePath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; digestState = {}; }
-    const saveDigestState = value => writeJsonAtomic(new URL('data/digest-state.tmp', root), digestStatePath, value);
+    let digestState = await readJsonFile(digestStatePath, {});
+    const saveDigestState = value => writeJsonAtomic(new URL(`data/digest-state.${pidTag}.tmp`, root), digestStatePath, value);
     const loadHistoryRecords = async () => {
       try {
         const raw = await readFile(new URL('data/history.jsonl', root), 'utf8');
@@ -80,9 +90,18 @@ if (demo) {
         return [];
       }
     };
-    const loadHistoryStats = async () => buildPriceStats(await loadHistoryRecords());
+    const loadHistoryStats = async (routesList, tz) => {
+      const records = await loadHistoryRecords();
+      const routeById = new Map(routesList.map(r => [r.id, r]));
+      const filtered = records.filter(o => {
+        const route = o.routeId ? routeById.get(o.routeId) : null;
+        if (!route) return true;
+        return offerMatchesRoute(o, route) && matchesFilters(o, route);
+      });
+      return buildPriceStats(filtered, { timeZone: tz });
+    };
     const sendAdminHealthAlerts = async ({ queryFailures = 0, found = 0, routesList = [] }) => {
-      if (testAlert) return;
+      if (testAlert || scopedQuickSearch) return;
       const evaluated = evaluateAdminHealthAlerts({
         usageRequests: usage.requests ?? 0,
         requestBudget: config.requestBudget ?? 240,
@@ -91,16 +110,15 @@ if (demo) {
         routes: routesList.map(r => ({ id: r.id, name: r.name, enabled: r.enabled, endDate: r.endDate, isExpired: dates(r).length === 0 })),
         prevState: adminAlertState
       });
+      let anySent = false;
       for (const alertText of evaluated.alerts) {
-        try { await available.telegram(alertText, null); } catch { console.error('Falha ao enviar alerta administrativo ao Telegram.'); }
+        try { await available.telegram(alertText, null); anySent = true; } catch { console.error('Falha ao enviar alerta administrativo ao Telegram.'); }
       }
-      adminAlertState = evaluated.nextState;
-      try { await saveAdminAlertState(adminAlertState); } catch {}
+      if (!evaluated.alerts.length || anySent) {
+        adminAlertState = evaluated.nextState;
+        try { await saveAdminAlertState(adminAlertState); } catch {}
+      }
     };
-    const abort = new AbortController();
-    process.once('SIGINT', () => abort.abort());
-    process.once('SIGTERM', () => abort.abort());
-    process.on('message', msg => { if (msg === 'stop') abort.abort(); });
     let configuredRoutes = resolveRoutes(config);
     let hasCustomRoutes = Array.isArray(config.routes) && config.routes.length > 0;
     let showRouteHeader = configuredRoutes.length > 1;
@@ -127,6 +145,13 @@ if (demo) {
         } catch (reloadErr) {
           console.error('Aviso: mantendo configuração anterior neste ciclo:', reloadErr.message);
         }
+        try {
+          const freshUsage = await readJsonFile(usagePath, { requests: 0 });
+          if (Number.isInteger(freshUsage?.requests) && freshUsage.requests >= (usage.requests ?? 0)) usage.requests = freshUsage.requests;
+          state = await readJsonFile(statePath, state);
+          adminAlertState = await readJsonFile(adminAlertsPath, adminAlertState);
+          digestState = await readJsonFile(digestStatePath, digestState);
+        } catch {}
       }
       cycleCount++;
       const scopedRoutes = routeChatArg
@@ -146,7 +171,7 @@ if (demo) {
         console.log('Limite local de consultas atingido. Monitor encerrado.');
         break;
       }
-      const priorPriceStats = await loadHistoryStats();
+      const priorPriceStats = await loadHistoryStats(configuredRoutes, config.timezone);
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
@@ -205,7 +230,7 @@ if (demo) {
           }
           if (returnDate && !testAlert && typeof search.returnFlights === 'function' && validOffers.length) {
             const matching = validOffers.filter(item => matchesFilters(item.offer, route));
-            const pool = (matching.length ? matching : validOffers)
+            const pool = matching
               .filter(item => typeof item.raw?.departure_token === 'string' && item.raw.departure_token.trim())
               .sort((a, b) => a.offer.price - b.offer.price || a.offer.stops - b.offer.stops);
             const seenTokens = new Set();
@@ -220,13 +245,19 @@ if (demo) {
               if (abort.signal.aborted || usage.requests >= (config.requestBudget ?? 240)) break;
               try {
                 const retRawList = await search.returnFlights(route, destination, day, returnDate, item.raw.departure_token, searchOrigin);
-                let bestRet = null;
+                const parsedReturns = [];
                 for (const retRaw of retRawList) {
                   const leg = normalizeReturnLeg(retRaw);
                   if (!leg) continue;
                   const retPrice = Number.isFinite(retRaw?.price) && retRaw.price > 0 ? retRaw.price : Infinity;
-                  if (!bestRet || retPrice < bestRet.price || (retPrice === bestRet.price && leg.stops < bestRet.leg.stops) || (retPrice === bestRet.price && leg.stops === bestRet.leg.stops && (leg.durationMinutes ?? Infinity) < (bestRet.leg.durationMinutes ?? Infinity))) {
-                    bestRet = { price: retPrice, leg };
+                  parsedReturns.push({ price: retPrice, leg, fits: matchesLegFilters(leg, route) });
+                }
+                const matchingReturns = parsedReturns.filter(r => r.fits);
+                const candidatesRet = matchingReturns.length ? matchingReturns : parsedReturns;
+                let bestRet = null;
+                for (const cand of candidatesRet) {
+                  if (!bestRet || cand.price < bestRet.price || (cand.price === bestRet.price && cand.leg.stops < bestRet.leg.stops) || (cand.price === bestRet.price && cand.leg.stops === bestRet.leg.stops && (cand.leg.durationMinutes ?? Infinity) < (bestRet.leg.durationMinutes ?? Infinity))) {
+                    bestRet = cand;
                   }
                 }
                 if (bestRet) item.offer.returnLeg = bestRet.leg;
@@ -238,7 +269,7 @@ if (demo) {
             await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt, environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
             if (!testAlert && !matchesFilters(offer, route)) continue;
             found++;
-            const priceInsight = priceInsightFor({ ...offer, checkedAt, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: checkedAt.slice(0, 10) });
+            const priceInsight = priceInsightFor({ ...offer, checkedAt, adults: route.adults, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
             const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
             if (testAlert) {
               try {
@@ -272,38 +303,50 @@ if (demo) {
           const actionable = [...uniquePending.values()]
             .filter(item => Object.keys(available).some(ch => shouldAlert(state[item.key]?.[ch], item.price, minDrop)))
             .sort((a, b) => Number(b.inTarget) - Number(a.inTarget) || a.price - b.price || a.departure.localeCompare(b.departure));
-          const toSend = actionable.slice(0, maxAlerts);
-          const omitted = actionable.length - toSend.length;
-          for (const [index, item] of toSend.entries()) {
+          const byRecipient = new Map();
+          for (const item of actionable) {
+            const rk = item.chatId ?? '__default__';
+            if (!byRecipient.has(rk)) byRecipient.set(rk, []);
+            byRecipient.get(rk).push(item);
+          }
+          let totalOmitted = 0;
+          for (const [recipientKey, items] of byRecipient) {
             if (abort.signal.aborted) break;
-            const suffix = omitted > 0 && index === toSend.length - 1
-              ? `\n\nℹ️ +${omitted} ${omitted === 1 ? 'outra oferta deste ciclo foi salva' : 'outras ofertas deste ciclo foram salvas'} no painel local.`
-              : '';
-            const text = message(item.quoted) + suffix;
-            for (const [name, send] of Object.entries(available)) {
-              try {
-                const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId), persist: save, minPriceDrop: minDrop });
-                if (sent) {
-                  alertsSent++;
-                  console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`);
-                  try {
-                    await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
-                      sentAt: new Date().toISOString(),
-                      kind: 'offer',
-                      routeName: item.quoted.routeName || `${item.quoted.origin} ${item.quoted.returnDate ? '⇄' : '→'} ${item.quoted.destination}`,
-                      origin: item.quoted.origin,
-                      destination: item.quoted.destination,
-                      departure: item.quoted.departure,
-                      returnDate: item.quoted.returnDate ?? null,
-                      price: item.price,
-                      recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
-                    }) + '\n');
-                  } catch {}
-                }
-              } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
+            const toSend = items.slice(0, maxAlerts);
+            const omitted = items.length - toSend.length;
+            totalOmitted += omitted;
+            for (const [index, item] of toSend.entries()) {
+              if (abort.signal.aborted) break;
+              const panelWord = recipientKey === '__default__' ? 'no painel local' : 'no seu painel';
+              const suffix = omitted > 0 && index === toSend.length - 1
+                ? `\n\nℹ️ +${omitted} ${omitted === 1 ? 'outra oferta deste ciclo foi salva' : 'outras ofertas deste ciclo foram salvas'} ${panelWord}.`
+                : '';
+              const text = message(item.quoted) + suffix;
+              for (const [name, send] of Object.entries(available)) {
+                try {
+                  const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId), persist: save, minPriceDrop: minDrop });
+                  if (sent) {
+                    alertsSent++;
+                    console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`);
+                    try {
+                      await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
+                        sentAt: new Date().toISOString(),
+                        kind: 'offer',
+                        routeName: item.quoted.routeName || `${item.quoted.origin} ${item.quoted.returnDate ? '⇄' : '→'} ${item.quoted.destination}`,
+                        origin: item.quoted.origin,
+                        destination: item.quoted.destination,
+                        departure: item.quoted.departure,
+                        returnDate: item.quoted.returnDate ?? null,
+                        price: item.price,
+                        recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
+                      }) + '\n');
+                    } catch {}
+                  }
+                } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
+              }
             }
           }
-          if (omitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${omitted} ofertas adicionais mantidas apenas no painel.`);
+          if (totalOmitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${totalOmitted} ofertas adicionais mantidas apenas no painel.`);
         }
       }
       if (!testAlert && !routeChatArg && !isQuietHours(config)) {
@@ -314,9 +357,13 @@ if (demo) {
           timezone: config.timezone,
           prevState: digestState
         });
+        let digestSentAny = false;
+        const deliveredDigestState = { ...digestState };
         for (const item of evaluatedDigest.digests) {
           try {
             await available.telegram(item.text, item.chatId);
+            digestSentAny = true;
+            if (evaluatedDigest.nextState[item.routeId]) deliveredDigestState[item.routeId] = evaluatedDigest.nextState[item.routeId];
             try {
               await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
                 sentAt: new Date().toISOString(),
@@ -332,8 +379,8 @@ if (demo) {
             } catch {}
           } catch { console.error('Falha ao enviar resumo diário ao Telegram.'); }
         }
-        if (evaluatedDigest.digests.length) {
-          digestState = evaluatedDigest.nextState;
+        if (digestSentAny) {
+          digestState = deliveredDigestState;
           try { await saveDigestState(digestState); } catch {}
         }
       }

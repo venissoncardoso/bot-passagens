@@ -18,7 +18,26 @@ export function prioritize(items, limit) {
     const key = `${item.routeId ?? ''}:${item.origin ?? ''}:${item.destination}:${item.day}:${item.returnDate ?? ''}`;
     if (!unique.has(key) || unique.get(key).price > item.price) unique.set(key, item);
   }
-  return [...unique.values()].sort((a, b) => a.price - b.price || a.day.localeCompare(b.day) || (a.returnDate ?? '').localeCompare(b.returnDate ?? '') || (a.origin ?? '').localeCompare(b.origin ?? '') || a.destination.localeCompare(b.destination) || (a.routeId ?? '').localeCompare(b.routeId ?? '')).slice(0, limit);
+  const cmp = (a, b) => a.price - b.price || a.day.localeCompare(b.day) || (a.returnDate ?? '').localeCompare(b.returnDate ?? '') || (a.origin ?? '').localeCompare(b.origin ?? '') || a.destination.localeCompare(b.destination) || (a.routeId ?? '').localeCompare(b.routeId ?? '');
+  const sorted = [...unique.values()].sort(cmp);
+  const byRoute = new Map();
+  for (const item of sorted) {
+    const rk = item.routeId ?? '';
+    if (!byRoute.has(rk)) byRoute.set(rk, []);
+    byRoute.get(rk).push(item);
+  }
+  if (byRoute.size <= 1) return sorted.slice(0, limit);
+  const queues = [...byRoute.values()];
+  const result = [];
+  while (result.length < limit) {
+    let added = false;
+    for (const q of queues) {
+      if (result.length >= limit) break;
+      if (q.length) { result.push(q.shift()); added = true; }
+    }
+    if (!added) break;
+  }
+  return result;
 }
 
 // Reserva antes da chamada: falhas e quedas também contam, de forma conservadora.

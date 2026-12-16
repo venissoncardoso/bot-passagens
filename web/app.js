@@ -100,12 +100,25 @@ function describeFilters(c) {
   else if (c.departureTimeEnd) parts.push(`Até ${c.departureTimeEnd}`);
   return parts.join(' · ');
 }
-function insightKey(o) { return o?.routeId ? 'r:' + o.routeId : `${o?.origin||''}|${o?.destination||''}|${o?.returnDate||o?.tripType==='round_trip'?'rt':'ow'}`; }
+function insightKey(o) {
+  const trip = o?.returnDate || o?.tripType === 'round_trip' ? 'rt' : 'ow';
+  const adults = Number.isInteger(o?.adults) && o.adults >= 1 ? o.adults : 1;
+  const base = `${o?.origin || ''}|${o?.destination || ''}|${trip}|a${adults}`;
+  return o?.routeId ? `r:${o.routeId}|${base}` : base;
+}
+function localCheckedDay(iso) {
+  if (typeof iso !== 'string' || !iso) return null;
+  const ms = Date.parse(iso);
+  if (Number.isFinite(ms)) {
+    try { return new Date(ms).toLocaleDateString('sv-SE'); } catch {}
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : null;
+}
 function buildStats(records) {
   const map = new Map();
   for (const o of records) {
     if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
-    const day = typeof o.checkedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(o.checkedAt) ? o.checkedAt.slice(0, 10) : null;
+    const day = localCheckedDay(o.checkedAt);
     if (!day) continue;
     const k = insightKey(o);
     let g = map.get(k);
@@ -202,18 +215,19 @@ function render() {
   const overrideTarget = rawTarget !== '' && Number(rawTarget) > 0 ? Number(rawTarget) : null;
   const routeTargets = new Map();
   for (const r of (Array.isArray(data.config.routes) ? data.config.routes : [])) {
-    if (r?.id && Number.isFinite(r.maxPrice) && r.maxPrice > 0) routeTargets.set(r.id, r.maxPrice);
+    if (r?.id) routeTargets.set(r.id, Number.isFinite(r.maxPrice) && r.maxPrice > 0 ? r.maxPrice : null);
   }
   const fallbackTarget = Number.isFinite(data.config.maxPrice) && data.config.maxPrice > 0 ? data.config.maxPrice : null;
-  const targetFor = o => overrideTarget ?? routeTargets.get(o.routeId) ?? fallbackTarget;
-  const records = data.records.filter(o =>
+  const targetFor = o => overrideTarget ?? (routeTargets.has(o.routeId) ? routeTargets.get(o.routeId) : fallbackTarget);
+  const calendarRecords = data.records.filter(o =>
     (!routeFilter || o.routeId === routeFilter) &&
     (!originFilter || o.origin === originFilter) &&
     (!$('destination').value || o.destination === $('destination').value) &&
-    (!$('departure').value || o.departure.slice(0,10) === $('departure').value) &&
     (maxStops === '' || (Number.isInteger(o.stops) && o.stops <= Number(maxStops))) &&
     inTimeWindow(o.departure, timeStart, timeEnd)
   );
+  const depFilter = $('departure').value;
+  const records = depFilter ? calendarRecords.filter(o => o.departure.slice(0, 10) === depFilter) : calendarRecords;
   filteredRecords = records;
   $('export-csv').disabled = !records.length;
   const activeCount = filterIds.filter(id => $(id).value !== '').length;
@@ -249,8 +263,8 @@ function render() {
   const tableList = sortRecords(deduped ? dedupeRecords(records) : records);
   for (const o of tableList) {
     const t = targetFor(o);
+    distinctTargets.add(t);
     if (t !== null) {
-      distinctTargets.add(t);
       if (o.price <= t) inTargetCount++;
       else aboveTargetCount++;
     }
@@ -332,9 +346,11 @@ function render() {
     if ($('page-next')) $('page-next').disabled = currentPage >= totalPages;
   }
   if (!tableList.length) { const row=document.createElement('tr'); row.className='empty-row'; const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
-  const chartTarget = overrideTarget ?? (distinctTargets.size === 1 ? [...distinctTargets][0] : null);
+  const chartTarget = overrideTarget ?? (distinctTargets.size === 1 && !distinctTargets.has(null) ? [...distinctTargets][0] : null);
+  const calTargets = new Set(calendarRecords.map(targetFor));
+  const calTarget = overrideTarget ?? (calTargets.size === 1 && !calTargets.has(null) ? [...calTargets][0] : null);
   draw(records, chartTarget);
-  renderAdminPriceCalendar(records, chartTarget);
+  renderAdminPriceCalendar(calendarRecords, calTarget);
 }
 function renderAdminPriceCalendar(records, targetPrice = null) {
   const host = $('price-calendar');
@@ -475,8 +491,8 @@ function draw(records, chartTarget = null) {
   const scaleValues = entries.map(e => e[1]);
   if (chartTarget !== null) scaleValues.push(chartTarget);
   const rawMin = Math.min(...scaleValues), rawMax = Math.max(...scaleValues);
-  const step = Math.max(10, Math.ceil(Math.max(rawMax - rawMin, 60) / 3 / 10) * 10);
   const min = Math.max(0, Math.floor(rawMin / 10) * 10);
+  const step = Math.max(10, Math.ceil(Math.max(rawMax - min, 60) / 3 / 10) * 10);
   const spread = step * 3;
   for(let i=0;i<4;i++){const y=35+i*55;el('line',{x1:95,y1:y,x2:965,y2:y,stroke:'#e2ebef'});el('text',{x:0,y:y+5,fill:'#6b8293','font-size':13},money(min+spread-i*step));}
   if (chartTarget !== null) {
@@ -535,12 +551,16 @@ async function load() {
     const resultLabels = { success: 'Concluído', error: 'Com falhas', interrupted: 'Interrompido' };
     const summary = cycle ? `Último ciclo: ${when(cycle.finishedAt)} · ${resultLabels[cycle.result] ?? 'Desconhecido'} · Consultas com erro: ${cycle.queryFailures} · Falhas de alerta: ${cycle.alertFailures} · Alertas concluídos: ${cycle.alertsSent}. Próxima execução: ${when(data.health?.nextRunAt)}. Aceitação pelo Telegram não confirma leitura.` : 'Ainda não há resultado de ciclo registrado nesta versão do monitor.';
     health.textContent = lastError ? `Último erro: ${lastError} · ${summary}` : summary;
+    const fmtInterval = mins => {
+      if (!Number.isFinite(mins) || mins <= 0) return '—';
+      return mins >= 60 ? `${(mins / 60).toFixed(mins % 60 === 0 ? 0 : 1)}h` : `${mins} min`;
+    };
     const routesList = Array.isArray(data.config.routes) && data.config.routes.length ? data.config.routes : [];
     const configuredRoutes = routesList.filter(r => r.origins?.length || r.origin || r.destinations?.length);
     const rootOrigins = Array.isArray(data.config.origins) && data.config.origins.length ? data.config.origins : (data.config.origin ? [data.config.origin] : []);
     if (configuredRoutes.length > 1) {
       const active = configuredRoutes.filter(r => r.enabled !== false);
-      $('route').textContent = `${active.length} de ${configuredRoutes.length} viagens ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | A cada ${data.config.intervalMinutes/60}h`;
+      $('route').textContent = `${active.length} de ${configuredRoutes.length} viagens ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | A cada ${fmtInterval(data.config.intervalMinutes)}`;
     } else if (!rootOrigins.length && !configuredRoutes.length) {
       $('route').textContent = 'Nenhuma viagem configurada — selecione origem, destinos e datas abaixo.';
     } else {
@@ -553,7 +573,7 @@ async function load() {
       const dateSummary = isRoundTrip && !data.config.roundTripDays && data.config.startDate
         ? `Ida ${brDate(data.config.startDate)} · Volta ${brDate(data.config.endDate)}`
         : `Até ${brDate(data.config.endDate)}`;
-      $('route').textContent=`${rootOrigins.join(' · ')} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | ${dateSummary} | A cada ${data.config.intervalMinutes/60}h${activeFilters ? ' | ' + activeFilters : ''}`;
+      $('route').textContent=`${rootOrigins.join(' · ')} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | ${dateSummary} | A cada ${fmtInterval(data.config.intervalMinutes)}${activeFilters ? ' | ' + activeFilters : ''}`;
     }
     $('budget').textContent=`${data.usage.requests} / ${data.usage.budget}`;
     const routeMap = new Map();
@@ -564,14 +584,14 @@ async function load() {
     const selectedRoute = $('route-filter').value;
     $('route-filter').replaceChildren(new Option('Todas as viagens',''));
     for (const [id, label] of routeMap) $('route-filter').append(new Option(label, id));
-    $('route-filter').value = routeMap.size > 1 ? selectedRoute : '';
+    $('route-filter').value = routeMap.size > 1 && routeMap.has(selectedRoute) ? selectedRoute : '';
     const allOrigins = [...new Set([...routesList.flatMap(r => r.origins ?? (r.origin ? [r.origin] : [])), ...rootOrigins, ...data.records.map(o => o.origin)])].filter(Boolean).sort();
     const selectedOrigin = $('origin-filter').value;
     $('origin-filter').replaceChildren(new Option('Todas as origens',''));
     for (const o of allOrigins) $('origin-filter').append(new Option(o, o));
-    $('origin-filter').value = selectedOrigin;
+    $('origin-filter').value = allOrigins.includes(selectedOrigin) ? selectedOrigin : '';
     const allDestinations = [...new Set([...routesList.flatMap(r => r.destinations ?? []), ...(data.config.destinations ?? []), ...data.records.map(o => o.destination)])].filter(Boolean).sort();
-    const selected=$('destination').value;$('destination').replaceChildren(new Option('Todos os destinos',''));for(const d of allDestinations)$('destination').append(new Option(d,d));$('destination').value=selected;
+    const selected=$('destination').value;$('destination').replaceChildren(new Option('Todos os destinos',''));for(const d of allDestinations)$('destination').append(new Option(d,d));$('destination').value=allDestinations.includes(selected)?selected:'';
     render();
     renderSentAlerts(data.sentAlerts);
     refreshCount++;
@@ -632,7 +652,8 @@ $('export-csv').addEventListener('click',()=>{
   const href=URL.createObjectURL(blob);
   const a=document.createElement('a');
   a.href=href;
-  a.download=`radar-passagens-${new Date().toISOString().slice(0,10)}.csv`;
+  const localDay = (() => { try { return new Date().toLocaleDateString('sv-SE'); } catch { return new Date().toISOString().slice(0,10); } })();
+  a.download=`radar-passagens-${localDay}.csv`;
   a.click();
   setTimeout(()=>URL.revokeObjectURL(href),1000);
 });
