@@ -1,4 +1,5 @@
 import { airportPicker } from './airport-search.js';
+import { dateRangePicker } from './date-range-picker.js';
 const controlForm = document.getElementById('search-config');
 const controlNotice = document.getElementById('control-notice');
 const saveButton = document.getElementById('save-config');
@@ -78,6 +79,24 @@ const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
 const endDateLabel = document.getElementById('end-date-label');
 const quietHoursFields = document.getElementById('quiet-hours-fields');
+const datePicker = dateRangePicker({
+  container: document.getElementById('trip-dates-wrap'),
+  startInput: field('startDate'),
+  endInput: field('endDate'),
+  startTrigger: document.getElementById('start-date-trigger'),
+  endTrigger: document.getElementById('end-date-trigger'),
+  getLabels: () => ({
+    start: startDateLabel?.textContent || 'Partida a partir de',
+    end: endDateLabel?.textContent || 'Partida até'
+  }),
+  onChange: ({ startDate, endDate }) => {
+    if (routesDraft[activeRouteIndex]) {
+      routesDraft[activeRouteIndex].startDate = startDate;
+      routesDraft[activeRouteIndex].endDate = endDate;
+      updateCostEstimate();
+    }
+  }
+});
 function syncQuietHours() {
   const enabled = Boolean(field('quietHoursEnabled')?.checked);
   if (quietHoursFields) quietHoursFields.hidden = !enabled;
@@ -93,6 +112,7 @@ function syncTripType() {
   const isRoundTrip = field('tripType').value === 'round_trip';
   if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
   if (endDateLabel) endDateLabel.textContent = isRoundTrip ? 'Data de volta' : 'Partida até';
+  datePicker.sync();
 }
 field('tripType')?.addEventListener('change', () => {
   syncTripType();
@@ -174,6 +194,7 @@ async function loadRouteIntoForm(route) {
   field('tripType').value = route.tripType ?? 'one_way';
   syncTripType();
   field('adults').value = route.adults ?? 1;
+  datePicker.sync();
   renderRouteTabs();
 }
 async function captureActiveRoute(strict = true) {
@@ -215,6 +236,7 @@ async function captureActiveRoute(strict = true) {
 }
 async function switchRoute(index) {
   if (index === activeRouteIndex || index < 0 || index >= routesDraft.length) return;
+  datePicker.close();
   await captureActiveRoute(false);
   activeRouteIndex = index;
   await loadRouteIntoForm(routesDraft[activeRouteIndex]);
@@ -428,11 +450,21 @@ field('routeEnabled')?.addEventListener('change', () => {
   routesDraft[activeRouteIndex].enabled = field('routeEnabled').checked;
   renderRouteTabs();
 });
-field('startDate')?.addEventListener('change', () => { if (routesDraft[activeRouteIndex]) { routesDraft[activeRouteIndex].startDate = field('startDate').value; updateCostEstimate(); } });
-field('endDate')?.addEventListener('change', () => { if (routesDraft[activeRouteIndex]) { routesDraft[activeRouteIndex].endDate = field('endDate').value; updateCostEstimate(); } });
 field('maxDetailsPerCycle')?.addEventListener('input', updateCostEstimate);
 controlForm.addEventListener('submit', async event => {
-  event.preventDefault(); disableAll();
+  event.preventDefault();
+  if (!field('startDate').value) {
+    datePicker.open('start');
+    controlNotice.textContent = `Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de salvar.`;
+    return;
+  }
+  if (!field('endDate').value) {
+    datePicker.open('end');
+    controlNotice.textContent = `Escolha ${(endDateLabel?.textContent || 'a data final').toLowerCase()} antes de salvar.`;
+    return;
+  }
+  datePicker.close();
+  disableAll();
   try {
     await captureActiveRoute(true);
     const routes = routesDraft.map((r, index) => {

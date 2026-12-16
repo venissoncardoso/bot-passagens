@@ -1,0 +1,339 @@
+const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+export function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+export function toIsoDate(year, monthIndex, day) {
+  return `${year}-${pad2(monthIndex + 1)}-${pad2(day)}`;
+}
+
+export function parseIsoDate(iso) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+  return { year: y, month: m - 1, day: d };
+}
+
+export function formatBrDate(iso) {
+  const parsed = parseIsoDate(iso);
+  if (!parsed) return '';
+  return `${pad2(parsed.day)}/${pad2(parsed.month + 1)}/${parsed.year}`;
+}
+
+export function todayIso(now = new Date()) {
+  return toIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+export function applyDatePick({ startDate = '', endDate = '', activeField = 'start', pickedInSession = new Set() }, iso) {
+  const picked = new Set(pickedInSession);
+  if (activeField === 'start') {
+    const nextStart = iso;
+    let nextEnd = endDate;
+    if (nextEnd && nextEnd < nextStart) {
+      nextEnd = '';
+      picked.delete('end');
+    }
+    picked.add('start');
+    if (!picked.has('end') || !nextEnd) {
+      return { startDate: nextStart, endDate: nextEnd, activeField: 'end', open: true, pickedInSession: picked };
+    }
+    return { startDate: nextStart, endDate: nextEnd, activeField: 'start', open: false, pickedInSession: picked };
+  }
+
+  if (startDate && iso < startDate) {
+    return { startDate: iso, endDate: '', activeField: 'end', open: true, pickedInSession: new Set(['start']) };
+  }
+  const nextEnd = iso;
+  picked.add('end');
+  if (!startDate) {
+    return { startDate: '', endDate: nextEnd, activeField: 'start', open: true, pickedInSession: picked };
+  }
+  return { startDate, endDate: nextEnd, activeField: 'end', open: false, pickedInSession: picked };
+}
+
+export function monthMatrix(year, monthIndex) {
+  const firstDow = new Date(year, monthIndex, 1).getDay();
+  const totalDays = new Date(year, monthIndex + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) cells.push(null);
+  for (let day = 1; day <= totalDays; day++) cells.push(toIsoDate(year, monthIndex, day));
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+export function dateRangePicker({
+  container,
+  startInput,
+  endInput,
+  startTrigger,
+  endTrigger,
+  getLabels = () => ({ start: 'Partida a partir de', end: 'Partida até' }),
+  onChange
+}) {
+  let open = false;
+  let activeField = 'start';
+  let pickedInSession = new Set();
+  let hoverIso = '';
+  const initialNow = new Date();
+  let viewYear = initialNow.getFullYear();
+  let viewMonth = initialNow.getMonth();
+
+  const popover = document.createElement('div');
+  popover.className = 'date-popover';
+  popover.hidden = true;
+  popover.setAttribute('role', 'dialog');
+  popover.setAttribute('aria-label', 'Selecionar datas da viagem');
+  container.append(popover);
+
+  function setViewToIso(iso) {
+    const parsed = parseIsoDate(iso);
+    if (parsed) {
+      viewYear = parsed.year;
+      viewMonth = parsed.month;
+    } else {
+      const now = new Date();
+      viewYear = now.getFullYear();
+      viewMonth = now.getMonth();
+    }
+  }
+
+  function updateTriggers() {
+    const sVal = startInput.value;
+    const eVal = endInput.value;
+    const sText = startTrigger.querySelector('.date-trigger-value');
+    const eText = endTrigger.querySelector('.date-trigger-value');
+    if (sText) {
+      sText.textContent = sVal ? formatBrDate(sVal) : 'Selecionar data';
+      sText.classList.toggle('is-placeholder', !sVal);
+    }
+    if (eText) {
+      eText.textContent = eVal ? formatBrDate(eVal) : 'Selecionar data';
+      eText.classList.toggle('is-placeholder', !eVal);
+    }
+    startTrigger.classList.toggle('is-active', open && activeField === 'start');
+    endTrigger.classList.toggle('is-active', open && activeField === 'end');
+    startTrigger.setAttribute('aria-expanded', String(open && activeField === 'start'));
+    endTrigger.setAttribute('aria-expanded', String(open && activeField === 'end'));
+  }
+
+  function close({ focusTrigger = false } = {}) {
+    if (!open) return;
+    open = false;
+    hoverIso = '';
+    popover.hidden = true;
+    updateTriggers();
+    if (focusTrigger) (activeField === 'end' ? endTrigger : startTrigger).focus();
+  }
+
+  function openFor(which) {
+    if (open && activeField === which) {
+      close();
+      return;
+    }
+    const wasOpen = open;
+    activeField = which;
+    open = true;
+    hoverIso = '';
+    if (!wasOpen) pickedInSession = new Set();
+    const anchorIso = which === 'end' ? (endInput.value || startInput.value) : (startInput.value || endInput.value);
+    setViewToIso(anchorIso);
+    popover.hidden = false;
+    render();
+    updateTriggers();
+  }
+
+  function stepMonth(delta) {
+    const d = new Date(viewYear, viewMonth + delta, 1);
+    viewYear = d.getFullYear();
+    viewMonth = d.getMonth();
+    render();
+  }
+
+  function selectDay(iso) {
+    const result = applyDatePick(
+      { startDate: startInput.value, endDate: endInput.value, activeField, pickedInSession },
+      iso
+    );
+    startInput.value = result.startDate;
+    endInput.value = result.endDate;
+    activeField = result.activeField;
+    pickedInSession = result.pickedInSession;
+    hoverIso = '';
+    onChange?.({ startDate: result.startDate, endDate: result.endDate });
+    if (result.open) {
+      const nextAnchor = activeField === 'end' ? (result.endDate || result.startDate) : (result.startDate || result.endDate);
+      if (nextAnchor) setViewToIso(nextAnchor);
+      render();
+      updateTriggers();
+    } else {
+      close();
+    }
+  }
+
+  function rangeBounds() {
+    const s = startInput.value;
+    const e = endInput.value;
+    if (s && e && s <= e) return [s, e];
+    if (activeField === 'end' && s && hoverIso && hoverIso >= s) return [s, hoverIso];
+    if (activeField === 'start' && e && hoverIso && hoverIso <= e) return [hoverIso, e];
+    return ['', ''];
+  }
+
+  function updateHoverStyles() {
+    const [rStart, rEnd] = rangeBounds();
+    popover.querySelectorAll('.date-day[data-iso]').forEach(btn => {
+      const iso = btn.dataset.iso;
+      const inRange = Boolean(rStart && rEnd && iso > rStart && iso < rEnd);
+      btn.classList.toggle('is-in-range', inRange);
+    });
+  }
+
+  function render() {
+    const labels = getLabels();
+    const today = todayIso();
+    const sVal = startInput.value;
+    const eVal = endInput.value;
+    const [rStart, rEnd] = rangeBounds();
+    const cells = monthMatrix(viewYear, viewMonth);
+
+    popover.replaceChildren();
+
+    const steps = document.createElement('div');
+    steps.className = 'date-popover-steps';
+    for (const [key, label, value] of [['start', labels.start, sVal], ['end', labels.end, eVal]]) {
+      const stepBtn = document.createElement('button');
+      stepBtn.type = 'button';
+      stepBtn.className = 'date-step-btn' + (activeField === key ? ' is-current' : '');
+      const cap = document.createElement('span');
+      cap.textContent = label;
+      const val = document.createElement('strong');
+      val.textContent = value ? formatBrDate(value) : 'Escolher';
+      stepBtn.append(cap, val);
+      stepBtn.addEventListener('click', () => {
+        activeField = key;
+        const targetIso = key === 'end' ? (endInput.value || startInput.value) : (startInput.value || endInput.value);
+        if (targetIso) setViewToIso(targetIso);
+        render();
+        updateTriggers();
+      });
+      steps.append(stepBtn);
+    }
+
+    const nav = document.createElement('div');
+    nav.className = 'date-popover-nav';
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'plain date-nav-btn';
+    prevBtn.textContent = '‹';
+    prevBtn.setAttribute('aria-label', 'Mês anterior');
+    prevBtn.addEventListener('click', () => stepMonth(-1));
+
+    const monthTitle = document.createElement('strong');
+    monthTitle.className = 'date-month-title';
+    monthTitle.textContent = `${MONTHS[viewMonth]} de ${viewYear}`;
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'plain date-nav-btn';
+    nextBtn.textContent = '›';
+    nextBtn.setAttribute('aria-label', 'Próximo mês');
+    nextBtn.addEventListener('click', () => stepMonth(1));
+    nav.append(prevBtn, monthTitle, nextBtn);
+
+    const weekdaysRow = document.createElement('div');
+    weekdaysRow.className = 'date-weekdays';
+    for (const wd of WEEKDAYS) {
+      const sp = document.createElement('span');
+      sp.textContent = wd;
+      weekdaysRow.append(sp);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'date-grid';
+    for (const iso of cells) {
+      if (!iso) {
+        const blank = document.createElement('span');
+        blank.className = 'date-day-empty';
+        grid.append(blank);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'date-day';
+      btn.dataset.iso = iso;
+      btn.textContent = String(Number(iso.slice(-2)));
+      const isPast = iso < today;
+      if (isPast) btn.disabled = true;
+      if (iso === today) btn.classList.add('is-today');
+      if (iso === sVal) btn.classList.add('is-start');
+      if (iso === eVal) btn.classList.add('is-end');
+      if (rStart && rEnd && iso > rStart && iso < rEnd) btn.classList.add('is-in-range');
+      btn.setAttribute('aria-label', formatBrDate(iso));
+      btn.setAttribute('aria-pressed', String(iso === sVal || iso === eVal));
+      btn.addEventListener('click', () => selectDay(iso));
+      btn.addEventListener('mouseenter', () => {
+        hoverIso = iso;
+        updateHoverStyles();
+      });
+      grid.append(btn);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'date-popover-footer';
+    const guide = document.createElement('span');
+    guide.className = 'hint';
+    guide.textContent = activeField === 'start'
+      ? `Selecione: ${labels.start.toLowerCase()}`
+      : `Agora selecione: ${labels.end.toLowerCase()}`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'plain date-close-btn';
+    closeBtn.textContent = 'Fechar';
+    closeBtn.addEventListener('click', () => close({ focusTrigger: true }));
+    foot.append(guide, closeBtn);
+
+    popover.append(steps, nav, weekdaysRow, grid, foot);
+  }
+
+  startTrigger.addEventListener('click', () => openFor('start'));
+  endTrigger.addEventListener('click', () => openFor('end'));
+
+  document.addEventListener('pointerdown', event => {
+    if (!open) return;
+    const target = event.target;
+    if (popover.contains(target) || startTrigger.contains(target) || endTrigger.contains(target)) return;
+    close();
+  });
+
+  document.addEventListener('keydown', event => {
+    if (open && event.key === 'Escape') {
+      event.preventDefault();
+      close({ focusTrigger: true });
+    }
+  });
+
+  updateTriggers();
+
+  return {
+    sync() {
+      updateTriggers();
+      if (open) render();
+    },
+    open(which = 'start') {
+      if (!open) openFor(which);
+      else {
+        activeField = which;
+        const targetIso = which === 'end' ? (endInput.value || startInput.value) : (startInput.value || endInput.value);
+        if (targetIso) setViewToIso(targetIso);
+        render();
+        updateTriggers();
+      }
+    },
+    close() {
+      close();
+    }
+  };
+}

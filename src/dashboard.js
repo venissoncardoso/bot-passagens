@@ -158,7 +158,7 @@ export function dashboardServer({ base = root, demonstration = false, readOnly =
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }
-      const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/control.js': ['control.js', 'text/javascript'], '/airport-search.js': ['airport-search.js', 'text/javascript'], '/airport-groups.js': ['airport-groups.js', 'text/javascript'], '/airports.json': ['airports.json', 'application/json'], '/style.css': ['style.css', 'text/css'] };
+      const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/control.js': ['control.js', 'text/javascript'], '/airport-search.js': ['airport-search.js', 'text/javascript'], '/airport-groups.js': ['airport-groups.js', 'text/javascript'], '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'], '/airports.json': ['airports.json', 'application/json'], '/style.css': ['style.css', 'text/css'] };
       if (!files[path]) { res.writeHead(404); res.end('Não encontrado'); return; }
       const [file, mime] = files[path]; res.setHeader('Content-Type', mime + '; charset=utf-8'); res.end(await readFile(new URL('web/' + file, root)));
     } catch {

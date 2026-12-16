@@ -29,7 +29,38 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .advanced-quiet{display:grid;grid-template-columns:repeat(2,minmax(0,260px));gap:20px;margin-top:14px}
 .advanced-quiet[hidden]{display:none}
 .quiet-note{margin:8px 0 0}
+.trip-dates-wrap{position:relative}
 .trip-dates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+.date-field{font-size:.95rem;color:#50697c;display:flex;flex-direction:column;gap:8px;min-width:0}
+.date-field-label{display:block;line-height:1.2}
+.date-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:43px;padding:10px 12px;background:white;border:1px solid #cbd8e0;border-radius:6px;color:#213c50;font:inherit;text-align:left;transition:border-color .15s,box-shadow .15s}
+.date-trigger:hover{border-color:#93b3c1}
+.date-trigger.is-active{border-color:#087d73;box-shadow:0 0 0 3px #087d7326}
+.date-trigger-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.date-trigger-value.is-placeholder{color:#7b92a3}
+.date-trigger-icon{color:#587285;flex-shrink:0}
+.date-popover{position:absolute;top:calc(100% + 8px);left:0;z-index:40;width:min(100%,420px);background:white;border:1px solid #c6dbe2;border-radius:14px;box-shadow:0 16px 40px #14364729;padding:16px;display:grid;gap:12px}
+.date-popover[hidden]{display:none}
+.date-popover-steps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.date-step-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 11px;border-radius:9px;background:#f4f8fa;border:1px solid #dde8ed;color:#476375;text-align:left}
+.date-step-btn span{font-size:.74rem;color:#5d7788}
+.date-step-btn strong{font-size:.9rem;color:#163b4e}
+.date-step-btn.is-current{background:#eaf7f4;border-color:#087d73;box-shadow:0 0 0 2px #087d7324}
+.date-step-btn.is-current strong{color:#06665d}
+.date-popover-nav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.date-nav-btn{width:36px;height:36px;padding:0;font-size:1.25rem;line-height:1;display:grid;place-items:center}
+.date-month-title{font-size:.96rem;color:#15394c}
+.date-weekdays{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:.75rem;font-weight:600;color:#6b8394}
+.date-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.date-day{height:38px;padding:0;border-radius:8px;background:transparent;color:#183a4d;font-size:.88rem;font-weight:500;display:grid;place-items:center}
+.date-day:hover:not(:disabled){background:#eaf4f6}
+.date-day:disabled{color:#b7c6d0;opacity:.55;cursor:not-allowed}
+.date-day.is-today{box-shadow:inset 0 0 0 1.5px #087d73}
+.date-day.is-in-range{background:#e3f5f0;color:#095b53;border-radius:4px}
+.date-day.is-start,.date-day.is-end{background:#087d73;color:#ffffff;font-weight:700}
+.date-popover-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid #eaf0f3}
+.date-popover-footer .hint{margin:0;font-size:.8rem}
+.date-close-btn{padding:7px 12px;font-size:.82rem}
 .trip-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:20px}
 .advanced-options{border-top:1px solid #e2ebef;padding:18px 0 0}
 .advanced-options summary{cursor:pointer;font-size:.95rem;font-weight:600;color:#36566a}
@@ -147,6 +178,8 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
   .refresh-control button{width:100%;min-height:42px}
   #search-config{gap:18px;margin-top:16px}
   .trip-route-inputs .destination-entry>button{padding:0 13px;font-size:.85rem}
+  .date-popover{width:100%;padding:13px}
+  .date-day{height:40px}
   .control-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .control-actions button{width:100%;min-height:44px;padding:10px 12px}
   .advanced-actions{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
