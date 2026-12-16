@@ -6,6 +6,10 @@ let filteredRecords = [];
 let refreshCount = 0;
 let chartMode = 'checked';
 let currentPage = 1;
+let calMonthKey = '';
+const CAL_MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const CAL_WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const moneyCompact = n => 'R$ ' + Math.round(n).toLocaleString('pt-BR');
 function dedupeRecords(records) {
   const unique = new Map();
   for (const o of records) {
@@ -229,6 +233,106 @@ function render() {
   if (!tableList.length) { const row=document.createElement('tr'); row.className='empty-row'; const td=cell(row,'Nenhuma cotação para estes filtros. Ajuste os filtros ou aguarde o próximo ciclo do bot.'); td.colSpan=6; $('rows').append(row); }
   const chartTarget = overrideTarget ?? (distinctTargets.size === 1 ? [...distinctTargets][0] : null);
   draw(records, chartTarget);
+  renderAdminPriceCalendar(records, chartTarget);
+}
+function renderAdminPriceCalendar(records, targetPrice = null) {
+  const host = $('price-calendar');
+  if (!host || !host.replaceChildren) return;
+  host.replaceChildren();
+  const byDay = new Map();
+  for (const o of records) {
+    const day = typeof o.departure === 'string' ? o.departure.slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const prev = byDay.get(day);
+    if (!prev) byDay.set(day, { day, minPrice: o.price, count: 1 });
+    else { prev.count++; if (o.price < prev.minPrice) prev.minPrice = o.price; }
+  }
+  if (!byDay.size) {
+    const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'O calendário de preços aparecerá aqui após a primeira cotação filtrada.'; host.append(p); return;
+  }
+  const vals = [...byDay.values()].map(d => d.minPrice);
+  const minP = Math.min(...vals), maxP = Math.max(...vals), spread = maxP - minP;
+  const lowCut = Number.isFinite(targetPrice) && targetPrice > 0 ? targetPrice : (spread > 0 ? minP + spread * 0.35 : minP);
+  const midCut = spread > 0 ? minP + spread * 0.72 : maxP;
+  const months = [...new Set([...byDay.keys()].map(d => d.slice(0, 7)))].sort();
+  let bestDay = null;
+  for (const [d, item] of byDay) if (item.minPrice <= minP + 1e-9 && (!bestDay || d < bestDay)) bestDay = d;
+  if (!calMonthKey || !months.includes(calMonthKey)) calMonthKey = bestDay ? bestDay.slice(0, 7) : months[0];
+  const mIdx = months.indexOf(calMonthKey);
+  const [y, m] = calMonthKey.split('-').map(Number);
+
+  const nav = document.createElement('div'); nav.className = 'pcal-nav';
+  const prevBtn = document.createElement('button'); prevBtn.type = 'button'; prevBtn.className = 'plain pcal-nav-btn'; prevBtn.textContent = '‹'; prevBtn.disabled = mIdx <= 0;
+  prevBtn.addEventListener('click', () => { calMonthKey = months[mIdx - 1]; renderAdminPriceCalendar(records, targetPrice); });
+  const title = document.createElement('strong'); title.className = 'pcal-title'; title.textContent = `${CAL_MONTHS[m - 1]} de ${y}`;
+  const nextBtn = document.createElement('button'); nextBtn.type = 'button'; nextBtn.className = 'plain pcal-nav-btn'; nextBtn.textContent = '›'; nextBtn.disabled = mIdx >= months.length - 1;
+  nextBtn.addEventListener('click', () => { calMonthKey = months[mIdx + 1]; renderAdminPriceCalendar(records, targetPrice); });
+  nav.append(prevBtn, title, nextBtn);
+
+  const wdRow = document.createElement('div'); wdRow.className = 'pcal-weekdays';
+  for (const wd of CAL_WEEKDAYS) { const s = document.createElement('span'); s.textContent = wd; wdRow.append(s); }
+
+  const grid = document.createElement('div'); grid.className = 'pcal-grid';
+  const firstDow = new Date(y, m - 1, 1).getDay();
+  const totalDays = new Date(y, m, 0).getDate();
+  for (let i = 0; i < firstDow; i++) { const b = document.createElement('span'); b.className = 'pcal-blank'; grid.append(b); }
+  for (let dayNum = 1; dayNum <= totalDays; dayNum++) {
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    const info = byDay.get(iso);
+    if (!info) {
+      const cellEl = document.createElement('div'); cellEl.className = 'pcal-day is-empty';
+      const n = document.createElement('span'); n.className = 'pcal-num'; n.textContent = String(dayNum);
+      cellEl.append(n); grid.append(cellEl); continue;
+    }
+    const isBest = info.minPrice <= minP + 1e-9;
+    const tier = info.minPrice <= lowCut + 1e-9 ? 'low' : (info.minPrice <= midCut + 1e-9 ? 'mid' : 'high');
+    const btn = document.createElement('button'); btn.type = 'button';
+    btn.className = `pcal-day tier-${tier}${isBest ? ' is-best' : ''}${$('departure')?.value === iso ? ' is-selected' : ''}`;
+    const num = document.createElement('span'); num.className = 'pcal-num'; num.textContent = `${dayNum}${isBest ? ' 🏆' : ''}`;
+    const price = document.createElement('strong'); price.className = 'pcal-price'; price.textContent = moneyCompact(info.minPrice);
+    btn.append(num, price);
+    btn.addEventListener('click', () => {
+      if ($('departure')) $('departure').value = iso;
+      currentPage = 1;
+      setHistoryView('table');
+      render();
+    });
+    grid.append(btn);
+  }
+  const leg = document.createElement('div'); leg.className = 'pcal-legend';
+  for (const [cls, txt] of [['tier-low', 'Mais barato'], ['tier-mid', 'Intermediário'], ['tier-high', 'Mais caro']]) {
+    const sp = document.createElement('span'); sp.className = `pcal-dot ${cls}`; sp.textContent = `● ${txt}`; leg.append(sp);
+  }
+  const tip = document.createElement('span'); tip.className = 'hint'; tip.textContent = 'Clique em um dia para filtrar os voos na tabela.'; leg.append(tip);
+  host.append(nav, wdRow, grid, leg);
+}
+function renderSentAlerts(list) {
+  const panel = $('sent-alerts-panel');
+  const box = $('sent-alerts-list');
+  const count = $('sent-alerts-count');
+  if (!panel || !box || !box.replaceChildren) return;
+  const items = Array.isArray(list) ? list : [];
+  panel.hidden = items.length === 0;
+  if (count) count.textContent = String(items.length);
+  box.replaceChildren();
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'sent-alert-row';
+    const left = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = `${item.kind === 'digest' ? '🗓️ Resumo' : '🔔 Oferta'} · ${item.routeName || `${item.origin} → ${item.destination}`}`;
+    const meta = document.createElement('span');
+    meta.className = 'admin-user-meta';
+    const when = item.sentAt ? new Date(item.sentAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+    const dep = item.departure ? item.departure.slice(0, 10).split('-').reverse().join('/') : '';
+    meta.textContent = `${when} · ${item.recipient || 'Admin'}${dep ? ' · saída ' + dep : ''}`;
+    left.append(title, meta);
+    const price = document.createElement('span');
+    price.className = 'sent-alert-price';
+    price.textContent = Number.isFinite(item.price) ? money(item.price) : '—';
+    row.append(left, price);
+    box.append(row);
+  }
 }
 function draw(records, chartTarget = null) {
   const byDeparture = chartMode === 'departure';
@@ -368,6 +472,7 @@ async function load() {
     const allDestinations = [...new Set([...routesList.flatMap(r => r.destinations ?? []), ...(data.config.destinations ?? []), ...data.records.map(o => o.destination)])].filter(Boolean).sort();
     const selected=$('destination').value;$('destination').replaceChildren(new Option('Todos os destinos',''));for(const d of allDestinations)$('destination').append(new Option(d,d));$('destination').value=selected;
     render();
+    renderSentAlerts(data.sentAlerts);
     refreshCount++;
     $('refresh-status').textContent=`✓ Atualização ${refreshCount} concluída às ${new Date().toLocaleTimeString('pt-BR')}`;
     $('notice').className = data.mode === 'demo' || data.skipped ? 'notice-warn' : '';
@@ -382,14 +487,18 @@ async function load() {
 for(const id of filterIds){$(id).addEventListener('input',()=>{currentPage=1;if(data)render();});$(id).addEventListener('change',()=>{currentPage=1;if(data)render();});}
 $('clear').addEventListener('click',()=>{currentPage=1;for(const id of filterIds)$(id).value='';if(data)render();});
 function setHistoryView(view, focus = false) {
+  const showTable = view === 'table';
   const showChart = view === 'chart';
-  if ($('tab-table')) $('tab-table').setAttribute('aria-selected', String(!showChart));
+  const showCal = view === 'calendar';
+  if ($('tab-table')) $('tab-table').setAttribute('aria-selected', String(showTable));
   if ($('tab-chart')) $('tab-chart').setAttribute('aria-selected', String(showChart));
-  if ($('panel-table')) $('panel-table').hidden = showChart;
+  if ($('tab-calendar')) $('tab-calendar').setAttribute('aria-selected', String(showCal));
+  if ($('panel-table')) $('panel-table').hidden = !showTable;
   if ($('panel-chart')) $('panel-chart').hidden = !showChart;
-  if ($('sort-offers')) $('sort-offers').hidden = showChart;
-  if ($('dedupe-wrap')) $('dedupe-wrap').hidden = showChart;
-  if (focus) $(showChart ? 'tab-chart' : 'tab-table')?.focus?.();
+  if ($('panel-calendar')) $('panel-calendar').hidden = !showCal;
+  if ($('sort-offers')) $('sort-offers').hidden = !showTable;
+  if ($('dedupe-wrap')) $('dedupe-wrap').hidden = !showTable;
+  if (focus) $(showTable ? 'tab-table' : (showChart ? 'tab-chart' : 'tab-calendar'))?.focus?.();
 }
 function setChartMode(mode) {
   chartMode = mode === 'departure' ? 'departure' : 'checked';
@@ -406,11 +515,14 @@ $('chart-by-checked')?.addEventListener('click', () => setChartMode('checked'));
 $('chart-by-departure')?.addEventListener('click', () => setChartMode('departure'));
 $('tab-table')?.addEventListener('click', () => setHistoryView('table'));
 $('tab-chart')?.addEventListener('click', () => setHistoryView('chart'));
-for (const [id, otherView] of [['tab-table', 'chart'], ['tab-chart', 'table']]) {
+$('tab-calendar')?.addEventListener('click', () => setHistoryView('calendar'));
+const historyViews = ['table', 'chart', 'calendar'];
+for (const [idx, id] of ['tab-table', 'tab-chart', 'tab-calendar'].entries()) {
   $(id)?.addEventListener('keydown', event => {
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setHistoryView(otherView, true); }
+    if (event.key === 'ArrowRight') { event.preventDefault(); setHistoryView(historyViews[(idx + 1) % historyViews.length], true); }
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); setHistoryView(historyViews[(idx + historyViews.length - 1) % historyViews.length], true); }
     else if (event.key === 'Home') { event.preventDefault(); setHistoryView('table', true); }
-    else if (event.key === 'End') { event.preventDefault(); setHistoryView('chart', true); }
+    else if (event.key === 'End') { event.preventDefault(); setHistoryView('calendar', true); }
   });
 }
 $('export-csv').addEventListener('click',()=>{

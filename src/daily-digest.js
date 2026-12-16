@@ -47,7 +47,17 @@ export function evaluateDailyDigests({
       ? (best.price <= route.maxPrice ? `\n🔥 Dentro do seu valor ideal (${brMoney(route.maxPrice)})!` : `\nValor ideal definido: ${brMoney(route.maxPrice)}`)
       : '';
     const text = `🗓️ Resumo diário — ${route.name}\n\nMenor preço encontrado: ${brMoney(best.price)}${targetNote}\n✈️ ${best.origin} ${arrow} ${best.destination}\n📅 Saída: ${dep}${ret}\n🛫 ${best.carrier || 'Companhia'} · ${stops}\n\nVer no Google Flights:\n${flightLink(best, best.adults ?? route.adults ?? 1)}`;
-    digests.push({ routeId: route.id, chatId: route.telegramChatId ?? null, text });
+    digests.push({
+      routeId: route.id,
+      routeName: route.name,
+      origin: best.origin,
+      destination: best.destination,
+      departure: best.departure,
+      returnDate: best.returnDate ?? null,
+      price: best.price,
+      chatId: route.telegramChatId ?? null,
+      text
+    });
     nextState[route.id] = todayStr;
   }
 

@@ -49,6 +49,20 @@ export async function history(path) {
   finally { lines.close(); input.destroy(); }
   return { records, skipped, truncated: total > 5000 };
 }
+async function sentAlertsLog(path, limit = 30) {
+  const items = [];
+  try {
+    const raw = await readFile(path, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const o = JSON.parse(line);
+        if (o && typeof o.sentAt === 'string' && typeof o.routeName === 'string') items.push(o);
+      } catch {}
+    }
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return items.slice(-limit).reverse();
+}
 function demo() {
   const records = [];
   for (let day = 0; day < 7; day++) for (const [i, destination] of ['GRU', 'CGH', 'VCP'].entries()) {
@@ -453,7 +467,7 @@ export function dashboardServer({
           const health = monitorStatus(runtime, processPresent);
           const origins = resolveOrigins(c);
           const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, airlines: r.airlines })) : [];
-          data = { mode: 'live', config: { origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, ...await history(new URL('data/history.jsonl', base)) };
+          data = { mode: 'live', config: { origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base)) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }

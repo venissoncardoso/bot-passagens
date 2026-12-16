@@ -6,15 +6,14 @@ O projeto resolve uma tarefa concreta: acompanhar preços em um intervalo de dat
 
 ## Funcionalidades
 
-- Viagens só de ida ou ida e volta (com duração configurável) para 1 a 9 adultos, com preços em reais.
-- Suporte a múltiplas rotas / perfis independentes (`routes`, até 10 rotas) com orçamento compartilhado, pausa individual e isolamento de alertas.
-- Vários aeroportos na origem e no destino (incluindo grupos `SAO` e `RIO`) e intervalo configurável.
-- Alertas de novas ofertas e quedas de preço pelo Telegram.
-- Link para pesquisar a mesma rota e data no Google Flights.
-- Histórico de calendários e cotações em JSON Lines.
-- Orçamento persistente de chamadas, reservado antes de cada tentativa.
-- Exclusão mútua por processo para evitar monitores simultâneos.
-- Demonstração sem credenciais e diagnóstico sem consumo de API.
+- Viagens só de ida ou ida e volta para 1 a 9 adultos, com preços em reais.
+- Suporte multiusuário com **versão limpa para usuários (`/`)** (até 3 viagens isoladas por pessoa, sem controles administrativos) e **suíte completa de administrador (`/admin`)** protegida por senha (cookie `HttpOnly` de 30 dias + limite contra força bruta) e botão exclusivo no Telegram.
+- Bot interativo no Telegram com menu `/` separado por perfil (`setMyCommands`), links assinados HMAC-SHA256 com expiração (nunca expostos no texto), `/viagens`, `/ofertas`, `/pausar`, `/ajuda` para usuários e `/admin`, `/status`, `/monitor`, `/buscar` e `/backup` exclusivos do administrador.
+- Inteligência de preço (custo zero de API): selos `🏆 Menor preço histórico`, `📉 -X% da média`, banner **Melhor dia encontrado** e **Calendário visual de preços** clicável no painel.
+- Filtros de voo: escalas, **duração máxima**, **dias da semana preferidos**, faixa de horário de partida e destaque visual por **valor ideal**.
+- **Resumo diário opcional** no Telegram (`dailyDigestEnabled` / `dailyDigestTime`) e **alertas de saúde/cota para o Admin** (80%/95% da cota, falhas consecutivas e viagens expiradas).
+- **Busca inicial rápida** para novos usuários com trava de 1× a cada 12h e proteção global de 85% da cota.
+- **Modo Escuro**, botão **Copiar oferta** (pronto para WhatsApp/Telegram), atalhos rápidos no calendário, **Backup/Restauração** em 1 clique, **Limpar viagens expiradas**, histórico de alertas entregues e **PWA instalável** no celular.
 
 ## Demonstração sem conta ou chave
 
@@ -73,6 +72,9 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | adults | Quantidade de adultos (1 a 9); o valor ideal `maxPrice` e as cotações referem-se ao valor total |
 | maxPrice | Opcional: valor ideal para dar destaque às passagens até esse preço no painel e no Telegram, sem ocultar nem bloquear ofertas mais caras |
 | maxStops | Opcional: null aceita qualquer quantidade; 0 exige voo direto; inteiro positivo define o limite de escalas |
+| maxDurationHours | Opcional: duração máxima do voo em horas (`1` a `48`), descartando conexões longas |
+| departureWeekdays | Opcional: lista de dias da semana preferidos (`0`=Dom … `6`=Sáb) aplicados no calendário e nas ofertas |
+| dailyDigestEnabled / dailyDigestTime | Opcional por viagem: envia 1 resumo diário no Telegram no horário escolhido (padrão `19:00`) com o menor preço acompanhado |
 | departureTimeStart / departureTimeEnd | Opcional: faixa de horário local de partida no formato HH:MM (aceita janelas noturnas, ex.: 22:00 até 06:00) |
 | telegramChatId | Opcional por viagem: Chat ID do Telegram que receberá os alertas daquela viagem específica (quando vazio, usa o `TELEGRAM_CHAT_ID` padrão do `.env`; também é preenchido automaticamente quando o usuário abre o link enviado pelo bot no `/start` com `DASHBOARD_PUBLIC_URL` configurada) |
 | intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos |
@@ -122,6 +124,8 @@ Pare o monitor antes de testar o alerta. O modo test:alert não altera o estado 
 - data/usage.json: tentativas consumidas por este projeto.
 - data/monitor.lock: PID e horário da execução ativa.
 - data/monitor-state.json: registra se o monitor iniciado pelo painel estava ativo para retomá-lo automaticamente após reinício do container ou servidor.
+- data/sent-alerts.jsonl: registro auditável dos alertas e resumos diários entregues no Telegram (com destinatário mascarado).
+- data/admin-alerts.json, data/digest-state.json e data/user-search-limits.json: controle de deduplicação de alertas de saúde do admin, resumos diários e trava de 12h da busca rápida de usuários.
 
 As gravações de estado usam arquivo temporário e renomeação. A trava é criada de forma exclusiva. Quando um PID anterior comprovadamente não existe, a trava pode ser recuperada automaticamente. Travas antigas vazias ou processos sem permissão de inspeção exigem verificação manual. Reutilização de PID pode exigir intervenção, de forma conservadora.
 
@@ -216,6 +220,14 @@ DASHBOARD_PASSWORD=sua-senha-forte
 ```
 
 Recrie o container (`npm run docker:up`), libere a porta `3210` na rede privada do firewall e abra `http://<IP-DO-PC>:3210` no celular. O modo LAN recusa conexões externas se `DASHBOARD_PASSWORD` não estiver definida e aceita somente IPs privados (RFC 1918 / Tailscale / `.local` / `.ts.net`).
+
+## Modo dividido (`/` usuário e `/admin` administrador) + Bot interativo
+
+Quando `DASHBOARD_ADMIN_PASSWORD` e `DASHBOARD_PUBLIC_URL` estão configurados no `.env` (opcionalmente com `TELEGRAM_BOT_USERNAME`):
+
+- **`/` (versão limpa para usuários comuns):** exibe a tela de boas-vindas com acesso ao bot, permite vincular o Telegram automaticamente via `/start` (sessão salva em cookie `HttpOnly` de 30 dias), acompanhar até 3 viagens próprias, rodar busca inicial rápida (1×/12h), consultar ofertas em tabela, gráfico ou **Calendário de preços** e instalar o painel como **PWA** no celular.
+- **`/admin` (suíte completa de administrador):** exige senha de administrador ou toque no botão exclusivo **🛠️ Abrir Painel Admin** no `/start` do seu chat (`TELEGRAM_CHAT_ID`). Todas as rotas administrativas (`/api/control`, `/api/dashboard`, `/api/config`, `/api/search`, `/api/monitor/*`, `/api/admin/backup`, `/api/admin/restore`, `/api/admin/prune-expired`) retornam `401` sem autenticação.
+- **Comandos no Telegram:** todos os usuários têm `/start`, `/viagens`, `/ofertas`, `/pausar` e `/ajuda`; somente o `TELEGRAM_CHAT_ID` do administrador recebe também `/admin`, `/status`, `/monitor`, `/buscar` e `/backup` (arquivo JSON enviado direto no chat).
 
 ## Deploy 24/7 na AWS (EC2 + Tailscale)
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPriceStats, priceInsightFor, bestDayOffer } from '../src/price-insights.js';
+import { buildPriceStats, priceInsightFor, bestDayOffer, buildPriceCalendar } from '../src/price-insights.js';
 import { message } from '../src/core.js';
 
 test('calcula menor preço histórico, desconto abaixo da média e melhor dia', () => {
@@ -49,4 +49,23 @@ test('mensagem do Telegram inclui destaque de menor preço histórico e desconto
   });
   assert.match(text, /🏆 Menor preço histórico!/);
   assert.match(text, /📉 23% abaixo da média de R\$ 1300\.00/);
+});
+
+test('buildPriceCalendar agrupa por dia/mês, marca o menor dia e classifica faixas de preço', () => {
+  const records = [
+    { origin: 'GRU', destination: 'MCZ', price: 1800, departure: '2027-01-05T08:00:00' },
+    { origin: 'GRU', destination: 'MCZ', price: 1400, departure: '2027-01-10T08:00:00' },
+    { origin: 'GRU', destination: 'MCZ', price: 1000, departure: '2027-01-14T08:00:00' },
+    { origin: 'GRU', destination: 'MCZ', price: 1200, departure: '2027-01-14T15:00:00' },
+    { origin: 'GRU', destination: 'MCZ', price: 1300, departure: '2027-02-02T08:00:00' }
+  ];
+  const cal = buildPriceCalendar(records);
+  assert.deepEqual(cal.months, ['2027-01', '2027-02']);
+  assert.equal(cal.bestDay, '2027-01-14');
+  assert.equal(cal.minPrice, 1000);
+  assert.equal(cal.days.get('2027-01-14').isBest, true);
+  assert.equal(cal.days.get('2027-01-14').count, 2);
+  assert.equal(cal.days.get('2027-01-14').tier, 'low');
+  assert.equal(cal.days.get('2027-01-10').tier, 'mid');
+  assert.equal(cal.days.get('2027-01-05').tier, 'high');
 });

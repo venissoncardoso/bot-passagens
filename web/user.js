@@ -1,6 +1,6 @@
 import { airportPicker } from './airport-search.js';
-import { dateRangePicker } from './date-range-picker.js';
-import { buildPriceStats, priceInsightFor, bestDayOffer } from './price-insights.js';
+import { dateRangePicker, monthMatrix } from './date-range-picker.js';
+import { buildPriceStats, priceInsightFor, bestDayOffer, buildPriceCalendar } from './price-insights.js';
 
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -37,6 +37,11 @@ let currentPage = 1;
 let busy = false;
 let searchStatus = { running: false, nextAvailableAt: null };
 let searchPollTimer = null;
+let selectedDateFilter = '';
+let calMonthKey = '';
+const CAL_MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const CAL_WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const moneyCompact = n => 'R$ ' + Math.round(n).toLocaleString('pt-BR');
 
 function readWeekdays() {
   if (!weekdaysBox) return [];
@@ -387,8 +392,114 @@ function cell(row, text, label) {
   return td;
 }
 
+function syncUserRouteFilter() {
+  const select = $('u-route-filter');
+  if (!select) return;
+  const map = new Map();
+  for (const r of routesDraft) if (r.id) map.set(r.id, r.customName?.trim() || r.name || autoTripTitle(r, 0));
+  for (const o of offersData) if (o.routeId && !map.has(o.routeId)) map.set(o.routeId, o.routeName || o.routeId);
+  const prev = select.value;
+  select.replaceChildren(new Option('Todas as viagens', ''));
+  for (const [id, label] of map) select.append(new Option(label, id));
+  select.hidden = map.size <= 1;
+  select.value = map.has(prev) ? prev : '';
+}
+
+function renderPriceCalendar(records, targetPrice = null) {
+  const host = $('u-price-calendar');
+  if (!host) return;
+  host.replaceChildren();
+  const cal = buildPriceCalendar(records, targetPrice);
+  if (!cal.months.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'O calendário de preços aparecerá aqui assim que houver cotações para suas viagens.';
+    host.append(empty);
+    return;
+  }
+  if (!calMonthKey || !cal.months.includes(calMonthKey)) {
+    calMonthKey = cal.bestDay ? cal.bestDay.slice(0, 7) : cal.months[0];
+  }
+  const monthIdx = cal.months.indexOf(calMonthKey);
+  const [y, m] = calMonthKey.split('-').map(Number);
+
+  const nav = document.createElement('div');
+  nav.className = 'pcal-nav';
+  const prevBtn = document.createElement('button');
+  prevBtn.type = 'button'; prevBtn.className = 'plain pcal-nav-btn'; prevBtn.textContent = '‹';
+  prevBtn.disabled = monthIdx <= 0;
+  prevBtn.addEventListener('click', () => { calMonthKey = cal.months[monthIdx - 1]; renderPriceCalendar(records, targetPrice); });
+  const title = document.createElement('strong');
+  title.className = 'pcal-title';
+  title.textContent = `${CAL_MONTHS[m - 1]} de ${y}`;
+  const nextBtn = document.createElement('button');
+  nextBtn.type = 'button'; nextBtn.className = 'plain pcal-nav-btn'; nextBtn.textContent = '›';
+  nextBtn.disabled = monthIdx >= cal.months.length - 1;
+  nextBtn.addEventListener('click', () => { calMonthKey = cal.months[monthIdx + 1]; renderPriceCalendar(records, targetPrice); });
+  nav.append(prevBtn, title, nextBtn);
+
+  const wdRow = document.createElement('div');
+  wdRow.className = 'pcal-weekdays';
+  for (const wd of CAL_WEEKDAYS) { const s = document.createElement('span'); s.textContent = wd; wdRow.append(s); }
+
+  const grid = document.createElement('div');
+  grid.className = 'pcal-grid';
+  for (const iso of monthMatrix(y, m - 1)) {
+    if (!iso) { const b = document.createElement('span'); b.className = 'pcal-blank'; grid.append(b); continue; }
+    const info = cal.days.get(iso);
+    if (!info) {
+      const cellEl = document.createElement('div');
+      cellEl.className = 'pcal-day is-empty';
+      const num = document.createElement('span'); num.className = 'pcal-num'; num.textContent = String(Number(iso.slice(-2)));
+      cellEl.append(num);
+      grid.append(cellEl);
+      continue;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pcal-day tier-${info.tier}${info.isBest ? ' is-best' : ''}${selectedDateFilter === iso ? ' is-selected' : ''}`;
+    btn.title = `${iso.split('-').reverse().join('/')}: ${money(info.minPrice)} (${info.count} ${info.count === 1 ? 'cotação' : 'cotações'}) — clique para ver os voos`;
+    const num = document.createElement('span');
+    num.className = 'pcal-num';
+    num.textContent = `${Number(iso.slice(-2))}${info.isBest ? ' 🏆' : ''}`;
+    const price = document.createElement('strong');
+    price.className = 'pcal-price';
+    price.textContent = moneyCompact(info.minPrice);
+    btn.append(num, price);
+    btn.addEventListener('click', () => {
+      selectedDateFilter = iso;
+      currentPage = 1;
+      setHistoryView('table');
+      renderOffers();
+    });
+    grid.append(btn);
+  }
+
+  const leg = document.createElement('div');
+  leg.className = 'pcal-legend';
+  for (const [cls, txt] of [['tier-low', 'Mais barato'], ['tier-mid', 'Intermediário'], ['tier-high', 'Mais caro']]) {
+    const sp = document.createElement('span');
+    sp.className = `pcal-dot ${cls}`;
+    sp.textContent = `● ${txt}`;
+    leg.append(sp);
+  }
+  const tip = document.createElement('span');
+  tip.className = 'hint';
+  tip.textContent = 'Toque em um dia para filtrar os voos.';
+  leg.append(tip);
+
+  host.append(nav, wdRow, grid, leg);
+}
+
 function renderOffers() {
-  const records = offersData;
+  const routeFilter = $('u-route-filter')?.value || '';
+  const routeScoped = routeFilter ? offersData.filter(o => o.routeId === routeFilter) : offersData;
+  const records = selectedDateFilter ? routeScoped.filter(o => o.departure.slice(0, 10) === selectedDateFilter) : routeScoped;
+  const chip = $('u-date-chip');
+  if (chip) {
+    chip.hidden = !selectedDateFilter;
+    if (selectedDateFilter) chip.textContent = `📅 ${selectedDateFilter.split('-').reverse().join('/')} ×`;
+  }
   const routeTargets = new Map();
   for (const r of routesDraft) {
     if (r?.id && Number.isFinite(r.maxPrice) && r.maxPrice > 0) routeTargets.set(r.id, r.maxPrice);
@@ -502,6 +613,7 @@ function renderOffers() {
 
   const chartTarget = distinctTargets.size === 1 ? [...distinctTargets][0] : null;
   drawChart(records, chartTarget);
+  renderPriceCalendar(routeScoped, chartTarget);
 }
 
 function drawChart(records, chartTarget = null) {
@@ -595,17 +707,24 @@ function drawChart(records, chartTarget = null) {
 }
 
 function setHistoryView(view) {
+  const showTable = view === 'table';
   const showChart = view === 'chart';
-  $('u-tab-table').setAttribute('aria-selected', String(!showChart));
+  const showCal = view === 'calendar';
+  $('u-tab-table').setAttribute('aria-selected', String(showTable));
   $('u-tab-chart').setAttribute('aria-selected', String(showChart));
-  $('u-panel-table').hidden = showChart;
+  $('u-tab-calendar')?.setAttribute('aria-selected', String(showCal));
+  $('u-panel-table').hidden = !showTable;
   $('u-panel-chart').hidden = !showChart;
-  $('u-sort').hidden = showChart;
-  $('u-dedupe-wrap').hidden = showChart;
+  if ($('u-panel-calendar')) $('u-panel-calendar').hidden = !showCal;
+  $('u-sort').hidden = !showTable;
+  $('u-dedupe-wrap').hidden = !showTable;
 }
 
 $('u-tab-table').addEventListener('click', () => setHistoryView('table'));
 $('u-tab-chart').addEventListener('click', () => setHistoryView('chart'));
+$('u-tab-calendar')?.addEventListener('click', () => setHistoryView('calendar'));
+$('u-route-filter')?.addEventListener('change', () => { currentPage = 1; selectedDateFilter = ''; calMonthKey = ''; renderOffers(); });
+$('u-date-chip')?.addEventListener('click', () => { selectedDateFilter = ''; currentPage = 1; renderOffers(); });
 $('u-chart-by-checked').addEventListener('click', () => { chartMode = 'checked'; $('u-chart-by-checked').setAttribute('aria-pressed', 'true'); $('u-chart-by-departure').setAttribute('aria-pressed', 'false'); renderOffers(); });
 $('u-chart-by-departure').addEventListener('click', () => { chartMode = 'departure'; $('u-chart-by-checked').setAttribute('aria-pressed', 'false'); $('u-chart-by-departure').setAttribute('aria-pressed', 'true'); renderOffers(); });
 $('u-sort').addEventListener('change', () => { currentPage = 1; renderOffers(); });
@@ -695,6 +814,7 @@ async function loadUserState(fillForm = true) {
         : `Monitoramento automático ativo (consultas a cada ${hours}).`)
       : 'As buscas automáticas acontecem assim que o radar estiver ativo no servidor.';
 
+    syncUserRouteFilter();
     syncQuickSearchButton();
     renderOffers();
     $('u-refresh-status').textContent = `✓ Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`;

@@ -15,6 +15,9 @@ const ADMIN_COMMANDS = [
   { command: 'start', description: 'Menu principal e acesso rápido' },
   { command: 'admin', description: 'Abrir Painel Admin (acesso direto)' },
   { command: 'status', description: 'Status do monitor, cota e viagens' },
+  { command: 'monitor', description: 'Iniciar ou parar o monitor contínuo' },
+  { command: 'buscar', description: 'Executar uma busca manual agora' },
+  { command: 'backup', description: 'Baixar backup JSON aqui no chat' },
   { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
   { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
   { command: 'ajuda', description: 'Comandos disponíveis' }
@@ -98,6 +101,22 @@ export async function createBotDataProvider(base, controller = null) {
       const updated = owned.map(r => ({ ...r, enabled: !anyActive }));
       await controller.saveUserRoutes(chatId, updated, { includeDefault });
       return { changed: true, paused: anyActive, count: updated.length };
+    },
+    async startMonitor() {
+      if (!controller?.startMonitor) throw new Error('Controle do monitor indisponível.');
+      return controller.startMonitor();
+    },
+    async stopMonitor() {
+      if (!controller?.stopMonitor) throw new Error('Controle do monitor indisponível.');
+      return controller.stopMonitor();
+    },
+    async runSearch() {
+      if (!controller?.search) throw new Error('Busca manual indisponível.');
+      return controller.search();
+    },
+    async exportBackup() {
+      if (!controller?.exportBackup) throw new Error('Exportação de backup indisponível.');
+      return controller.exportBackup();
     }
   };
 }
@@ -249,6 +268,9 @@ function formatHelpReply(url, { isAdmin = false, adminUrl = '' } = {}) {
     lines.push('Comandos exclusivos do administrador:');
     lines.push('• /admin — Link direto autenticado para /admin');
     lines.push('• /status — Estado do monitor, cota e viagens do servidor');
+    lines.push('• /monitor — Iniciar ou parar o monitor contínuo');
+    lines.push('• /buscar — Executar busca manual com confirmação');
+    lines.push('• /backup — Receber arquivo de backup JSON no chat');
   }
   const keyboard = [];
   if (url.startsWith('https://')) keyboard.push([{ text: '✈️ Configurar minha viagem', url }]);
@@ -315,6 +337,22 @@ async function telegramCall(token, method, payload, fetchImpl = fetch) {
   if (!res.ok) throw new Error(`Telegram ${method} HTTP ${res.status}`);
   const data = await res.json();
   if (!data.ok) throw new Error(`Telegram recusou ${method}.`);
+  return data;
+}
+
+async function telegramSendDocument(token, chatId, filename, content, caption, fetchImpl = fetch) {
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  if (caption) form.append('caption', caption);
+  form.append('document', new Blob([content], { type: 'application/json' }), filename);
+  const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendDocument`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!res.ok) throw new Error(`Telegram sendDocument HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data.ok) throw new Error('Telegram recusou o envio do backup.');
   return data;
 }
 
@@ -406,9 +444,74 @@ export async function handleTelegramUpdate(update, {
       ? '🛠️ Acesso rápido ao Painel Admin\n\nToque no botão abaixo para abrir o painel completo já autenticado (link exclusivo válido por 24h).'
       : `🛠️ Painel Admin:\n${adminUrl}`;
     const keyboard = adminUrl.startsWith('https://')
-      ? [[{ text: '🛠️ Abrir Painel Admin', url: adminUrl }], [{ text: '📊 Status do Radar', callback_data: 'admin:status' }]]
+      ? [
+          [{ text: '🛠️ Abrir Painel Admin', url: adminUrl }],
+          [{ text: '📊 Status', callback_data: 'admin:status' }, { text: '💾 Backup', callback_data: 'admin:backup' }]
+        ]
       : [];
     return sendReply(text, keyboard);
+  }
+
+  if (cmd === 'monitor' || action === 'admin:monitor:start' || action === 'admin:monitor:stop') {
+    if (!isAdmin) {
+      return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    if (action === 'admin:monitor:start') {
+      try {
+        await dataProvider?.startMonitor?.();
+        return sendReply('🟢 Monitor contínuo iniciado com sucesso!', [[{ text: '📊 Ver status', callback_data: 'admin:status' }]]);
+      } catch (err) {
+        return sendReply(`Não foi possível iniciar o monitor: ${err.message}`);
+      }
+    }
+    if (action === 'admin:monitor:stop') {
+      try {
+        await dataProvider?.stopMonitor?.();
+        return sendReply('🔴 Monitor contínuo encerrado com sucesso.', [[{ text: '▶️ Iniciar novamente', callback_data: 'admin:monitor:start' }]]);
+      } catch (err) {
+        return sendReply(`Não foi possível parar o monitor: ${err.message}`);
+      }
+    }
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { monitorActive: false };
+    const statusText = snapshot.monitorActive ? '🟢 Ativo no momento' : '🔴 Parado no momento';
+    const toggleBtn = snapshot.monitorActive
+      ? { text: '⏹️ Parar monitor agora', callback_data: 'admin:monitor:stop' }
+      : { text: '▶️ Iniciar monitor agora', callback_data: 'admin:monitor:start' };
+    return sendReply(`⚙️ Controle do Monitor (Admin)\n\nEstado atual: ${statusText}\n\nToque abaixo para confirmar a ação:`, [[toggleBtn], [{ text: '📊 Ver status completo', callback_data: 'admin:status' }]]);
+  }
+
+  if (cmd === 'buscar' || action === 'admin:search:run') {
+    if (!isAdmin) {
+      return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    if (action === 'admin:search:run') {
+      try {
+        await dataProvider?.runSearch?.();
+        return sendReply('⚡ Busca manual iniciada! Assim que concluir, as ofertas elegíveis chegam aqui e o histórico é atualizado.', [[{ text: '📊 Ver status', callback_data: 'admin:status' }]]);
+      } catch (err) {
+        return sendReply(`Não foi possível iniciar a busca manual: ${err.message}`);
+      }
+    }
+    return sendReply('⚡ Busca manual (Admin)\n\nEsta ação executa 1 ciclo agora usando sua cota da SerpApi. Deseja confirmar?', [[{ text: '⚡ Confirmar busca manual agora', callback_data: 'admin:search:run' }]]);
+  }
+
+  if (cmd === 'backup' || action === 'admin:backup') {
+    if (!isAdmin) {
+      return sendReply(welcomeMessage(url, firstName || fullName), buildMainKeyboard({ url, isAdmin: false, adminUrl: '' }));
+    }
+    if (!dataProvider?.exportBackup) return sendReply('Backup indisponível neste modo.');
+    try {
+      const backup = await dataProvider.exportBackup();
+      const day = new Date().toISOString().slice(0, 10);
+      const filename = `radar-backup-${day}.json`;
+      const routesCount = backup.config?.routes?.length ?? 1;
+      const histCount = backup.history?.length ?? 0;
+      const caption = `💾 Backup do Radar de Passagens (${day})\n• ${routesCount} viagem(ns) · ${histCount} cotação(ões)\nGuarde este arquivo para restaurar no /admin quando precisar.`;
+      await telegramSendDocument(token, chatId, filename, JSON.stringify(backup, null, 2), caption, fetchImpl);
+      return true;
+    } catch (err) {
+      return sendReply(`Falha ao gerar backup: ${err.message}`);
+    }
   }
 
   // User actions (available to everyone, strictly scoped to own chatId)

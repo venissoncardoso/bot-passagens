@@ -13,7 +13,8 @@ function makeFakeFetch() {
   const calls = [];
   const fetchImpl = async (url, opts) => {
     const method = url.split('/').pop();
-    calls.push({ method, url, body: JSON.parse(opts.body) });
+    const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
+    calls.push({ method, url, body: isForm ? opts.body : JSON.parse(opts.body) });
     return { ok: true, json: async () => ({ ok: true }) };
   };
   return { calls, fetchImpl };
@@ -174,4 +175,52 @@ test('administrador recebe opções exclusivas (/start, /admin, /status, admin:t
   assert.match(listMsg.body.text, /Todas as viagens no servidor \(3\)/);
   assert.match(listMsg.body.text, /Usuário …8502/);
   assert.doesNotMatch(listMsg.body.text, /8936308502/);
+});
+
+test('comandos /monitor, /buscar e /backup funcionam exclusivamente para o admin e são bloqueados para terceiros', async () => {
+  const { calls, fetchImpl } = makeFakeFetch();
+  let started = 0, stopped = 0, searched = 0;
+  const dataProvider = {
+    ...sampleDataProvider(),
+    async startMonitor() { started++; },
+    async stopMonitor() { stopped++; },
+    async runSearch() { searched++; },
+    async exportBackup() { return { version: 1, config: { routes: [{ id: 'r1' }] }, history: [{ price: 900 }] }; }
+  };
+  const opts = { token: TOKEN, publicUrl: PUBLIC_URL, adminChatId: ADMIN_CHAT, adminSecret: ADMIN_SECRET, dataProvider, fetchImpl };
+
+  // Usuário comum tentando /monitor, /buscar e /backup não aciona nada
+  for (const cmd of ['/monitor', '/buscar', '/backup']) {
+    calls.length = 0;
+    await handleTelegramUpdate({ message: { chat: { id: Number(USER_CHAT), type: 'private', first_name: 'Soanny' }, text: cmd } }, opts);
+    assert.equal(calls.every(c => c.method === 'sendMessage'), true);
+  }
+  await handleTelegramUpdate({ callback_query: { id: 'cb-bad', from: { first_name: 'Soanny' }, message: { chat: { id: Number(USER_CHAT), type: 'private' } }, data: 'admin:search:run' } }, opts);
+  assert.equal(started, 0);
+  assert.equal(stopped, 0);
+  assert.equal(searched, 0);
+
+  // Admin: /monitor mostra controle, callback para/inicia, /buscar confirma e /backup envia sendDocument
+  calls.length = 0;
+  await handleTelegramUpdate({ message: { chat: { id: Number(ADMIN_CHAT), type: 'private', first_name: 'Vênisson' }, text: '/monitor' } }, opts);
+  assert.match(calls[0].body.text, /Controle do Monitor/);
+
+  calls.length = 0;
+  await handleTelegramUpdate({ callback_query: { id: 'cb-stop', from: { first_name: 'Vênisson' }, message: { chat: { id: Number(ADMIN_CHAT), type: 'private' } }, data: 'admin:monitor:stop' } }, opts);
+  assert.equal(stopped, 1);
+
+  calls.length = 0;
+  await handleTelegramUpdate({ callback_query: { id: 'cb-start', from: { first_name: 'Vênisson' }, message: { chat: { id: Number(ADMIN_CHAT), type: 'private' } }, data: 'admin:monitor:start' } }, opts);
+  assert.equal(started, 1);
+
+  calls.length = 0;
+  await handleTelegramUpdate({ callback_query: { id: 'cb-search', from: { first_name: 'Vênisson' }, message: { chat: { id: Number(ADMIN_CHAT), type: 'private' } }, data: 'admin:search:run' } }, opts);
+  assert.equal(searched, 1);
+
+  calls.length = 0;
+  await handleTelegramUpdate({ message: { chat: { id: Number(ADMIN_CHAT), type: 'private', first_name: 'Vênisson' }, text: '/backup' } }, opts);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'sendDocument');
+  assert.equal(calls[0].body.get('chat_id'), ADMIN_CHAT);
+  assert.match(calls[0].body.get('caption'), /Backup do Radar/);
 });

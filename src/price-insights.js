@@ -64,3 +64,44 @@ export function bestDayOffer(records) {
   }
   return best;
 }
+
+export function buildPriceCalendar(records, targetPrice = null) {
+  const byDay = new Map();
+  for (const o of (Array.isArray(records) ? records : [])) {
+    if (!o || !Number.isFinite(o.price) || o.price <= 0 || typeof o.departure !== 'string') continue;
+    const day = o.departure.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const prev = byDay.get(day);
+    if (!prev) {
+      byDay.set(day, { day, minPrice: o.price, count: 1, bestOffer: o });
+    } else {
+      prev.count += 1;
+      if (o.price < prev.minPrice) {
+        prev.minPrice = o.price;
+        prev.bestOffer = o;
+      }
+    }
+  }
+  if (!byDay.size) return { months: [], days: new Map(), minPrice: null, maxPrice: null, bestDay: null };
+  const allPrices = [...byDay.values()].map(d => d.minPrice);
+  const minPrice = Math.min(...allPrices);
+  const maxPrice = Math.max(...allPrices);
+  const spread = maxPrice - minPrice;
+  const lowCutoff = Number.isFinite(targetPrice) && targetPrice > 0
+    ? targetPrice
+    : (spread > 0 ? minPrice + spread * 0.35 : minPrice);
+  const midCutoff = spread > 0 ? minPrice + spread * 0.72 : maxPrice;
+
+  let bestDay = null;
+  const monthSet = new Set();
+  const days = new Map();
+  for (const [day, entry] of byDay) {
+    monthSet.add(day.slice(0, 7));
+    const isBest = entry.minPrice <= minPrice + 1e-9;
+    if (isBest && (!bestDay || day < bestDay)) bestDay = day;
+    const tier = entry.minPrice <= lowCutoff + 1e-9 ? 'low' : (entry.minPrice <= midCutoff + 1e-9 ? 'mid' : 'high');
+    days.set(day, { ...entry, tier, isBest });
+  }
+  const months = [...monthSet].sort();
+  return { months, days, minPrice, maxPrice, bestDay };
+}

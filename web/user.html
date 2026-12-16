@@ -173,9 +173,12 @@
       <div class="history-toolbar">
         <div class="view-tabs" role="tablist" aria-label="Visualização das suas ofertas">
           <button type="button" id="u-tab-table" class="view-tab" role="tab" aria-selected="true" aria-controls="u-panel-table">Ofertas (tabela)</button>
-          <button type="button" id="u-tab-chart" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-chart">Evolução de preços (gráfico)</button>
+          <button type="button" id="u-tab-chart" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-chart">Evolução (gráfico)</button>
+          <button type="button" id="u-tab-calendar" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-calendar">Calendário de preços</button>
         </div>
         <div class="table-actions">
+          <select id="u-route-filter" class="compact-select" aria-label="Filtrar por viagem" hidden><option value="">Todas as viagens</option></select>
+          <button type="button" id="u-date-chip" class="date-filter-chip" hidden></button>
           <span id="u-table-count" class="tag"></span>
           <label id="u-dedupe-wrap" class="dedupe-toggle"><input type="checkbox" id="u-dedupe" checked><span>Agrupar voos repetidos</span></label>
           <select id="u-sort" class="compact-select" aria-label="Ordenar ofertas"><option value="recent">Mais recentes</option><option value="price">Menor preço</option><option value="departure">Data da viagem</option></select>
@@ -209,6 +212,10 @@
         </div>
         <div id="u-chart" class="chart"></div>
         <div class="legend"><span id="u-chart-legend-label" class="legend-main">● Menor preço por dia da consulta</span> <span>Valores em BRL · sem garantia de disponibilidade</span></div>
+      </div>
+
+      <div id="u-panel-calendar" role="tabpanel" aria-labelledby="u-tab-calendar" hidden>
+        <div id="u-price-calendar" class="price-cal"></div>
       </div>
     </section>
   </div>

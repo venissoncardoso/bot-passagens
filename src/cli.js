@@ -244,7 +244,23 @@ if (demo) {
             for (const [name, send] of Object.entries(available)) {
               try {
                 const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId), persist: save, minPriceDrop: minDrop });
-                if (sent) { alertsSent++; console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`); }
+                if (sent) {
+                  alertsSent++;
+                  console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`);
+                  try {
+                    await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
+                      sentAt: new Date().toISOString(),
+                      kind: 'offer',
+                      routeName: item.quoted.routeName || `${item.quoted.origin} ${item.quoted.returnDate ? '⇄' : '→'} ${item.quoted.destination}`,
+                      origin: item.quoted.origin,
+                      destination: item.quoted.destination,
+                      departure: item.quoted.departure,
+                      returnDate: item.quoted.returnDate ?? null,
+                      price: item.price,
+                      recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
+                    }) + '\n');
+                  } catch {}
+                }
               } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
             }
           }
@@ -260,7 +276,22 @@ if (demo) {
           prevState: digestState
         });
         for (const item of evaluatedDigest.digests) {
-          try { await available.telegram(item.text, item.chatId); } catch { console.error('Falha ao enviar resumo diário ao Telegram.'); }
+          try {
+            await available.telegram(item.text, item.chatId);
+            try {
+              await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
+                sentAt: new Date().toISOString(),
+                kind: 'digest',
+                routeName: item.routeName || item.routeId,
+                origin: item.origin || '',
+                destination: item.destination || '',
+                departure: item.departure || '',
+                returnDate: item.returnDate ?? null,
+                price: item.price ?? null,
+                recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
+              }) + '\n');
+            } catch {}
+          } catch { console.error('Falha ao enviar resumo diário ao Telegram.'); }
         }
         if (evaluatedDigest.digests.length) {
           digestState = evaluatedDigest.nextState;
