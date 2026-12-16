@@ -263,9 +263,18 @@ export function message(o) {
   const priceLine = (adults === 1
     ? `R$ ${o.price.toFixed(2)} por adulto (total cotado)`
     : `R$ ${o.price.toFixed(2)} para ${adults} adultos (total cotado; ~R$ ${(o.price / adults).toFixed(2)} por adulto)`) + targetNote;
+  let insightLine = '';
+  const ins = o.priceInsight;
+  if (ins?.isHistoricalLow && ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
+    insightLine = `\n🏆 Menor preço histórico! (📉 ${ins.discountPct}% abaixo da média de R$ ${ins.avgPrice.toFixed(2)})`;
+  } else if (ins?.isHistoricalLow) {
+    insightLine = '\n🏆 Menor preço histórico observado!';
+  } else if (ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
+    insightLine = `\n📉 ${ins.discountPct}% abaixo da média observada (média R$ ${ins.avgPrice.toFixed(2)})`;
+  }
   const returnLine = roundTrip ? `\nVolta: ${o.returnDate}` : '';
   const linkLabel = roundTrip
     ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
     : 'Consultar voos no Google Flights (mesma rota e data):';
-  return `${targetBanner}${routeHeader}${title}\n${priceLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${o.departure.replace('T', ' ')}\nChegada: ${o.arrival.replace('T', ' ')}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

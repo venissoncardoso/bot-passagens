@@ -62,6 +62,29 @@ function describeFilters(c) {
   else if (c.departureTimeEnd) parts.push(`Até ${c.departureTimeEnd}`);
   return parts.join(' · ');
 }
+function insightKey(o) { return o?.routeId ? 'r:' + o.routeId : `${o?.origin||''}|${o?.destination||''}|${o?.returnDate||o?.tripType==='round_trip'?'rt':'ow'}`; }
+function buildStats(records) {
+  const map = new Map();
+  for (const o of records) {
+    if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
+    const k = insightKey(o);
+    let g = map.get(k);
+    if (!g) { g = { minPrice: Infinity, sum: 0, count: 0 }; map.set(k, g); }
+    g.sum += o.price; g.count++;
+    if (o.price < g.minPrice) g.minPrice = o.price;
+  }
+  const out = new Map();
+  for (const [k, g] of map) out.set(k, { minPrice: g.minPrice, avgPrice: g.sum / g.count, samples: g.count });
+  return out;
+}
+function insightFor(o, stats) {
+  const g = stats.get(insightKey(o));
+  if (!g || g.samples < 2) return null;
+  const isHistoricalLow = o.price <= g.minPrice + 1e-9;
+  const pct = g.avgPrice > 0 ? Math.round(((g.avgPrice - o.price) / g.avgPrice) * 100) : 0;
+  const discountPct = g.samples >= 3 && pct >= 5 ? pct : 0;
+  return isHistoricalLow || discountPct ? { isHistoricalLow, discountPct } : null;
+}
 function cell(row, text, label) { const td = document.createElement('td'); td.textContent = text; if (label) td.setAttribute?.('data-label', label); row.append(td); return td; }
 function render() {
   const routeFilter = $('route-filter').value;
@@ -100,6 +123,20 @@ function render() {
   let inTargetCount = 0, aboveTargetCount = 0;
   const distinctTargets = new Set();
   const deduped = Boolean($('dedupe-offers')?.checked);
+  const allStats = buildStats(data.records);
+  const bestBanner = $('best-day-banner');
+  if (bestBanner) {
+    let best = null;
+    for (const o of records) if (!best || o.price < best.price || (o.price === best.price && o.departure < best.departure)) best = o;
+    if (best) {
+      const depDate = best.departure.slice(0, 10).split('-').reverse().join('/');
+      const retPart = best.returnDate ? ` (volta ${best.returnDate.split('-').reverse().join('/')})` : '';
+      bestBanner.textContent = `✨ Melhor dia encontrado: ${depDate}${retPart} · ${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination} por ${money(best.price)}${best.carrier ? ' (' + best.carrier + ')' : ''}`;
+      bestBanner.hidden = false;
+    } else {
+      bestBanner.hidden = true;
+    }
+  }
   const tableList = sortRecords(deduped ? dedupeRecords(records) : records);
   for (const o of tableList) {
     const t = targetFor(o);
@@ -128,6 +165,19 @@ function render() {
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
       tag.textContent = within ? `★ Até ${money(target)}` : `Acima (+${money(o.price - target)})`;
       priceTd.append(tag);
+    }
+    const ins = insightFor(o, allStats);
+    if (ins?.isHistoricalLow) {
+      const lowTag = document.createElement('span');
+      lowTag.className = 'price-badge record-low';
+      lowTag.textContent = '🏆 Menor histórico';
+      priceTd.append(lowTag);
+    }
+    if (ins?.discountPct >= 5) {
+      const avgTag = document.createElement('span');
+      avgTag.className = 'price-badge below-avg';
+      avgTag.textContent = `📉 -${ins.discountPct}% da média`;
+      priceTd.append(avgTag);
     }
     const a = document.createElement('a'); a.textContent='Ver voos'; a.target='_blank'; a.rel='noopener noreferrer';
     a.href=flightSearchUrl(o);
@@ -346,3 +396,4 @@ $('export-csv').addEventListener('click',()=>{
   setTimeout(()=>URL.revokeObjectURL(href),1000);
 });
 $('refresh').addEventListener('click',load);load();
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }

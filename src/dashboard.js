@@ -425,6 +425,12 @@ export function dashboardServer({
         return;
       }
 
+      if (path === '/price-insights.js') {
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+        res.end(await readFile(new URL('src/price-insights.js', root)));
+        return;
+      }
+
       const files = {
         '/app.js': ['app.js', 'text/javascript'],
         '/control.js': ['control.js', 'text/javascript'],
@@ -433,8 +439,12 @@ export function dashboardServer({
         '/airport-search.js': ['airport-search.js', 'text/javascript'],
         '/airport-groups.js': ['airport-groups.js', 'text/javascript'],
         '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'],
+        '/sw.js': ['sw.js', 'text/javascript'],
+        '/manifest.json': ['manifest.json', 'application/manifest+json'],
         '/airports.json': ['airports.json', 'application/json'],
         '/bot-avatar.jpg': ['bot-avatar.jpg', 'image/jpeg'],
+        '/icon-192.png': ['icon-192.png', 'image/png'],
+        '/icon-512.png': ['icon-512.png', 'image/png'],
         '/style.css': ['style.css', 'text/css']
       };
       if (!files[path]) { res.writeHead(404); res.end('Não encontrado'); return; }

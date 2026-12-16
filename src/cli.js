@@ -5,6 +5,8 @@ import { dates, addDays, diffDays, validate, normalize, message, shouldAlert, is
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
+import { evaluateAdminHealthAlerts } from './health-alerts.js';
+import { buildPriceStats, priceInsightFor } from './price-insights.js';
 
 const root = new URL('../', import.meta.url);
 const demo = process.argv.includes('--demo');
@@ -49,6 +51,39 @@ if (demo) {
     let state;
     try { state = JSON.parse(await readFile(statePath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; state = {}; }
     const save = value => writeJsonAtomic(new URL('data/alerts.tmp', root), statePath, value);
+    const adminAlertsPath = new URL('data/admin-alerts.json', root);
+    let adminAlertState;
+    try { adminAlertState = JSON.parse(await readFile(adminAlertsPath, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; adminAlertState = {}; }
+    const saveAdminAlertState = value => writeJsonAtomic(new URL('data/admin-alerts.tmp', root), adminAlertsPath, value);
+    const loadHistoryStats = async () => {
+      try {
+        const raw = await readFile(new URL('data/history.jsonl', root), 'utf8');
+        const records = [];
+        for (const line of raw.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          try { const o = JSON.parse(line); if (o && Number.isFinite(o.price) && o.price > 0) records.push(o); } catch {}
+        }
+        return buildPriceStats(records);
+      } catch {
+        return new Map();
+      }
+    };
+    const sendAdminHealthAlerts = async ({ queryFailures = 0, found = 0, routesList = [] }) => {
+      if (testAlert) return;
+      const evaluated = evaluateAdminHealthAlerts({
+        usageRequests: usage.requests ?? 0,
+        requestBudget: config.requestBudget ?? 240,
+        queryFailures,
+        found,
+        routes: routesList.map(r => ({ id: r.id, name: r.name, enabled: r.enabled, endDate: r.endDate, isExpired: dates(r).length === 0 })),
+        prevState: adminAlertState
+      });
+      for (const alertText of evaluated.alerts) {
+        try { await available.telegram(alertText, null); } catch { console.error('Falha ao enviar alerta administrativo ao Telegram.'); }
+      }
+      adminAlertState = evaluated.nextState;
+      try { await saveAdminAlertState(adminAlertState); } catch {}
+    };
     const abort = new AbortController();
     process.once('SIGINT', () => abort.abort());
     process.once('SIGTERM', () => abort.abort());
@@ -82,8 +117,17 @@ if (demo) {
       }
       cycleCount++;
       const activeRoutes = configuredRoutes.filter(r => r.enabled).map(route => ({ route, days: dates(route) })).filter(item => item.days.length > 0);
-      if (!activeRoutes.length) { console.log('Período encerrado.'); break; }
-      if (usage.requests >= (config.requestBudget ?? 240)) { console.log('Limite local de consultas atingido. Monitor encerrado.'); break; }
+      if (!activeRoutes.length) {
+        await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
+        console.log('Período encerrado.');
+        break;
+      }
+      if (usage.requests >= (config.requestBudget ?? 240)) {
+        await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
+        console.log('Limite local de consultas atingido. Monitor encerrado.');
+        break;
+      }
+      const priorPriceStats = await loadHistoryStats();
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
@@ -140,7 +184,8 @@ if (demo) {
             await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
             if (!testAlert && !matchesFilters(offer, route)) continue;
             found++;
-            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}) };
+            const priceInsight = priceInsightFor({ ...offer, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true });
+            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
             if (testAlert) {
               try {
                 await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted), route.telegramChatId ?? null);
@@ -191,6 +236,7 @@ if (demo) {
           if (omitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${omitted} ofertas adicionais mantidas apenas no painel.`);
         }
       }
+      await sendAdminHealthAlerts({ queryFailures: failures, found, routesList: configuredRoutes });
       const once = testAlert || process.argv.includes('--once');
       runtime.lastCycle = cycleResult({ startedAt, found, queryFailures: failures, alertFailures, alertsSent, interrupted: abort.signal.aborted });
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';

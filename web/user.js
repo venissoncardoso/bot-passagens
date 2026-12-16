@@ -1,5 +1,6 @@
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker } from './date-range-picker.js';
+import { buildPriceStats, priceInsightFor, bestDayOffer } from './price-insights.js';
 
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -304,6 +305,19 @@ function renderOffers() {
   $('u-latest').textContent = latest ? new Date(latest).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 
   const deduped = Boolean($('u-dedupe')?.checked);
+  const allStats = buildPriceStats(records);
+  const bestBanner = $('u-best-day-banner');
+  if (bestBanner) {
+    const best = bestDayOffer(records);
+    if (best) {
+      const depDate = best.departure.slice(0, 10).split('-').reverse().join('/');
+      const retPart = best.returnDate ? ` (volta ${best.returnDate.split('-').reverse().join('/')})` : '';
+      bestBanner.textContent = `✨ Melhor dia encontrado: ${depDate}${retPart} · ${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination} por ${money(best.price)}${best.carrier ? ' (' + best.carrier + ')' : ''}`;
+      bestBanner.hidden = false;
+    } else {
+      bestBanner.hidden = true;
+    }
+  }
   const tableList = sortRecords(deduped ? dedupeRecords(records) : records);
   let inTarget = 0, aboveTarget = 0;
   const distinctTargets = new Set();
@@ -336,6 +350,19 @@ function renderOffers() {
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
       tag.textContent = within ? `★ Até ${money(target)}` : `Acima (+${money(o.price - target)})`;
       priceTd.append(tag);
+    }
+    const ins = priceInsightFor(o, allStats);
+    if (ins?.isHistoricalLow) {
+      const lowTag = document.createElement('span');
+      lowTag.className = 'price-badge record-low';
+      lowTag.textContent = '🏆 Menor histórico';
+      priceTd.append(lowTag);
+    }
+    if (ins?.discountPct >= 5) {
+      const avgTag = document.createElement('span');
+      avgTag.className = 'price-badge below-avg';
+      avgTag.textContent = `📉 -${ins.discountPct}% da média`;
+      priceTd.append(avgTag);
     }
     const a = document.createElement('a');
     a.textContent = 'Ver voos';
@@ -658,3 +685,25 @@ async function bootstrap() {
 }
 
 bootstrap().catch(() => showConnectView('', 'Não foi possível conectar ao servidor. Recarregue a página.'));
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+let deferredInstallPrompt = null;
+const installBtn = $('pwa-install');
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  if (installBtn) installBtn.hidden = false;
+});
+installBtn?.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => {});
+  deferredInstallPrompt = null;
+  installBtn.hidden = true;
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (installBtn) installBtn.hidden = true;
+});

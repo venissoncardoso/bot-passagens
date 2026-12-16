@@ -133,11 +133,13 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 .chart-mode-btn{background:transparent;color:#3c5b6e;padding:7px 12px;border-radius:6px;font-size:.82rem;font-weight:600}
 .chart-mode-btn[aria-pressed=true]{background:white;color:#123e4c;box-shadow:0 1px 3px #16384b1f}
 .legend-main{float:none!important;color:#087d73!important}
-.routes-bar[hidden],.route-meta[hidden],#route-filter-wrap[hidden],#config-workspace[hidden],#telegram-link-banner[hidden],#telegram-chat-wrap[hidden],#telegram-chat-hint[hidden],#user-connect-card[hidden],#user-workspace[hidden],#user-bot-link[hidden],#switch-user-link[hidden],#admin-logout[hidden],#login-error[hidden],#u-panel-table[hidden],#u-panel-chart[hidden]{display:none}
+.routes-bar[hidden],.route-meta[hidden],#route-filter-wrap[hidden],#config-workspace[hidden],#telegram-link-banner[hidden],#telegram-chat-wrap[hidden],#telegram-chat-hint[hidden],#user-connect-card[hidden],#user-workspace[hidden],#user-bot-link[hidden],#switch-user-link[hidden],#admin-logout[hidden],#login-error[hidden],#u-panel-table[hidden],#u-panel-chart[hidden],#pwa-install[hidden]{display:none}
 .header-right{display:flex;align-items:center;gap:10px}
 .header-link{font-size:.82rem;font-weight:600;color:#154a63;text-decoration:none;padding:7px 12px;border-radius:7px;background:#edf3f5}
 .header-link:hover{background:#e0ecef}
 .header-btn{padding:7px 12px;font-size:.82rem;font-weight:600}
+.install-btn{background:#eaf7f4;color:#06685f;border:1px solid #b8e3d9}
+.install-btn:hover{background:#dcf2ec}
 .user-hero{max-width:740px;margin-bottom:22px}
 .user-hero p#user-subtitle{color:#586f80;font-size:.98rem;margin:0;line-height:1.55}
 .landing-shell{display:grid;gap:24px;margin-top:6px}
@@ -221,6 +223,10 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
 .price-badge{display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;font-size:.75rem;font-weight:700;vertical-align:middle}
 .price-badge.in-target{background:#087d73;color:#ffffff}
 .price-badge.above-target{background:#f0f4f7;color:#5a7182;font-weight:600}
+.price-badge.record-low{background:#fff4d4;color:#825300;border:1px solid #f0d58c}
+.price-badge.below-avg{background:#dff4ef;color:#065d54;border:1px solid #a7dfd3}
+.best-day-banner{margin:0 0 16px;padding:12px 16px;background:linear-gradient(90deg,#eaf8f4 0%,#f5fbf9 100%);border:1px solid #bee5db;border-left:4px solid #087d73;border-radius:10px;color:#0c4d46;font-size:.9rem;font-weight:600;line-height:1.5}
+.best-day-banner[hidden]{display:none}
 @media(max-width:700px){.route-meta{grid-template-columns:1fr}.route-tab{max-width:none}}
 @media(max-width:640px){
   header{height:58px}
