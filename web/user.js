@@ -26,6 +26,7 @@ const addRouteBtn = $('user-add-route');
 const removeRouteBtn = $('user-remove-route');
 const saveBtn = $('user-save');
 const quickSearchBtn = $('user-quick-search');
+const shareRouteBtn = $('user-share-route');
 const testTgBtn = $('user-test-tg');
 const linkedOffers = $('user-linked-offers');
 const pendingBox = $('user-pending-box');
@@ -37,6 +38,9 @@ const scheduleHint = $('user-schedule-hint');
 const startDateLabel = $('start-date-label');
 const endDateLabel = $('end-date-label');
 const weekdaysBox = $('user-weekdays');
+const airlinesBox = $('user-airlines');
+const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
+let extraAirlines = [];
 
 let session = null;
 let knownBotUsername = '';
@@ -73,6 +77,28 @@ function fillWeekdays(list = []) {
   });
 }
 weekdaysBox?.addEventListener('change', event => {
+  const pill = event.target?.closest?.('.weekday-pill');
+  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+});
+function readAirlines() {
+  if (!airlinesBox) return [...extraAirlines];
+  const checked = [...airlinesBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+  return [...checked, ...extraAirlines];
+}
+function fillAirlines(list = []) {
+  const raw = Array.isArray(list) ? list.map(a => String(a).trim()).filter(Boolean) : [];
+  const lowerSet = new Set(raw.map(a => a.toLowerCase()));
+  const presetLower = new Set(PRESET_AIRLINES.map(a => a.toLowerCase()));
+  extraAirlines = raw.filter(a => !presetLower.has(a.toLowerCase()));
+  if (!airlinesBox) return;
+  airlinesBox.querySelectorAll('.weekday-pill').forEach(pill => {
+    const cb = pill.querySelector('input');
+    const checked = lowerSet.has(cb.value.toLowerCase());
+    cb.checked = checked;
+    pill.classList.toggle('is-checked', checked);
+  });
+}
+airlinesBox?.addEventListener('change', event => {
   const pill = event.target?.closest?.('.weekday-pill');
   if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
 });
@@ -275,6 +301,7 @@ async function loadRouteIntoForm(route) {
   field('maxPrice').value = route.maxPrice ?? '';
   field('maxStops').value = route.maxStops ?? '';
   if (field('maxDurationHours')) field('maxDurationHours').value = route.maxDurationHours ?? '';
+  fillAirlines(route.airlines ?? []);
   fillWeekdays(route.departureWeekdays ?? []);
   if (field('dailyDigestEnabled')) field('dailyDigestEnabled').checked = Boolean(route.dailyDigestEnabled);
   if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
@@ -319,7 +346,7 @@ async function captureActiveRoute(strict = true) {
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
     departureTimeStart: field('departureTimeStart').value || null,
     departureTimeEnd: field('departureTimeEnd').value || null,
-    airlines: Array.isArray(current.airlines) ? [...current.airlines] : []
+    airlines: readAirlines()
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
   routesDraft[activeRouteIndex] = next;
@@ -699,13 +726,22 @@ function renderOffers() {
       avgTag.textContent = `📉 -${ins.discountPct}% vs. média diária`;
       priceTd.append(avgTag);
     }
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'offer-actions-cell';
     const a = document.createElement('a');
     a.className = 'offer-open-link';
     a.textContent = 'Ver voos ↗';
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.href = flightSearchUrl(o);
-    cell(row, '', 'Consulta').append(a);
+    const shareBtn = document.createElement('button');
+    shareBtn.type = 'button';
+    shareBtn.className = 'plain offer-share-btn';
+    shareBtn.textContent = 'Compartilhar';
+    shareBtn.title = 'Copiar resumo desta oferta para enviar no WhatsApp ou Telegram';
+    shareBtn.addEventListener('click', () => shareOfferText(o, shareBtn));
+    actionsWrap.append(a, shareBtn);
+    cell(row, '', 'Consulta').append(actionsWrap);
     tbody.append(row);
   }
 
@@ -1156,27 +1192,159 @@ logoutBtn.addEventListener('click', async () => {
   await showGuestForm(knownBotUsername, 'Sessão encerrada neste navegador. Monte uma nova viagem ou clique em "Entrar pelo Telegram" no topo.');
 });
 
+async function shareTextOrCopy(title, text, buttonEl, copiedLabel = '✓ Copiado!') {
+  const prev = buttonEl?.textContent || '';
+  try {
+    if (navigator.share) {
+      await navigator.share({ title, text });
+      return true;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return false;
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.append(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (buttonEl) {
+      buttonEl.textContent = copiedLabel;
+      setTimeout(() => { buttonEl.textContent = prev; }, 2200);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function shareOfferText(o, btn) {
+  const arrow = o.returnDate ? '⇄' : '→';
+  const adultsTag = o.adults > 1 ? ` (${o.adults} adultos)` : '';
+  const outStops = formatLegHead(o.stops, o.layovers, o.durationMinutes);
+  const outLay = Array.isArray(o.layovers) && o.layovers.length ? ` · ${o.layovers.map(formatLayoverEntry).join(', ')}` : '';
+  const lines = [
+    `✈️ ${o.origin} ${arrow} ${o.destination} · ${money(o.price)}${adultsTag}`,
+    `📅 Ida: ${brDateTime(o.departure)} (${outStops}${outLay})`
+  ];
+  if (o.returnDate) {
+    const rl = o.returnLeg;
+    const retStops = rl && Number.isInteger(rl.stops) ? ` (${formatLegHead(rl.stops, rl.layovers, rl.durationMinutes)}${Array.isArray(rl.layovers) && rl.layovers.length ? ` · ${rl.layovers.map(formatLayoverEntry).join(', ')}` : ''})` : '';
+    lines.push(`🔄 Volta: ${rl?.departure ? brDateTime(rl.departure) : brDate(o.returnDate)}${retStops}`);
+  }
+  if (o.carrier) lines.push(`🏷️ Companhia: ${o.carrier}`);
+  lines.push(`🔗 Ver voo: ${flightSearchUrl(o)}`);
+  lines.push('', `Monitorado pelo Radar de Passagens: ${location.origin}/`);
+  shareTextOrCopy(`Oferta ${o.origin} ${arrow} ${o.destination}`, lines.join('\n'), btn);
+}
+
+function parsePrefillParams(params) {
+  const parseCodes = key => String(params.get(key) ?? '')
+    .toUpperCase()
+    .split(/[\s,;]+/)
+    .map(s => s.trim())
+    .filter(s => /^[A-Z]{3}$/.test(s))
+    .slice(0, 6);
+  const origs = parseCodes('origem').length ? parseCodes('origem') : parseCodes('orig');
+  const dests = parseCodes('destino').length ? parseCodes('destino') : parseCodes('dest');
+  if (!origs.length && !dests.length) return null;
+  const rawType = String(params.get('tipo') ?? params.get('type') ?? '').toLowerCase();
+  const tripType = rawType === 'ida_volta' || rawType === 'round_trip' ? 'round_trip' : 'one_way';
+  const isoOrEmpty = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : '');
+  const startDate = isoOrEmpty(params.get('ida') ?? params.get('start'));
+  const endDate = isoOrEmpty(params.get('volta') ?? params.get('end'));
+  const adultsRaw = Number(params.get('adultos') ?? params.get('adults'));
+  const adults = Number.isInteger(adultsRaw) && adultsRaw >= 1 && adultsRaw <= 9 ? adultsRaw : 1;
+  const maxRaw = Number(params.get('teto') ?? params.get('max'));
+  const maxPrice = Number.isFinite(maxRaw) && maxRaw > 0 ? Math.round(maxRaw) : null;
+  const rawCias = String(params.get('cias') ?? params.get('airlines') ?? '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 5);
+  return {
+    ...blankRoute(),
+    origin: origs[0] ?? '',
+    origins: origs,
+    originSelection: origs,
+    destinations: dests,
+    destinationSelection: dests,
+    tripType,
+    startDate,
+    endDate,
+    adults,
+    maxPrice,
+    airlines: rawCias
+  };
+}
+
+shareRouteBtn?.addEventListener('click', async () => {
+  await captureActiveRoute(false);
+  const cur = routesDraft[activeRouteIndex];
+  const origs = cur?.originSelection?.length ? cur.originSelection : (cur?.origins ?? []);
+  const dests = cur?.destinationSelection?.length ? cur.destinationSelection : (cur?.destinations ?? []);
+  if (!origs.length && !dests.length) {
+    notice.textContent = 'Selecione origem e destino acima antes de gerar o link compartilhável da rota.';
+    return;
+  }
+  const q = new URLSearchParams();
+  if (origs.length) q.set('origem', origs.join(','));
+  if (dests.length) q.set('destino', dests.join(','));
+  if (cur.tripType === 'round_trip') q.set('tipo', 'ida_volta');
+  if (cur.startDate) q.set('ida', cur.startDate);
+  if (cur.endDate) q.set('volta', cur.endDate);
+  if ((cur.adults ?? 1) > 1) q.set('adultos', String(cur.adults));
+  if (Number.isFinite(cur.maxPrice) && cur.maxPrice > 0) q.set('teto', String(cur.maxPrice));
+  if (Array.isArray(cur.airlines) && cur.airlines.length) q.set('cias', cur.airlines.join(','));
+  const shareUrl = `${location.origin}/?${q.toString()}`;
+  const arrow = cur.tripType === 'round_trip' ? '⇄' : '→';
+  const label = `${origs.join(', ') || '---'} ${arrow} ${dests.join(', ') || '---'}`;
+  const ok = await shareTextOrCopy(`Radar de Passagens · ${label}`, `Monitore ${label} grátis no Radar de Passagens:\n${shareUrl}`, shareRouteBtn, '✓ Link copiado!');
+  if (ok) notice.textContent = `✓ Link da rota ${label} copiado! Quem abrir já encontra o trecho pré-preenchido.`;
+});
+
 async function bootstrap() {
   const params = new URLSearchParams(location.search);
   const tgToken = params.get('tg');
+  const prefill = parsePrefillParams(params);
   let sessionUrl = '/api/telegram/session';
   if (tgToken) sessionUrl += '?tg=' + encodeURIComponent(tgToken);
   const res = await fetch(sessionUrl, { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (data.botUsername) knownBotUsername = data.botUsername;
-  if (tgToken) {
+  if (tgToken || prefill) {
     try { history.replaceState(null, '', location.pathname); } catch {}
   }
   if (!res.ok) {
+    if (prefill) routesDraft = [prefill];
     await showGuestForm(knownBotUsername, data.error || 'Link do Telegram inválido. Monte sua viagem abaixo para gerar um novo link.');
     return;
   }
   if (!data.ok || !data.chatId) {
+    if (prefill) {
+      routesDraft = [prefill];
+      await showGuestForm(knownBotUsername, '✈️ Rota pré-preenchida pronta! Confira as datas e clique em "Ativar alertas no Telegram".');
+      setTimeout(() => $('user-workspace')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 150);
+      return;
+    }
     await showGuestForm(knownBotUsername);
     return;
   }
   session = data;
   await loadUserState(true);
+  if (prefill) {
+    if (routesDraft.length < maxRoutes) {
+      routesDraft.push(prefill);
+      activeRouteIndex = routesDraft.length - 1;
+      await loadRouteIntoForm(prefill);
+      notice.textContent = '✈️ Nova rota pré-preenchida adicionada! Confira as datas e clique em "Salvar e buscar ofertas".';
+    } else {
+      notice.textContent = `Você já está no limite de ${maxRoutes} viagens. Remova uma viagem para adicionar a rota do link.`;
+    }
+  }
 }
 
 bootstrap().catch(() => showGuestForm('', 'Não foi possível conectar ao servidor. Recarregue a página.'));

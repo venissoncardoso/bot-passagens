@@ -1,7 +1,8 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
 import { resolveRoutes, offerMatchesRoute, matchesFilters, isFutureDeparture } from './core.js';
+import { shouldSendWeeklyBackup } from './weekly-backup.js';
 
 const USER_COMMANDS = [
   { command: 'start', description: 'Menu principal e configurar viagem' },
@@ -103,6 +104,42 @@ export async function createBotDataProvider(base, controller = null) {
       const updated = owned.map(r => ({ ...r, enabled: !anyActive }));
       await controller.saveUserRoutes(chatId, updated, { includeDefault });
       return { changed: true, paused: anyActive, count: updated.length };
+    },
+    async setSingleRouteEnabled(chatId, routeId, enabled, { includeDefault = false } = {}) {
+      if (!controller?.saveUserRoutes || !base) throw new Error('Alteração rápida indisponível no momento.');
+      const config = await readJsonSafe(new URL('config.json', base), {});
+      const routes = resolveRoutes(config);
+      const owned = routes.filter(r => belongsToChat(r, chatId, includeDefault));
+      const target = owned.find(r => r.id === routeId);
+      if (!target) return { found: false };
+      const updated = owned.map(r => (r.id === routeId ? { ...r, enabled: Boolean(enabled) } : r));
+      await controller.saveUserRoutes(chatId, updated, { includeDefault });
+      return { found: true, route: { ...target, enabled: Boolean(enabled) } };
+    },
+    async lowerRouteTargetPrice(chatId, routeId, { includeDefault = false, factor = 0.9 } = {}) {
+      if (!controller?.saveUserRoutes || !base) throw new Error('Alteração rápida indisponível no momento.');
+      const config = await readJsonSafe(new URL('config.json', base), {});
+      const routes = resolveRoutes(config);
+      const owned = routes.filter(r => belongsToChat(r, chatId, includeDefault));
+      const target = owned.find(r => r.id === routeId);
+      if (!target) return { found: false };
+      let basePrice = Number.isFinite(target.maxPrice) && target.maxPrice > 0 ? target.maxPrice : null;
+      if (basePrice === null) {
+        const records = await readHistoryRecords(base);
+        const matching = records
+          .filter(o => o.routeId === routeId && offerMatchesRoute(o, target) && matchesFilters(o, target) && isFutureDeparture(o.departure, target.timezone || config.timezone))
+          .map(o => o.price);
+        if (matching.length) basePrice = Math.min(...matching);
+      }
+      if (!Number.isFinite(basePrice) || basePrice <= 0) return { found: true, noBasePrice: true, route: target };
+      const raw = basePrice * factor;
+      const nextPrice = basePrice > 100
+        ? Math.max(50, Math.min(Math.floor(basePrice - 1), Math.floor(raw / 10) * 10))
+        : Math.max(50, Math.floor(raw));
+      if (nextPrice >= basePrice) return { found: true, alreadyMinimum: true, route: target, maxPrice: basePrice };
+      const updated = owned.map(r => (r.id === routeId ? { ...r, maxPrice: nextPrice } : r));
+      await controller.saveUserRoutes(chatId, updated, { includeDefault });
+      return { found: true, route: { ...target, maxPrice: nextPrice }, previousPrice: basePrice, nextPrice };
     },
     async startMonitor() {
       if (!controller?.startMonitor) throw new Error('Controle do monitor indisponível.');
@@ -597,6 +634,66 @@ export async function handleTelegramUpdate(update, {
     }
   }
 
+  if (action.startsWith('alert:pause:') || action.startsWith('alert:resume:')) {
+    const isPause = action.startsWith('alert:pause:');
+    const routeId = action.slice(isPause ? 'alert:pause:'.length : 'alert:resume:'.length).trim();
+    if (!dataProvider?.setSingleRouteEnabled) {
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Gerenciar no painel', url }]] : [];
+      return sendReply('Use o painel pelo botão abaixo para pausar ou reativar esta viagem.', keyboard);
+    }
+    try {
+      const res = await dataProvider.setSingleRouteEnabled(chatId, routeId, !isPause, { includeDefault: isAdmin });
+      if (!res.found) return sendReply('Essa viagem não foi encontrada na sua conta (pode ter sido removida).');
+      const label = res.route.name || routeId;
+      const keyboard = [
+        [{ text: isPause ? '▶️ Reativar esta viagem' : '🔕 Pausar esta viagem', callback_data: `${isPause ? 'alert:resume:' : 'alert:pause:'}${routeId}` }],
+        ...(url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }]] : [])
+      ];
+      return sendReply(
+        isPause
+          ? `🔕 Viagem "${label}" pausada! Você não receberá alertas dela até reativar.`
+          : `▶️ Viagem "${label}" reativada! O radar voltou a monitorar tarifas para ela.`,
+        keyboard
+      );
+    } catch (err) {
+      return sendReply(`Não foi possível atualizar a viagem agora: ${err.message}`);
+    }
+  }
+
+  if (action.startsWith('alert:drop10:')) {
+    const routeId = action.slice('alert:drop10:'.length).trim();
+    if (!dataProvider?.lowerRouteTargetPrice) {
+      const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Ajustar no painel', url }]] : [];
+      return sendReply('Abra o painel abaixo para ajustar o valor ideal desta viagem.', keyboard);
+    }
+    try {
+      const res = await dataProvider.lowerRouteTargetPrice(chatId, routeId, { includeDefault: isAdmin });
+      if (!res.found) return sendReply('Essa viagem não foi encontrada na sua conta (pode ter sido removida).');
+      const label = res.route.name || routeId;
+      const keyboard = [
+        [{ text: '🗓️ Melhores ofertas desta viagem', callback_data: `alert:best:${routeId}` }],
+        ...(url.startsWith('https://') ? [[{ text: '✈️ Ajustar no painel', url }]] : [])
+      ];
+      if (res.noBasePrice) return sendReply(`Defina um valor ideal inicial para "${label}" no painel para usar o ajuste rápido.`, keyboard);
+      if (res.alreadyMinimum) return sendReply(`💰 "${label}" já está no valor ideal mínimo (${brMoney(res.maxPrice)}).`, keyboard);
+      return sendReply(
+        `💰 Valor ideal de "${label}" reduzido em 10%!\n\n• Antes: ${brMoney(res.previousPrice)}\n• Novo alvo: ${brMoney(res.nextPrice)}\n\nPassagens até ${brMoney(res.nextPrice)} agora ganham destaque especial nos próximos alertas.`,
+        keyboard
+      );
+    } catch (err) {
+      return sendReply(`Não foi possível ajustar o valor ideal agora: ${err.message}`);
+    }
+  }
+
+  if (action.startsWith('alert:best:')) {
+    const routeId = action.slice('alert:best:'.length).trim();
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
+    const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin) && r.id === routeId);
+    if (!owned.length) return sendReply('Essa viagem não foi encontrada na sua conta (pode ter sido removida).');
+    const { text, keyboard } = formatUserOffersReply(owned, snapshot.records ?? [], url, snapshot.config?.timezone);
+    return sendReply(text, keyboard);
+  }
+
   // User actions (available to everyone, strictly scoped to own chatId)
   if (action === 'user:check' || cmd === 'verificar') {
     if (!dataProvider?.checkUserRoutesNow) {
@@ -689,9 +786,44 @@ export function startTelegramBot({
     return true;
   };
 
+  const maybeSendWeeklyBackup = async (dataProvider) => {
+    const cleanAdmin = String(adminChatId ?? '').trim();
+    if (!/^-?\d{5,20}$/.test(cleanAdmin) || !base || !dataProvider?.exportBackup) return false;
+    const statePath = new URL('data/backup-state.json', base);
+    const prevState = await readJsonSafe(statePath, {});
+    const config = await readJsonSafe(new URL('config.json', base), {});
+    const evaluation = shouldSendWeeklyBackup({ timeZone: config.timezone || 'America/Fortaleza', prevState });
+    if (!evaluation.due) return false;
+    try {
+      const backup = await dataProvider.exportBackup();
+      const filename = `radar-backup-${evaluation.dateKey}.json`;
+      const routesCount = backup.config?.routes?.length ?? 1;
+      const histCount = backup.history?.length ?? 0;
+      const caption = `💾 Backup semanal automático (${brDate(evaluation.dateKey)})\n• ${routesCount} viagem(ns) · ${histCount} cotação(ões)\nGuarde este arquivo para restaurar no /admin quando precisar.`;
+      await telegramSendDocument(cleanToken, cleanAdmin, filename, JSON.stringify(backup, null, 2), caption, fetchImpl);
+      await mkdir(new URL('data/', base), { recursive: true });
+      const tmpPath = new URL(`data/backup-state.${process.pid}.tmp`, base);
+      await writeFile(tmpPath, JSON.stringify(evaluation.nextState, null, 2));
+      await rename(tmpPath, statePath);
+      logger.log(`Backup semanal automático enviado ao admin (${evaluation.dateKey}).`);
+      return true;
+    } catch (err) {
+      logger.error('Bot Telegram: falha no backup semanal automático:', err.message);
+      return false;
+    }
+  };
+
   const loop = (async () => {
     const dataProvider = base ? await createBotDataProvider(base, controller) : null;
     await syncBotCommands({ token: cleanToken, adminChatId, fetchImpl, logger });
+    let lastBackupCheckAt = 0;
+    const checkWeeklyBackup = async () => {
+      const now = Date.now();
+      if (now - lastBackupCheckAt < 30 * 60000) return;
+      lastBackupCheckAt = now;
+      await maybeSendWeeklyBackup(dataProvider);
+    };
+    await checkWeeklyBackup();
     let offset = 0;
     let backoffMs = 3000;
     try {
@@ -708,6 +840,7 @@ export function startTelegramBot({
     logger.log('Bot Telegram ativo: comandos interativos e links seguros habilitados.');
     while (!signal?.aborted) {
       try {
+        await checkWeeklyBackup();
         const params = new URLSearchParams({
           offset: String(offset),
           timeout: '25',

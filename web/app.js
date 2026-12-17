@@ -321,13 +321,43 @@ function render() {
       avgTag.textContent = `📉 -${ins.discountPct}% vs. média diária`;
       priceTd.append(avgTag);
     }
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'offer-actions-cell';
     const a = document.createElement('a');
     a.className = 'offer-open-link';
     a.textContent = 'Ver voos ↗';
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.href = flightSearchUrl(o);
-    cell(row, '', 'Consulta').append(a);
+    actionsWrap.append(a);
+    if (typeof navigator !== 'undefined' && (navigator.share || navigator.clipboard?.writeText)) {
+      const shareBtn = document.createElement('button');
+      shareBtn.type = 'button';
+      shareBtn.className = 'plain offer-share-btn';
+      shareBtn.textContent = 'Compartilhar';
+      shareBtn.addEventListener('click', async () => {
+        const arrow = o.returnDate ? '⇄' : '→';
+        const outStops = formatLegHead(o.stops, o.layovers, o.durationMinutes);
+        const lines = [
+          `✈️ ${o.origin} ${arrow} ${o.destination} · ${money(o.price)}${o.adults > 1 ? ` (${o.adults} adultos)` : ''}`,
+          `📅 Ida: ${brDateTime(o.departure)} (${outStops})`,
+          ...(o.returnDate ? [`🔄 Volta: ${o.returnLeg?.departure ? brDateTime(o.returnLeg.departure) : brDate(o.returnDate)}`] : []),
+          ...(o.carrier ? [`🏷️ Companhia: ${o.carrier}`] : []),
+          `🔗 Ver voo: ${flightSearchUrl(o)}`
+        ];
+        const text = lines.join('\n');
+        try {
+          if (navigator.share) { await navigator.share({ title: `Oferta ${o.origin} ${arrow} ${o.destination}`, text }); return; }
+        } catch (err) { if (err?.name === 'AbortError') return; }
+        try {
+          await navigator.clipboard.writeText(text);
+          shareBtn.textContent = '✓ Copiado!';
+          setTimeout(() => { shareBtn.textContent = 'Compartilhar'; }, 2200);
+        } catch {}
+      });
+      actionsWrap.append(shareBtn);
+    }
+    cell(row, '', 'Consulta').append(actionsWrap);
     $('rows').append(row);
   }
   const countPrefix = deduped && tableList.length < records.length

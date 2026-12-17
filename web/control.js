@@ -160,19 +160,39 @@ function disableAll() {
   controlsLocked = true;
   for (const button of [saveButton, searchButton, startMonitorButton, stopMonitorButton, resetUsageButton, clearHistoryButton, testTelegramButton, pruneExpiredButton, restoreBackupButton, addRouteButton, removeRouteButton]) if (button) button.disabled = true;
 }
+function routePairs(r) {
+  return (r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0);
+}
+function isRouteSingleDay(r) {
+  return Boolean((r.tripType === 'round_trip' && !r.roundTripDays) || (r.startDate && r.startDate === r.endDate));
+}
+function estimateRouteCost(route, activeRoutes, details) {
+  const todayStr = new Date().toLocaleDateString('sv-SE');
+  const pairs = routePairs(route);
+  if (route.enabled === false || pairs === 0 || (route.endDate && route.endDate < todayStr)) return 0;
+  const singleDay = isRouteSingleDay(route);
+  const activeCount = Math.max(1, activeRoutes.length);
+  const confirmShare = singleDay ? pairs : Math.max(1, Math.ceil(details / activeCount));
+  const baseCalls = singleDay ? pairs : (pairs + confirmShare);
+  const returnLookups = route.tripType === 'round_trip' ? Math.min(2, confirmShare) : 0;
+  return baseCalls + returnLookups;
+}
 function updateCostEstimate() {
-  const active = routesDraft.filter(r => r.enabled !== false);
-  const pairs = active.reduce((sum, r) => sum + ((r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0)), 0);
+  const todayStr = new Date().toLocaleDateString('sv-SE');
+  const active = routesDraft.filter(r => r.enabled !== false && (!r.endDate || r.endDate >= todayStr));
+  const pairs = active.reduce((sum, r) => sum + routePairs(r), 0);
   if (pairs === 0) {
     document.getElementById('search-cost').textContent = 'Selecione origem e destino para estimar as consultas por ciclo.';
     return;
   }
   const details = Number(field('maxDetailsPerCycle')?.value) || lastConfig?.maxDetailsPerCycle || 3;
-  const allSingleDay = active.length > 0 && active.every(r => (r.tripType === 'round_trip' && !r.roundTripDays) || (r.startDate && r.startDate === r.endDate));
+  const allSingleDay = active.length > 0 && active.every(isRouteSingleDay);
+  const hasRoundTrip = active.some(r => r.tripType === 'round_trip');
+  const returnExtra = hasRoundTrip ? ' (+ até 2 voltas)' : '';
   if (allSingleDay && pairs <= details) {
-    document.getElementById('search-cost').textContent = `Até ${pairs} ${pairs === 1 ? 'tentativa' : 'tentativas'} por ciclo (busca direta de data única, sem consulta de calendário). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
+    document.getElementById('search-cost').textContent = `Até ${pairs} ${pairs === 1 ? 'tentativa' : 'tentativas'} por ciclo${returnExtra} (busca direta de data única, sem consulta de calendário). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
   } else {
-    document.getElementById('search-cost').textContent = `Até ${pairs + details} tentativas por ciclo (${pairs} calendários de origens × destinos ativos + até ${details} confirmações). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
+    document.getElementById('search-cost').textContent = `Até ${pairs + details} tentativas por ciclo${returnExtra} (${pairs} calendários de origens × destinos ativos + até ${details} confirmações). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
   }
 }
 function compactAirportList(list) {
@@ -201,6 +221,9 @@ function renderRouteTabs() {
   if (routeMeta) routeMeta.hidden = !multiple;
   if (!routeTabs) return;
   routeTabs.replaceChildren();
+  const todayStr = new Date().toLocaleDateString('sv-SE');
+  const activeRoutes = routesDraft.filter(r => r.enabled !== false && routePairs(r) > 0 && (!r.endDate || r.endDate >= todayStr));
+  const details = Number(field('maxDetailsPerCycle')?.value) || lastConfig?.maxDetailsPerCycle || 3;
   routesDraft.forEach((route, index) => {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -214,7 +237,9 @@ function renderRouteTabs() {
     const origs = (route.originSelection?.length ? route.originSelection : (route.origins?.length ? route.origins : (route.origin ? [route.origin] : []))).join(', ') || 'Sem origem';
     const dests = (route.destinationSelection?.length ? route.destinationSelection : (route.destinations ?? [])).join(', ') || 'Sem destinos';
     const arrow = route.tripType === 'round_trip' ? '⇄' : '→';
-    const suffix = route.enabled === false ? ' · Pausada' : '';
+    const est = estimateRouteCost(route, activeRoutes, details);
+    const costLabel = est > 0 ? ` · ~${est} req/ciclo` : '';
+    const suffix = route.enabled === false ? ' · Pausada' : costLabel;
     meta.textContent = `${origs} ${arrow} ${dests} · ${route.adults ?? 1} ad.${suffix}`;
     btn.append(title, meta);
     btn.addEventListener('click', () => switchRoute(index));
@@ -229,6 +254,8 @@ function renderAdminUsersOverview() {
   if (!adminUsersList) return;
   adminUsersList.replaceChildren();
   const todayStr = new Date().toLocaleDateString('sv-SE');
+  const activeRoutes = routesDraft.filter(r => r.enabled !== false && routePairs(r) > 0 && (!r.endDate || r.endDate >= todayStr));
+  const details = Number(field('maxDetailsPerCycle')?.value) || lastConfig?.maxDetailsPerCycle || 3;
   routesDraft.forEach((r, index) => {
     const row = document.createElement('div');
     row.className = 'admin-user-row';
@@ -238,8 +265,10 @@ function renderAdminUsersOverview() {
     const owner = document.createElement('span');
     owner.className = 'admin-user-meta';
     const who = r.telegramChatId ? `Usuário …${String(r.telegramChatId).slice(-4)}` : 'Admin (padrão)';
-    const pairs = (r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0);
-    owner.textContent = `${who} · ${pairs} ${pairs === 1 ? 'par' : 'pares'} de aeroportos${r.endDate ? ' · até ' + r.endDate.split('-').reverse().join('/') : ''}`;
+    const pairs = routePairs(r);
+    const est = estimateRouteCost(r, activeRoutes, details);
+    const costPart = est > 0 ? ` · ~${est} req/ciclo` : ' · 0 req/ciclo';
+    owner.textContent = `${who} · ${pairs} ${pairs === 1 ? 'par' : 'pares'}${costPart}${r.endDate ? ' · até ' + r.endDate.split('-').reverse().join('/') : ''}`;
     left.append(title, owner);
     const chip = document.createElement('span');
     const isExpired = Boolean(r.endDate && r.endDate < todayStr);

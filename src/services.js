@@ -78,9 +78,11 @@ export function provider(env, beforeRequest = async () => {}, { signal = null } 
 
 export function channels(env) {
   const result = {};
-  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) result.telegram = async (text, chatId = null) => {
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) result.telegram = async (text, chatId = null, options = null) => {
     const targetChatId = (chatId && String(chatId).trim()) || env.TELEGRAM_CHAT_ID;
-    const data = await request(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: targetChatId, text }) });
+    const payload = { chat_id: targetChatId, text };
+    if (options?.replyMarkup) payload.reply_markup = options.replyMarkup;
+    const data = await request(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!data.ok) throw new Error('Telegram recusou a mensagem.');
   };
   return result;

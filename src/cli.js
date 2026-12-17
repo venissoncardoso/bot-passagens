@@ -1,7 +1,7 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, today, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, matchesLegFilters, offerMatchesRoute, filterSummary, resolveRoutes } from './core.js';
+import { dates, today, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, flightLink, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, matchesLegFilters, offerMatchesRoute, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
@@ -310,7 +310,7 @@ if (demo) {
               ? `serpapi:link-v1:${routePrefix}${chatSuffix}rt:${returnDate}:a${route.adults}:${offer.key}`
               : route.adults === 1 && !routePrefix && !chatSuffix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}${chatSuffix}a${route.adults}:${offer.key}`;
             const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
-            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, quoted, chatId: route.telegramChatId ?? null });
+            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
           }
         } catch { failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
@@ -347,9 +347,23 @@ if (demo) {
                 ? `\n\nℹ️ +${omitted} ${omitted === 1 ? 'outra oferta deste ciclo foi salva' : 'outras ofertas deste ciclo foram salvas'} ${panelWord}.`
                 : '';
               const text = message(item.quoted) + suffix;
+              const inlineRows = [];
+              if (item.searchUrl && item.searchUrl.startsWith('https://')) {
+                inlineRows.push([{ text: '✈️ Ver voos no Google Voos', url: item.searchUrl }]);
+              }
+              if (item.routeId && item.routeId.length <= 44) {
+                inlineRows.push([
+                  { text: '🔕 Pausar viagem', callback_data: `alert:pause:${item.routeId}` },
+                  { text: '💰 Baixar alvo (-10%)', callback_data: `alert:drop10:${item.routeId}` }
+                ]);
+                inlineRows.push([
+                  { text: '🗓️ Melhores ofertas desta viagem', callback_data: `alert:best:${item.routeId}` }
+                ]);
+              }
+              const replyMarkup = inlineRows.length ? { inline_keyboard: inlineRows } : null;
               for (const [name, send] of Object.entries(available)) {
                 try {
-                  const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId), persist: save, minPriceDrop: minDrop });
+                  const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId, replyMarkup ? { replyMarkup } : null), persist: save, minPriceDrop: minDrop });
                   if (sent) {
                     alertsSent++;
                     console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`);

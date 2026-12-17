@@ -130,6 +130,16 @@
           <label>Partida até as<input type="time" name="departureTimeEnd"></label>
         </div>
 
+        <div class="trip-airlines-row">
+          <span class="field-caption">Companhias preferidas (opcional)</span>
+          <div class="weekday-picker airline-picker" id="user-airlines" role="group" aria-label="Companhias aéreas preferidas">
+            <label class="weekday-pill"><input type="checkbox" value="GOL">GOL</label>
+            <label class="weekday-pill"><input type="checkbox" value="LATAM">LATAM</label>
+            <label class="weekday-pill"><input type="checkbox" value="Azul">Azul</label>
+          </div>
+          <small class="hint">Deixe todas desmarcadas para pesquisar todas as companhias.</small>
+        </div>
+
         <div class="trip-extra-row">
           <div class="weekday-wrap">
             <span class="field-caption">Dias da semana preferidos (opcional)</span>
@@ -156,6 +166,7 @@
         <div class="control-actions">
           <button type="submit" id="user-save">Ativar alertas no Telegram</button>
           <button type="button" class="user-search-btn" id="user-quick-search" hidden>⚡ Buscar agora</button>
+          <button type="button" class="plain" id="user-share-route">🔗 Compartilhar rota</button>
           <button type="button" class="plain" id="user-test-tg" hidden>Testar meu Telegram</button>
         </div>
 

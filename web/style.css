@@ -167,6 +167,11 @@ aside .cycle-health{color:#c5d9df;font-size:.8rem;margin:14px 0 0;padding-top:12
 #search-config .digest-toggle input,.trip-form-grid .digest-toggle input{width:17px;height:17px;min-height:17px;margin:0;flex:0 0 auto}
 #search-config .digest-time,.trip-form-grid .digest-time{width:110px;min-height:36px;padding:5px 8px;font-size:.86rem}
 .digest-time[hidden]{display:none}
+.trip-airlines-row{display:flex;flex-direction:column;gap:8px}
+.airline-picker{display:flex;flex-wrap:wrap;gap:8px}
+.airline-picker .weekday-pill{min-width:68px;padding:0 14px}
+.offer-actions-cell{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.offer-share-btn{padding:7px 11px;font-size:.8rem;font-weight:600;border-radius:7px;line-height:1.2}
 .offer-open-link{display:inline-flex;align-items:center;gap:4px;padding:7px 13px;border-radius:7px;background:#eaf4f7;color:#144d66;text-decoration:none;font-size:.84rem;font-weight:700;transition:background .15s}
 .offer-open-link:hover{background:#d7eaf0}
 .cell-primary{display:block;font-weight:600;color:#17384b}
@@ -415,7 +420,9 @@ tr.offer-above td:nth-child(5){color:#496173;font-weight:600}
   tbody td:nth-child(5){font-size:.98rem;flex-wrap:wrap;justify-content:flex-end}
   tbody td:last-child{border-bottom:0;padding:10px 0 0}
   tbody td:last-child::before{display:none}
+  .offer-actions-cell{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
   tbody td:last-child a{display:block;width:100%;text-align:center;background:#edf4f7;color:#154a63;padding:9px 12px;border-radius:7px;text-decoration:none;font-weight:600}
+  .offer-share-btn{padding:9px 12px;font-size:.82rem}
   .price-badge{margin-left:6px}
 }
 @media(max-width:350px){.metrics,.metrics--user{grid-template-columns:1fr}.control-actions{grid-template-columns:1fr}}
