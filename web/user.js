@@ -9,6 +9,11 @@ const brDateTime = iso => (typeof iso === 'string' && iso.length >= 16 ? `${brDa
 
 const form = $('user-trip-form');
 const field = name => form.elements.namedItem(name);
+const guestLanding = $('guest-landing');
+const loggedHero = $('user-logged-hero');
+const landingStartBtn = $('landing-start-btn');
+const landingExistingLink = $('landing-existing-link');
+const formEyebrow = $('user-form-eyebrow');
 const existingBar = $('user-existing-bar');
 const botLink = $('user-bot-link');
 const tgBanner = $('user-tg-banner');
@@ -865,9 +870,17 @@ function stopPendingPoll() {
 
 function syncModeUi() {
   const linked = Boolean(session?.chatId);
+  if (guestLanding) guestLanding.hidden = linked;
+  if (loggedHero) loggedHero.hidden = !linked;
+  if (formEyebrow) formEyebrow.textContent = linked ? 'SUA VIAGEM' : 'COMECE AGORA';
   if (tgBanner) tgBanner.hidden = !linked;
   if (existingBar) existingBar.hidden = linked || !knownBotUsername;
-  if (botLink && knownBotUsername) botLink.href = `https://t.me/${encodeURIComponent(knownBotUsername)}?start=radar`;
+  const tgStartUrl = knownBotUsername ? `https://t.me/${encodeURIComponent(knownBotUsername)}?start=radar` : '';
+  if (botLink && tgStartUrl) botLink.href = tgStartUrl;
+  if (landingExistingLink) {
+    landingExistingLink.hidden = linked || !tgStartUrl;
+    if (tgStartUrl) landingExistingLink.href = tgStartUrl;
+  }
   if (addRouteBtn) addRouteBtn.hidden = !linked;
   if (quickSearchBtn) quickSearchBtn.hidden = !linked;
   if (testTgBtn) testTgBtn.hidden = !linked;
@@ -879,6 +892,11 @@ function syncModeUi() {
     scheduleHint.textContent = '';
   }
 }
+
+landingStartBtn?.addEventListener('click', () => {
+  $('user-workspace')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  setTimeout(() => $('origin-search')?.focus?.({ preventScroll: true }), 350);
+});
 
 async function showGuestForm(botUsername = '', message = '') {
   stopPendingPoll();

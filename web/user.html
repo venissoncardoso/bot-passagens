@@ -3,7 +3,69 @@
 <body>
 <header><div class="header-inner"><a class="brand" href="/"><img class="brand-avatar" src="/bot-avatar.jpg" alt="" width="30" height="30"><span><strong>Radar</strong> de Passagens</span></a><div class="header-right"><button type="button" id="pwa-install" class="plain header-btn install-btn" hidden>📲 Instalar app</button><button type="button" id="theme-toggle" class="theme-switch" role="switch" aria-checked="false" aria-label="Alternar tema claro e escuro"><svg class="theme-icon theme-icon-sun" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.2v1.8M10 16v1.8M2.2 10H4M16 10h1.8M4.5 4.5l1.3 1.3M14.2 14.2l1.3 1.3M15.5 4.5l-1.3 1.3M5.8 14.2l-1.3 1.3"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.7 6.7 0 1 0 8.8 8.8Z"/></svg><span class="theme-switch-label">Tema claro</span><span class="theme-switch-track" aria-hidden="true"><span class="theme-switch-thumb"></span></span></button><span class="tag">MEU RADAR</span></div></div></header>
 <main>
-  <div class="user-hero-bar">
+  <div id="guest-landing" class="landing-shell">
+    <section class="landing-hero" aria-label="Apresentação do Radar de Passagens">
+      <div class="landing-copy">
+        <span class="landing-pill">✦ MONITORAMENTO AUTOMÁTICO 24H</span>
+        <h1>Passagens mais baratas, <span class="landing-accent">direto no seu Telegram.</span></h1>
+        <p class="landing-lead">Defina origem, destino e datas uma única vez. O Radar acompanha o Google Voos o dia inteiro e avisa assim que surgir uma tarifa que vale a pena.</p>
+        <div class="connect-actions">
+          <button type="button" id="landing-start-btn" class="btn-link btn-link--lg">Montar meu alerta grátis ↓</button>
+          <a id="landing-existing-link" class="landing-secondary-btn" href="#" target="_blank" rel="noopener noreferrer" hidden>Já tenho viagens · Entrar ↗</a>
+        </div>
+        <ul class="landing-trust" aria-label="Principais diferenciais">
+          <li>✓ 100% gratuito</li>
+          <li>✓ Sem senha ou cadastro</li>
+          <li>✓ Até 3 viagens simultâneas</li>
+        </ul>
+      </div>
+
+      <div class="landing-showcase" aria-label="Exemplo de alerta enviado no Telegram">
+        <div class="showcase-head">
+          <img class="showcase-avatar" src="/bot-avatar.jpg" alt="Radar de Passagens" width="46" height="46">
+          <div class="showcase-title">
+            <strong>Radar de Passagens</strong>
+            <span>● Bot ativo 24h no Telegram</span>
+          </div>
+          <span class="showcase-time">agora</span>
+        </div>
+        <div class="showcase-bubble">
+          <span class="showcase-badge">🔥 DENTRO DO SEU VALOR IDEAL</span>
+          <div class="showcase-route"><strong>AJU ⇄ GRU</strong><span>R$ 895,00</span></div>
+          <div class="showcase-legs">
+            <div><strong>Ida · 09/04</strong> · 03:35 · Voo direto (2h45)</div>
+            <div><strong>Volta · 11/04</strong> · 20:40 · 1 escala em BSB (1h15)</div>
+          </div>
+          <div class="showcase-link">Ver voos no Google Voos ↗</div>
+        </div>
+        <div class="showcase-chips" aria-hidden="true">
+          <span>📉 Histórico de preços</span>
+          <span>🗓️ Calendário mensal</span>
+          <span>✈️ Escalas e conexões</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-features" aria-label="Como funciona">
+      <article class="feature-card">
+        <span class="feature-step">01</span>
+        <h3>Monte seu roteiro abaixo</h3>
+        <p>Escolha aeroportos ou grupos como <strong>SAO</strong> e <strong>RIO</strong>, ida e volta ou só ida, filtros de escalas, horários e valor ideal.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-step">02</span>
+        <h3>Ative no Telegram em 1 toque</h3>
+        <p>Sem criar conta nem guardar senha: basta tocar em <strong>Iniciar</strong> no bot para confirmar sua viagem e ativar os alertas com segurança.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-step">03</span>
+        <h3>Acompanhe e economize</h3>
+        <p>Receba avisos automáticos de queda de preço, resumo diário opcional, calendário mensal e link direto para reservar no Google Voos.</p>
+      </article>
+    </section>
+  </div>
+
+  <div id="user-logged-hero" class="user-hero-bar" hidden>
     <div class="user-hero">
       <p class="eyebrow">ALERTAS AUTOMÁTICOS NO TELEGRAM</p>
       <h1>Acompanhe passagens sem precisar buscar todo dia.</h1>
@@ -18,7 +80,7 @@
   <div id="user-workspace">
     <section class="workspace">
       <div class="section-head">
-        <div><p class="eyebrow">SUA VIAGEM</p><h2 id="user-form-title">Configure seu alerta de passagens</h2></div>
+        <div><p id="user-form-eyebrow" class="eyebrow">COMECE AGORA</p><h2 id="user-form-title">Configure seu alerta de passagens</h2></div>
         <button type="button" class="plain" id="user-add-route" hidden>+ Monitorar outra viagem</button>
       </div>
       <div id="user-tg-banner" class="tg-link-banner" hidden>
