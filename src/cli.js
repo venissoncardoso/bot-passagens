@@ -13,6 +13,7 @@ const root = new URL('../', import.meta.url);
 const demo = process.argv.includes('--demo');
 const testAlert = process.argv.includes('--test-alert');
 const noLock = process.argv.includes('--no-lock');
+const resumeMode = process.argv.includes('--resume');
 const includeDefaultRoute = process.argv.includes('--include-default');
 const routeChatArg = process.argv.find(a => a.startsWith('--route-chat='))?.slice('--route-chat='.length) || '';
 if (demo) {
@@ -56,8 +57,9 @@ if (demo) {
   process.once('SIGTERM', () => abort.abort());
   process.on('message', msg => { if (msg === 'stop') abort.abort(); });
   try {
+    let previousRuntime = null;
     if (!scopedQuickSearch) {
-      try { const previous = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8')); runtime.lastCycle = previous.lastCycle ?? null; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      try { previousRuntime = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8')); runtime.lastCycle = previousRuntime.lastCycle ?? null; } catch (error) { if (error.code !== 'ENOENT') throw error; }
       await saveRuntime();
     }
     const available = channels(process.env);
@@ -133,8 +135,31 @@ if (demo) {
       console.log(`Monitor SerpApi com calendário ${prefix}(${tripLabel}): ${route.origins.join(', ')} ${isRoundTrip ? '⇄' : '→'} ${route.destinations.join(', ')} até ${route.endDate} (${passengers}); ${route.maxPrice === null ? 'sem valor ideal' : 'valor ideal R$ ' + route.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
     }
     if (testAlert) console.log('TESTE: qualquer preço, no máximo uma mensagem, sem alterar os alertas normais.');
+    let resumedAfterWait = false;
+    if (resumeMode && !testAlert && !process.argv.includes('--once') && !scopedQuickSearch && previousRuntime) {
+      const intervalMs = config.intervalMinutes * 60000;
+      const nowMs = Date.now();
+      const prevNextMs = typeof previousRuntime.nextRunAt === 'string' ? Date.parse(previousRuntime.nextRunAt) : NaN;
+      const prevFinishedMs = previousRuntime.lastCycle?.result === 'success' && typeof previousRuntime.lastCycle?.finishedAt === 'string'
+        ? Date.parse(previousRuntime.lastCycle.finishedAt)
+        : NaN;
+      let targetMs = NaN;
+      if (Number.isFinite(prevNextMs) && prevNextMs > nowMs) targetMs = prevNextMs;
+      else if (Number.isFinite(prevFinishedMs)) targetMs = prevFinishedMs + intervalMs;
+      const waitMs = Number.isFinite(targetMs) ? Math.min(targetMs - nowMs, intervalMs) : 0;
+      if (waitMs > 5000) {
+        runtime.phase = 'waiting';
+        runtime.nextRunAt = new Date(nowMs + waitMs).toISOString();
+        runtime.lastError = null;
+        await saveRuntime();
+        console.log(`Monitor retomado em espera; próxima consulta agendada para ${runtime.nextRunAt}.`);
+        try { await sleep(waitMs, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
+        resumedAfterWait = true;
+      }
+    }
     while (!abort.signal.aborted) {
-      if (cycleCount > 0) {
+      if (cycleCount > 0 || resumedAfterWait) {
+        resumedAfterWait = false;
         try {
           const latest = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
           validate(latest);

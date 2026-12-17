@@ -482,3 +482,41 @@ test('cada viagem envia alertas para seu próprio telegramChatId quando configur
     assert.equal(friend.chat_id, '999888777');
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+test('modo --resume aguarda o restante do intervalo sem gastar consultas após reinício', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-cycle-resume-'));
+  try {
+    await copyTree(srcRoot, join(dir, 'src'));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ origin: 'AJU', destinations: ['GRU'], startDate: day, endDate: day, timezone: 'America/Fortaleza', intervalMinutes: 720, maxDetailsPerCycle: 1, maxPrice: null, requestBudget: 240 }));
+    await mkdir(join(dir, 'data'), { recursive: true });
+    const recentFinish = new Date(Date.now() - 10 * 60000).toISOString();
+    await writeFile(join(dir, 'data', 'runtime.json'), JSON.stringify({
+      phase: 'stopped',
+      nextRunAt: null,
+      lastCycle: { startedAt: recentFinish, finishedAt: recentFinish, found: 3, queryFailures: 0, alertFailures: 0, alertsSent: 0, result: 'success' },
+      lastError: null
+    }));
+    const mock = `globalThis.fetch = async () => { throw Error('Não deveria consultar a SerpApi durante espera de --resume'); };`;
+    await writeFile(join(dir, 'mock.mjs'), mock);
+    const child = spawn(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--resume'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const deadline = Date.now() + 8000;
+    let waitingState = null;
+    while (Date.now() < deadline) {
+      try {
+        const rt = JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
+        if (rt.phase === 'waiting' && rt.nextRunAt) { waitingState = rt; break; }
+      } catch {}
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
+    assert.ok(waitingState, 'Monitor --resume não entrou em fase waiting. stderr: ' + stderr);
+    assert.ok(Date.parse(waitingState.nextRunAt) > Date.now() + 600 * 60000, 'nextRunAt deveria respeitar o restante do intervalo de 12h');
+    child.send('stop');
+    const code = await new Promise(resolve => child.once('exit', resolve));
+    assert.equal(code, 0, stderr);
+    await assert.rejects(readFile(join(dir, 'data', 'usage.json'), 'utf8'), { code: 'ENOENT' });
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});

@@ -212,14 +212,17 @@ test('monitor contínuo retoma automaticamente após reinício mas respeita para
    return child;
   };
   let starts=0;
-  const c1=localControl(f.base,()=>{starts++; return makeChild();});
+  const launchedArgs=[];
+  const c1=localControl(f.base,(_cfg,args)=>{starts++; launchedArgs.push(args); return makeChild();});
   await c1.startMonitor();
   assert.equal(starts,1);
+  assert.deepEqual(launchedArgs[0],[]);
   // Simula encerramento por reinício do container/EC2 (não grava parada manual)
   await c1.stopMonitor({persistStop:false});
-  const c2=localControl(f.base,()=>{starts++; return makeChild();});
+  const c2=localControl(f.base,(_cfg,args)=>{starts++; launchedArgs.push(args); return makeChild();});
   assert.equal(await c2.resumeMonitorIfWanted(),true);
   assert.equal(starts,2);
+  assert.deepEqual(launchedArgs[1],['--resume']);
   // Parada manual pelo usuário desativa auto-retomada
   await c2.stopMonitor();
   const c3=localControl(f.base,()=>{starts++; return makeChild();});

@@ -375,7 +375,7 @@ export function localControl(base, customLaunch, customTelegram) {
         return { job };
       } finally { if (release) await release(); busy = false; }
     },
-    async startMonitor() {
+    async startMonitor({ resume = false } = {}) {
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'O monitor já está em execução pelo painel.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
@@ -387,7 +387,7 @@ export function localControl(base, customLaunch, customTelegram) {
         const usage = await readUsage();
         if (usage.requests >= (config.requestBudget ?? 240)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
         await release(); release = null;
-        const child = launch(config, []);
+        const child = launch(config, resume ? ['--resume'] : []);
         monitorProc = child;
         stoppingMonitor = false;
         monitorInfo = { state: 'running', managed: true, pid: child.pid ?? null, startedAt: new Date().toISOString(), stoppedAt: null, exitCode: null };
@@ -436,7 +436,7 @@ export function localControl(base, customLaunch, customTelegram) {
     async resumeMonitorIfWanted() {
       if (!await readMonitorAutoStart()) return false;
       if (monitorProc) return true;
-      await this.startMonitor();
+      await this.startMonitor({ resume: true });
       return true;
     },
     async resetUsage() {
