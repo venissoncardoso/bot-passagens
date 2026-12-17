@@ -145,6 +145,7 @@ export function dashboardServer({
   botToken = null,
   adminChatId = null,
   botUsername = null,
+  publicUrl = process.env.DASHBOARD_PUBLIC_URL || '',
   pendingTrips = createPendingTripStore()
 } = {}) {
   const token = randomBytes(32).toString('hex');
@@ -158,12 +159,13 @@ export function dashboardServer({
   const draftAttempts = new Map();
 
   const getRuntimeSecrets = async () => {
-    const envValues = botToken !== null && adminChatId !== null && botUsername !== null ? {} : await readEnvValues(base);
+    const envValues = botToken !== null && adminChatId !== null && botUsername !== null && publicUrl ? {} : await readEnvValues(base);
     const resolvedBotToken = String(botToken ?? envValues.TELEGRAM_BOT_TOKEN ?? '').trim();
     const resolvedAdminChatId = String(adminChatId ?? envValues.TELEGRAM_CHAT_ID ?? '').trim();
     const resolvedBotUsername = String(botUsername ?? envValues.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, '');
+    const resolvedPublicUrl = String(publicUrl || envValues.DASHBOARD_PUBLIC_URL || '').trim().replace(/\/+$/, '');
     const adminSecret = adminPass ? `${adminPass}:${resolvedBotToken || token}` : '';
-    return { resolvedBotToken, resolvedAdminChatId, resolvedBotUsername, adminSecret };
+    return { resolvedBotToken, resolvedAdminChatId, resolvedBotUsername, resolvedPublicUrl, adminSecret };
   };
 
   const clientKey = req => {
@@ -216,9 +218,24 @@ export function dashboardServer({
         res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
         res.end(JSON.stringify(value));
       };
-      const serveWeb = async (file, mime) => {
-        res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8' });
-        res.end(await readFile(new URL('web/' + file, root)));
+      const resolvePublicOrigin = resolvedPublicUrl => {
+        if (/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[^\s"'<>]*)?$/i.test(resolvedPublicUrl)) return resolvedPublicUrl;
+        const reqHost = String(req.headers.host ?? '127.0.0.1').replace(/[^a-z0-9.:-]/gi, '');
+        return `${isHttpsReq(req) ? 'https' : 'http'}://${reqHost}`;
+      };
+      const serveWeb = async (file, mime, { publicOrigin = '', cacheControl = '' } = {}) => {
+        const isText = mime.startsWith('text/') || mime.includes('json') || mime.includes('javascript');
+        let body = await readFile(new URL('web/' + file, root));
+        if (mime === 'text/html' && publicOrigin) {
+          body = Buffer.from(body.toString('utf8').replaceAll('__PUBLIC_ORIGIN__', publicOrigin), 'utf8');
+        }
+        const headers = {
+          'Content-Type': isText ? `${mime}; charset=utf-8` : mime,
+          'Content-Length': String(body.length)
+        };
+        if (cacheControl) headers['Cache-Control'] = cacheControl;
+        res.writeHead(200, headers);
+        res.end(req.method === 'HEAD' ? undefined : body);
       };
 
       if (path === '/health' && req.method === 'GET') { respond(200, { ok: true }); return; }
@@ -538,7 +555,7 @@ export function dashboardServer({
         return;
       }
 
-      if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
 
       if (path === '/api/dashboard') {
         if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
@@ -560,17 +577,18 @@ export function dashboardServer({
       }
 
       if (path === '/') {
-        await serveWeb(splitMode ? 'user.html' : 'index.html', 'text/html');
+        await serveWeb(splitMode ? 'user.html' : 'index.html', 'text/html', { publicOrigin: resolvePublicOrigin(secrets.resolvedPublicUrl) });
         return;
       }
       if (path === '/user') {
-        await serveWeb('user.html', 'text/html');
+        await serveWeb('user.html', 'text/html', { publicOrigin: resolvePublicOrigin(secrets.resolvedPublicUrl) });
         return;
       }
 
       if (path === '/price-insights.js') {
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
-        res.end(await readFile(new URL('src/price-insights.js', root)));
+        const body = await readFile(new URL('src/price-insights.js', root));
+        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': String(body.length) });
+        res.end(req.method === 'HEAD' ? undefined : body);
         return;
       }
 
@@ -586,14 +604,16 @@ export function dashboardServer({
         '/sw.js': ['sw.js', 'text/javascript'],
         '/manifest.json': ['manifest.json', 'application/manifest+json'],
         '/airports.json': ['airports.json', 'application/json'],
-        '/bot-avatar.jpg': ['bot-avatar.jpg', 'image/jpeg'],
-        '/icon-192.png': ['icon-192.png', 'image/png'],
-        '/icon-512.png': ['icon-512.png', 'image/png'],
+        '/bot-avatar.jpg': ['bot-avatar.jpg', 'image/jpeg', 'public, max-age=86400'],
+        '/og-image.jpg': ['og-image.jpg', 'image/jpeg', 'public, max-age=86400'],
+        '/icon-192.png': ['icon-192.png', 'image/png', 'public, max-age=86400'],
+        '/icon-512.png': ['icon-512.png', 'image/png', 'public, max-age=86400'],
+        '/favicon.ico': ['icon-192.png', 'image/png', 'public, max-age=86400'],
         '/style.css': ['style.css', 'text/css']
       };
       if (!files[path]) { res.writeHead(404); res.end('Não encontrado'); return; }
-      const [file, mime] = files[path];
-      await serveWeb(file, mime);
+      const [file, mime, cacheControl = ''] = files[path];
+      await serveWeb(file, mime, { cacheControl });
     } catch (err) {
       if (err?.status === 413) {
         res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -625,6 +645,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     botToken: botToken || null,
     adminChatId,
     botUsername,
+    publicUrl: String(envValues.DASHBOARD_PUBLIC_URL ?? '').trim(),
     pendingTrips
   });
   const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;

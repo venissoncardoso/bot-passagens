@@ -65,11 +65,23 @@ test('acesso LAN exige senha (Basic Auth), bloqueia hosts públicos e libera /he
   assert.equal((await req(port,'/',{Host:`example.com:${port}`})).status,403);
  }finally{await new Promise(resolve=>tsOnly.close(resolve));}
 
- const pub=dashboardServer({readOnly:true});
+ const pub=dashboardServer({readOnly:true,publicUrl:'https://radar-passagens.tail050eea.ts.net/'});
  await new Promise(resolve=>pub.listen(0,'127.0.0.1',resolve));
  try{
   const port=pub.address().port;
   assert.equal((await req(port,'/',{Host:`radar.tail1234.ts.net`})).status,200);
+  const htmlRes=await fetch(`http://127.0.0.1:${port}/`);
+  const html=await htmlRes.text();
+  assert.match(html,/property="og:image" content="https:\/\/radar-passagens\.tail050eea\.ts\.net\/og-image\.jpg"/);
+  assert.match(html,/property="og:description" content="[^"]+Telegram[^"]+"/);
+  assert.match(html,/name="twitter:card" content="summary_large_image"/);
+  const ogHead=await fetch(`http://127.0.0.1:${port}/og-image.jpg`,{method:'HEAD'});
+  assert.equal(ogHead.status,200);
+  assert.equal(ogHead.headers.get('content-type'),'image/jpeg');
+  assert.match(ogHead.headers.get('cache-control')??'',/public/);
+  const fav=await fetch(`http://127.0.0.1:${port}/favicon.ico`,{method:'HEAD'});
+  assert.equal(fav.status,200);
+  assert.equal(fav.headers.get('content-type'),'image/png');
   const ctrl=await (await fetch(`http://127.0.0.1:${port}/api/control`)).json();
   assert.deepEqual(ctrl,{disabled:true,readOnly:true});
   for(const path of ['/api/config','/api/search','/api/monitor/start','/api/monitor/stop','/api/usage/reset','/api/history/clear','/api/telegram/test']){
