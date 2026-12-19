@@ -593,6 +593,10 @@ h2 {
 }
 .split-layout > .workspace,
 .split-layout > .user-summary-col { min-width: 0; }
+.split-layout > .user-summary-col {
+  position: sticky;
+  top: 18px;
+}
 .split-layout .trip-route-inputs {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 }
@@ -609,6 +613,13 @@ h2 {
   display: grid;
   gap: 14px;
   padding: 20px;
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.user-summary-col > .summary-card {
+  position: static;
+  margin-bottom: 0;
 }
 .summary-card-head {
   display: flex;
@@ -2018,7 +2029,8 @@ footer {
 /* Responsive */
 @media (max-width: 1040px) {
   .split-layout { grid-template-columns: 1fr; }
-  .summary-card { position: static; }
+  .split-layout > .user-summary-col,
+  .summary-card { position: static; max-height: none; overflow: visible; }
   .split-layout .trip-dates { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 960px) {
