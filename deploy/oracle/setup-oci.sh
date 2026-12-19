@@ -43,23 +43,27 @@ if [ ! -f .env ]; then
   chmod 600 .env
   cat <<'EOF' >> .env
 
-# Configuração AWS + Tailscale (preencha o IP do Tailscale e sua senha)
+# Configuração Oracle Cloud (OCI) + Tailscale Funnel + Modo dividido (/ e /admin)
 DASHBOARD_BIND=127.0.0.1
-DASHBOARD_ALLOW_LAN=true
-DASHBOARD_USER=admin
-DASHBOARD_PASSWORD=
+DASHBOARD_ALLOW_TAILSCALE_NOAUTH=true
+DASHBOARD_PUBLIC_URL=https://<sua-maquina>.<seu-tailnet>.ts.net
+TELEGRAM_BOT_USERNAME=
+DASHBOARD_ADMIN_PASSWORD=
 EOF
 fi
 
 echo ""
 echo "================================================================"
 echo "Instalação base concluída em: $APP_DIR"
-echo "Próximos passos:"
-echo "  1. Conecte esta EC2 ao Tailscale:"
+echo "Próximos passos na instância Oracle Cloud (OCI):"
+echo "  1. Conecte a instância ao Tailscale:"
 echo "       sudo tailscale up"
-echo "  2. Descubra o IP privado do Tailscale desta instância:"
-echo "       tailscale ip -4"
-echo "  3. Edite $APP_DIR/.env (use o IP do Tailscale em DASHBOARD_BIND e defina DASHBOARD_PASSWORD):"
+echo "  2. Ative HTTPS Certificates e Funnel em https://login.tailscale.com/admin/dns"
+echo "     e publique a porta local 3210 com HTTPS:"
+echo "       sudo tailscale funnel --bg 3210"
+echo "     (o comando exibirá a URL pública https://<maquina>.<tailnet>.ts.net)"
+echo "  3. Edite $APP_DIR/.env com suas credenciais, DASHBOARD_PUBLIC_URL,"
+echo "     TELEGRAM_BOT_USERNAME e uma senha forte em DASHBOARD_ADMIN_PASSWORD:"
 echo "       nano $APP_DIR/.env"
 echo "  4. Reabra a sessão (ou rode 'newgrp docker') e suba o container:"
 echo "       cd $APP_DIR && docker compose up -d --build"
