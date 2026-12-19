@@ -479,7 +479,7 @@ function renderSummaryCard(records, allStats, targetFor) {
     const head = document.createElement('div');
     head.className = 'summary-spark-head';
     const lbl = document.createElement('span');
-    lbl.textContent = `Histórico (${pts.length} dias) · abrir gráfico →`;
+    lbl.textContent = `Histórico (${pts.length}d) · gráfico →`;
     const range = document.createElement('strong');
     range.textContent = `${moneyCompact(min)} – ${moneyCompact(max)}`;
     head.append(lbl, range);
@@ -489,12 +489,16 @@ function renderSummaryCard(records, allStats, targetFor) {
     sparkBox.hidden = true;
   }
 
-  const topItems = uniqueByPrice.slice(0, 3);
+  const nextItems = uniqueByPrice.slice(1, 3);
+  if (!nextItems.length) {
+    topBox.hidden = true;
+    return;
+  }
   const listHead = document.createElement('span');
   listHead.className = 'field-caption';
-  listHead.textContent = uniqueByPrice.length > 3 ? `Melhores ofertas (top 3 de ${uniqueByPrice.length})` : 'Ofertas encontradas';
+  listHead.textContent = uniqueByPrice.length > 3 ? `Outras opções (${uniqueByPrice.length} no total)` : 'Outras opções';
   topBox.append(listHead);
-  for (const o of topItems) {
+  for (const o of nextItems) {
     const item = document.createElement('a');
     item.className = 'summary-offer-row';
     item.href = flightSearchUrl(o);
