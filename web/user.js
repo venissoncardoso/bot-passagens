@@ -9,11 +9,18 @@ const brDateTime = iso => (typeof iso === 'string' && iso.length >= 16 ? `${brDa
 
 const form = $('user-trip-form');
 const field = name => form.elements.namedItem(name);
+const guestWelcome = $('guest-welcome');
+const userAppShell = $('user-app-shell');
+const welcomeStartBtn = $('welcome-start-btn');
+const welcomeExistingLink = $('welcome-existing-link');
+const backToWelcomeBtn = $('back-to-welcome');
 const guestLanding = $('guest-landing');
+const guestAside = $('user-guest-aside');
+const asideExistingLink = $('aside-existing-link');
 const loggedHero = $('user-logged-hero');
-const landingStartBtn = $('landing-start-btn');
+const userWorkspace = $('user-workspace');
 const landingExistingLink = $('landing-existing-link');
-const formEyebrow = $('user-form-eyebrow');
+const filtersCountBadge = $('user-filters-count');
 const existingBar = $('user-existing-bar');
 const botLink = $('user-bot-link');
 const tgBanner = $('user-tg-banner');
@@ -25,6 +32,7 @@ const routeTabs = $('user-route-tabs');
 const addRouteBtn = $('user-add-route');
 const removeRouteBtn = $('user-remove-route');
 const saveBtn = $('user-save');
+const discardBtn = $('user-discard');
 const quickSearchBtn = $('user-quick-search');
 const shareRouteBtn = $('user-share-route');
 const testTgBtn = $('user-test-tg');
@@ -33,7 +41,18 @@ const pendingBox = $('user-pending-box');
 const pendingSummary = $('user-pending-summary');
 const pendingLink = $('user-pending-link');
 const pendingCancelBtn = $('user-pending-cancel');
+const feedbackBox = $('user-feedback');
 const notice = $('user-notice');
+let formDirty = false;
+function setFeedback(text, state = 'info') {
+  if (notice) notice.textContent = text;
+  if (feedbackBox) feedbackBox.dataset.state = state;
+}
+function setDirty(next) {
+  formDirty = Boolean(next) && Boolean(session?.chatId) && !demoPreview;
+  if (discardBtn) discardBtn.hidden = !formDirty;
+  if (formDirty) setFeedback('Há alterações não salvas. Clique em "Salvar e buscar ofertas" ou em "Descartar".', 'warn');
+}
 const scheduleHint = $('user-schedule-hint');
 const startDateLabel = $('start-date-label');
 const endDateLabel = $('end-date-label');
@@ -43,6 +62,8 @@ const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
 let extraAirlines = [];
 
 let session = null;
+let demoPreview = false;
+let guestEnteredSetup = false;
 let knownBotUsername = '';
 let pendingPollTimer = null;
 let routesDraft = [];
@@ -76,9 +97,22 @@ function fillWeekdays(list = []) {
     pill.classList.toggle('is-checked', checked);
   });
 }
+function syncOptionalFiltersBadge() {
+  if (!filtersCountBadge) return;
+  let count = 0;
+  if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
+  if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
+  if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
+  if (readAirlines().length) count++;
+  if (readWeekdays().length) count++;
+  if (field('dailyDigestEnabled')?.checked) count++;
+  filtersCountBadge.hidden = count === 0;
+  filtersCountBadge.textContent = count === 1 ? '1 ativo' : `${count} ativos`;
+}
 weekdaysBox?.addEventListener('change', event => {
   const pill = event.target?.closest?.('.weekday-pill');
   if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+  syncOptionalFiltersBadge();
 });
 function readAirlines() {
   if (!airlinesBox) return [...extraAirlines];
@@ -101,6 +135,7 @@ function fillAirlines(list = []) {
 airlinesBox?.addEventListener('change', event => {
   const pill = event.target?.closest?.('.weekday-pill');
   if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+  syncOptionalFiltersBadge();
 });
 function syncDigestUi() {
   const on = Boolean(field('dailyDigestEnabled')?.checked);
@@ -109,8 +144,12 @@ function syncDigestUi() {
     timeInput.hidden = !on;
     if (on && !timeInput.value) timeInput.value = '19:00';
   }
+  syncOptionalFiltersBadge();
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncDigestUi);
+for (const name of ['maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd']) {
+  field(name)?.addEventListener('change', syncOptionalFiltersBadge);
+}
 
 const pickerReady = fetch('/airports.json')
   .then(r => { if (!r.ok) throw Error('Falha ao carregar aeroportos.'); return r.json(); })
@@ -124,10 +163,11 @@ const pickerReady = fetch('/airports.json')
       current.destinations = destinations;
       current.destinationSelection = destinationSelection;
       renderRouteTabs();
+      setDirty(true);
     }
   }))
   .catch(() => {
-    notice.textContent = 'Não foi possível carregar o catálogo de aeroportos. Recarregue a página.';
+    setFeedback('Não foi possível carregar o catálogo de aeroportos. Recarregue a página.', 'error');
     return {
       fill() {},
       draftValues: () => ({ origin: '', origins: [], originSelection: [], destinations: [], destinationSelection: [] }),
@@ -150,6 +190,7 @@ const datePicker = dateRangePicker({
     if (routesDraft[activeRouteIndex]) {
       routesDraft[activeRouteIndex].startDate = startDate;
       routesDraft[activeRouteIndex].endDate = endDate;
+      setDirty(true);
     }
   }
 });
@@ -237,20 +278,20 @@ function syncQuickSearchButton() {
   const hasSavedRoute = routesDraft.some(r => r.id && r.enabled !== false);
   if (searchStatus.running) {
     quickSearchBtn.disabled = true;
-    quickSearchBtn.textContent = '⏳ Buscando ofertas…';
+    quickSearchBtn.textContent = 'Buscando ofertas…';
     return;
   }
   const nextTs = searchStatus.nextAvailableAt ? Date.parse(searchStatus.nextAvailableAt) : 0;
   if (nextTs > Date.now()) {
     const when = new Date(nextTs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     quickSearchBtn.disabled = true;
-    quickSearchBtn.textContent = `⚡ Busca rápida às ${when}`;
+    quickSearchBtn.textContent = `Busca disponível às ${when}`;
     const delay = Math.min(nextTs - Date.now() + 300, 2147483000);
     cooldownTimer = setTimeout(() => { cooldownTimer = null; syncQuickSearchButton(); }, delay);
     return;
   }
   quickSearchBtn.disabled = busy || !hasSavedRoute;
-  quickSearchBtn.textContent = '⚡ Buscar agora';
+  quickSearchBtn.textContent = 'Buscar agora';
 }
 
 function setBusy(nextBusy) {
@@ -310,6 +351,7 @@ async function loadRouteIntoForm(route) {
   field('departureTimeEnd').value = route.departureTimeEnd ?? '';
   syncTripType();
   datePicker.sync();
+  syncOptionalFiltersBadge();
   renderRouteTabs();
 }
 
@@ -360,6 +402,19 @@ async function switchRoute(index) {
   await loadRouteIntoForm(routesDraft[activeRouteIndex]);
 }
 
+form.addEventListener('input', event => {
+  if (event.target?.id === 'origin-search' || event.target?.id === 'destination-search') return;
+  setDirty(true);
+});
+form.addEventListener('change', event => {
+  if (event.target?.id === 'origin-search' || event.target?.id === 'destination-search') return;
+  setDirty(true);
+});
+discardBtn?.addEventListener('click', async () => {
+  setDirty(false);
+  await loadUserState(true);
+  setFeedback('Alterações descartadas. Viagens restauradas.', 'info');
+});
 addRouteBtn.addEventListener('click', async () => {
   if (routesDraft.length >= maxRoutes) return;
   await captureActiveRoute(false);
@@ -368,18 +423,20 @@ addRouteBtn.addEventListener('click', async () => {
   activeRouteIndex = routesDraft.length - 1;
   await loadRouteIntoForm(next);
   $('origin-search')?.focus();
-  notice.textContent = 'Nova viagem criada. Escolha origem, destino e datas e clique em Salvar minha viagem.';
+  setDirty(true);
+  setFeedback('Nova viagem criada. Escolha origem, destino e datas e clique em "Salvar e buscar ofertas".', 'warn');
 });
 
 removeRouteBtn.addEventListener('click', async () => {
   if (routesDraft.length <= 1) return;
   const target = routesDraft[activeRouteIndex];
   const label = target.customName || autoTripTitle(target, activeRouteIndex);
-  if (!confirm(`Remover a viagem "${label}"? Clique em Salvar minha viagem para confirmar.`)) return;
+  if (!confirm(`Remover a viagem "${label}"? Clique em "Salvar e buscar ofertas" para confirmar.`)) return;
   routesDraft.splice(activeRouteIndex, 1);
   if (activeRouteIndex >= routesDraft.length) activeRouteIndex = routesDraft.length - 1;
   await loadRouteIntoForm(routesDraft[activeRouteIndex]);
-  notice.textContent = 'Viagem removida do rascunho. Clique em Salvar minha viagem para confirmar.';
+  setDirty(true);
+  setFeedback('Viagem removida do rascunho. Clique em "Salvar e buscar ofertas" ou em "Descartar".', 'warn');
 });
 
 field('routeName')?.addEventListener('input', () => {
@@ -530,16 +587,19 @@ function cell(row, text, label) {
 }
 
 function syncUserRouteFilter() {
-  const select = $('u-route-filter');
-  if (!select) return;
+  const selects = [$('u-route-filter'), $('u-summary-route-filter')].filter(Boolean);
+  if (!selects.length) return;
   const map = new Map();
   for (const r of routesDraft) if (r.id) map.set(r.id, r.customName?.trim() || r.name || autoTripTitle(r, 0));
   for (const o of offersData) if (o.routeId && !map.has(o.routeId)) map.set(o.routeId, o.routeName || o.routeId);
-  const prev = select.value;
-  select.replaceChildren(new Option('Todas as viagens', ''));
-  for (const [id, label] of map) select.append(new Option(label, id));
-  select.hidden = map.size <= 1;
-  select.value = map.has(prev) ? prev : '';
+  const prev = selects[0].value;
+  const nextVal = map.has(prev) ? prev : '';
+  for (const select of selects) {
+    select.replaceChildren(new Option('Todas as viagens', ''));
+    for (const [id, label] of map) select.append(new Option(label, id));
+    select.hidden = map.size <= 1;
+    select.value = nextVal;
+  }
 }
 
 function renderPriceCalendar(records, targetPrice = null) {
@@ -598,7 +658,7 @@ function renderPriceCalendar(records, targetPrice = null) {
     btn.title = `${iso.split('-').reverse().join('/')}: ${money(info.minPrice)} (${info.count} ${info.count === 1 ? 'cotação' : 'cotações'}) — clique para ver os voos`;
     const num = document.createElement('span');
     num.className = 'pcal-num';
-    num.textContent = `${Number(iso.slice(-2))}${info.isBest ? ' 🏆' : ''}`;
+    num.textContent = `${Number(iso.slice(-2))}${info.isBest ? ' ★' : ''}`;
     const price = document.createElement('strong');
     price.className = 'pcal-price';
     price.textContent = moneyCompact(info.minPrice);
@@ -635,7 +695,7 @@ function renderOffers() {
   const chip = $('u-date-chip');
   if (chip) {
     chip.hidden = !selectedDateFilter;
-    if (selectedDateFilter) chip.textContent = `📅 ${selectedDateFilter.split('-').reverse().join('/')} ×`;
+    if (selectedDateFilter) chip.textContent = `Data: ${selectedDateFilter.split('-').reverse().join('/')} ×`;
   }
   const routeTargets = new Map();
   for (const r of routesDraft) {
@@ -657,7 +717,7 @@ function renderOffers() {
     if (best) {
       const depDate = best.departure.slice(0, 10).split('-').reverse().join('/');
       const retPart = best.returnDate ? ` (volta ${best.returnDate.split('-').reverse().join('/')})` : '';
-      bestBanner.textContent = `✨ Melhor dia encontrado: ${depDate}${retPart} · ${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination} por ${money(best.price)}${best.carrier ? ' (' + best.carrier + ')' : ''}`;
+      bestBanner.textContent = `Melhor dia encontrado: ${depDate}${retPart} · ${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination} por ${money(best.price)}${best.carrier ? ' (' + best.carrier + ')' : ''}`;
       bestBanner.hidden = false;
     } else {
       bestBanner.hidden = true;
@@ -718,12 +778,12 @@ function renderOffers() {
       row.className = 'offer-target';
       const lowTag = document.createElement('span');
       lowTag.className = 'price-badge record-low';
-      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor em ${ins.days}d · -${ins.discountPct}%` : `🏆 Menor em ${ins.days} dias`;
+      lowTag.textContent = ins.discountPct >= 5 ? `Menor em ${ins.days}d · -${ins.discountPct}%` : `Menor em ${ins.days} dias`;
       priceTd.append(lowTag);
     } else if (ins?.discountPct >= 5) {
       const avgTag = document.createElement('span');
       avgTag.className = 'price-badge below-avg';
-      avgTag.textContent = `📉 -${ins.discountPct}% vs. média diária`;
+      avgTag.textContent = `-${ins.discountPct}% da média`;
       priceTd.append(avgTag);
     }
     const actionsWrap = document.createElement('div');
@@ -749,8 +809,8 @@ function renderOffers() {
     const row = document.createElement('tr');
     row.className = 'empty-row';
     const emptyText = searchStatus.running
-      ? '⏳ Buscando ofertas para as datas configuradas… aguarde alguns segundos.'
-      : 'Ainda não há cotações salvas para as datas atuais desta viagem. Clique em "⚡ Buscar agora" acima ou aguarde o próximo ciclo automático.';
+      ? 'Buscando ofertas para as datas configuradas… aguarde alguns segundos.'
+      : 'Ainda não há cotações salvas para as datas atuais desta viagem. Clique em "Buscar agora" ou aguarde o próximo ciclo automático.';
     const td = cell(row, emptyText);
     td.colSpan = 6;
     tbody.append(row);
@@ -770,8 +830,138 @@ function renderOffers() {
   const chartTarget = distinctTargets.size === 1 && !distinctTargets.has(null) ? [...distinctTargets][0] : null;
   const calTargets = new Set(routeScoped.map(targetFor));
   const calTarget = calTargets.size === 1 && !calTargets.has(null) ? [...calTargets][0] : null;
+  renderUserSummaryCard(records, allStats, targetFor);
   drawChart(records, chartTarget);
   renderPriceCalendar(routeScoped, calTarget);
+}
+
+function renderUserSummaryCard(records, allStats, targetFor) {
+  const bestBox = $('u-summary-best');
+  const sparkBox = $('u-summary-sparkline');
+  const topBox = $('u-summary-top-list');
+  if (!bestBox || !sparkBox || !topBox) return;
+  bestBox.replaceChildren();
+  sparkBox.replaceChildren();
+  topBox.replaceChildren();
+  const uniqueByPrice = dedupeRecords(records).sort((a, b) => a.price - b.price || (a.stops ?? 99) - (b.stops ?? 99) || a.departure.localeCompare(b.departure));
+  if (!uniqueByPrice.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = searchStatus.running
+      ? 'Buscando ofertas para as datas configuradas… aguarde alguns segundos.'
+      : 'Ainda não há cotações salvas. Clique em "Buscar agora" ao lado ou aguarde o próximo ciclo automático.';
+    bestBox.append(empty);
+    sparkBox.hidden = true;
+    topBox.hidden = true;
+    return;
+  }
+  const best = uniqueByPrice[0];
+  const target = targetFor(best);
+  const ins = priceInsightFor(best, allStats);
+  const badge = document.createElement('span');
+  if (target !== null && best.price <= target) {
+    badge.className = 'price-badge in-target';
+    badge.textContent = `Dentro do valor ideal (${money(target)})`;
+  } else if (ins?.isHistoricalLow) {
+    badge.className = 'price-badge record-low';
+    badge.textContent = `Menor em ${ins.days} dias`;
+  } else {
+    badge.className = 'price-badge below-avg';
+    badge.textContent = 'Menor preço atual';
+  }
+  const topRow = document.createElement('div');
+  topRow.className = 'summary-best-top';
+  const priceEl = document.createElement('strong');
+  priceEl.className = 'summary-best-price';
+  priceEl.textContent = best.adults > 1 ? `${money(best.price)} (${best.adults} ad.)` : money(best.price);
+  const routeEl = document.createElement('span');
+  routeEl.className = 'summary-best-route';
+  routeEl.textContent = `${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination}`;
+  topRow.append(priceEl, routeEl);
+  const metaEl = document.createElement('p');
+  metaEl.className = 'summary-best-meta';
+  const retText = best.returnDate ? ` · Volta ${brDate(best.returnDate)}` : '';
+  const stopsText = formatLegHead(best.stops, best.layovers, best.durationMinutes);
+  metaEl.textContent = `${brDateTime(best.departure)}${retText}${best.carrier ? ' · ' + best.carrier : ''}${stopsText && stopsText !== '—' ? ' · ' + stopsText : ''}`;
+  const linkEl = document.createElement('a');
+  linkEl.className = 'offer-open-link';
+  linkEl.href = flightSearchUrl(best);
+  linkEl.target = '_blank';
+  linkEl.rel = 'noopener noreferrer';
+  linkEl.textContent = 'Ver melhor voo no Google Voos ↗';
+  bestBox.append(badge, topRow, metaEl, linkEl);
+
+  const daily = new Map();
+  for (const o of records) {
+    const day = new Date(o.checkedAt).toLocaleDateString('sv-SE');
+    daily.set(day, Math.min(daily.get(day) ?? Infinity, o.price));
+  }
+  const pts = [...daily].sort(([a], [b]) => a.localeCompare(b));
+  if (pts.length >= 2) {
+    const values = pts.map(([, v]) => v);
+    const min = Math.min(...values), max = Math.max(...values);
+    const span = max - min || 1;
+    const w = 280, h = 58, pad = 6;
+    const coords = pts.map(([, v], i) => [
+      pad + (i / (pts.length - 1)) * (w - pad * 2),
+      h - pad - ((v - min) / span) * (h - pad * 2)
+    ]);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.setAttribute('aria-hidden', 'true');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', 'currentColor');
+    poly.setAttribute('stroke-width', '2.5');
+    poly.setAttribute('stroke-linecap', 'round');
+    poly.setAttribute('stroke-linejoin', 'round');
+    poly.setAttribute('points', coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
+    svg.append(poly);
+    const last = coords.at(-1);
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    dot.setAttribute('cx', last[0].toFixed(1));
+    dot.setAttribute('cy', last[1].toFixed(1));
+    dot.setAttribute('r', '3.5');
+    dot.setAttribute('fill', 'currentColor');
+    svg.append(dot);
+    const head = document.createElement('div');
+    head.className = 'summary-spark-head';
+    const lbl = document.createElement('span');
+    lbl.textContent = `Histórico (${pts.length} dias) · abrir gráfico →`;
+    const range = document.createElement('strong');
+    range.textContent = `${moneyCompact(min)} – ${moneyCompact(max)}`;
+    head.append(lbl, range);
+    sparkBox.append(head, svg);
+    sparkBox.hidden = false;
+  } else {
+    sparkBox.hidden = true;
+  }
+
+  const topItems = uniqueByPrice.slice(0, 3);
+  const listHead = document.createElement('span');
+  listHead.className = 'field-caption';
+  listHead.textContent = uniqueByPrice.length > 3 ? `Melhores ofertas (top 3 de ${uniqueByPrice.length})` : 'Ofertas encontradas';
+  topBox.append(listHead);
+  for (const o of topItems) {
+    const item = document.createElement('a');
+    item.className = 'summary-offer-row';
+    item.href = flightSearchUrl(o);
+    item.target = '_blank';
+    item.rel = 'noopener noreferrer';
+    const left = document.createElement('div');
+    left.className = 'summary-offer-info';
+    const rMain = document.createElement('strong');
+    rMain.textContent = `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`;
+    const rSub = document.createElement('small');
+    rSub.textContent = `${brDate(o.departure)}${o.carrier ? ' · ' + o.carrier : ''}${Number.isInteger(o.stops) ? (o.stops === 0 ? ' · Direto' : ` · ${o.stops} esc.`) : ''}`;
+    left.append(rMain, rSub);
+    const rPrice = document.createElement('span');
+    rPrice.className = 'summary-offer-price';
+    rPrice.textContent = money(o.price);
+    item.append(left, rPrice);
+    topBox.append(item);
+  }
+  topBox.hidden = false;
 }
 
 function drawChart(records, chartTarget = null) {
@@ -832,18 +1022,18 @@ function drawChart(records, chartTarget = null) {
   const spread = step * 3;
   for (let i = 0; i < 4; i++) {
     const y = 35 + i * 55;
-    el('line', { x1: 95, y1: y, x2: 965, y2: y, stroke: '#e2ebef' });
-    el('text', { x: 0, y: y + 5, fill: '#6b8293', 'font-size': 13 }, money(min + spread - i * step));
+    el('line', { x1: 95, y1: y, x2: 965, y2: y, stroke: '#e2e8f0' });
+    el('text', { x: 0, y: y + 5, fill: '#64748b', 'font-size': 13 }, money(min + spread - i * step));
   }
   if (chartTarget !== null) {
     const ty = 200 - (chartTarget - min) * 165 / spread;
-    el('line', { x1: 95, y1: ty, x2: 965, y2: ty, stroke: '#087d73', 'stroke-width': 2, 'stroke-dasharray': '7 5' });
-    el('text', { x: 960, y: Math.max(18, ty - 6), fill: '#06665d', 'text-anchor': 'end', 'font-size': 13, 'font-weight': '700' }, `Valor ideal: ${money(chartTarget)}`);
+    el('line', { x1: 95, y1: ty, x2: 965, y2: ty, stroke: '#15803d', 'stroke-width': 2, 'stroke-dasharray': '7 5' });
+    el('text', { x: 960, y: Math.max(18, ty - 6), fill: '#166534', 'text-anchor': 'end', 'font-size': 13, 'font-weight': '700' }, `Valor ideal: ${money(chartTarget)}`);
   }
   const pts = entries.map((e, i) => [95 + (entries.length === 1 ? 435 : i * 870 / (entries.length - 1)), 200 - (e[1] - min) * 165 / spread]);
   if (pts.length > 1) {
-    el('polygon', { points: `${pts[0][0]},200 ${pts.map(p => p.join(',')).join(' ')} ${pts.at(-1)[0]},200`, fill: '#0c948818' });
-    el('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: '#0c9488', 'stroke-width': 3 });
+    el('polygon', { points: `${pts[0][0]},200 ${pts.map(p => p.join(',')).join(' ')} ${pts.at(-1)[0]},200`, fill: '#0f4c5c18' });
+    el('polyline', { points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: '#0f4c5c', 'stroke-width': 3 });
   }
   const minVal = Math.min(...entries.map(e => e[1]));
   const minIdx = entries.findIndex(e => e[1] === minVal);
@@ -851,20 +1041,20 @@ function drawChart(records, chartTarget = null) {
   pts.forEach(([x, y], i) => {
     const within = chartTarget !== null && entries[i][1] <= chartTarget;
     const above = chartTarget !== null && entries[i][1] > chartTarget;
-    const c = el('circle', { cx: x, cy: y, r: within ? 6.5 : (above ? 4.5 : 5.5), fill: within ? '#067a6f' : (above ? '#7a95a6' : '#0c9488'), stroke: '#ffffff', 'stroke-width': 2 });
+    const c = el('circle', { cx: x, cy: y, r: within ? 6.5 : (above ? 4.5 : 5.5), fill: within ? '#15803d' : (above ? '#64748b' : '#0f4c5c'), stroke: '#ffffff', 'stroke-width': 2 });
     const labelText = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
     const tip = document.createElementNS(ns, 'title');
     tip.textContent = `${labelText}: ${money(entries[i][1])}${within ? ' (até o valor ideal)' : (above ? ' (acima do valor ideal)' : '')}`;
     c.append(tip);
     if (labelIndices.has(i)) {
       const anchor = i === 0 && entries.length > 1 ? 'start' : (i === entries.length - 1 && entries.length > 1 ? 'end' : 'middle');
-      el('text', { x, y: Math.max(18, y - 12), fill: '#143849', 'text-anchor': anchor, 'font-size': 12, 'font-weight': '700' }, money(entries[i][1]));
+      el('text', { x, y: Math.max(18, y - 12), fill: '#0f172a', 'text-anchor': anchor, 'font-size': 12, 'font-weight': '700' }, money(entries[i][1]));
     }
   });
   const xIndices = entries.length <= 6 ? entries.map((_, i) => i) : [...new Set([0, Math.floor((entries.length - 1) / 2), entries.length - 1])];
   for (const i of xIndices) {
     const label = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
-    el('text', { x: pts[i][0], y: 242, fill: '#6b8293', 'text-anchor': 'middle', 'font-size': 13 }, label);
+    el('text', { x: pts[i][0], y: 242, fill: '#64748b', 'text-anchor': 'middle', 'font-size': 13 }, label);
   }
   container.append(svg);
 }
@@ -879,22 +1069,41 @@ function setHistoryView(view) {
   $('u-panel-table').hidden = !showTable;
   $('u-panel-chart').hidden = !showChart;
   if ($('u-panel-calendar')) $('u-panel-calendar').hidden = !showCal;
-  $('u-sort').hidden = !showTable;
-  $('u-dedupe-wrap').hidden = !showTable;
+  const body = $('u-history-modal')?.querySelector?.('.modal-body');
+  if (body) body.scrollTop = 0;
 }
 
 $('u-tab-table').addEventListener('click', () => setHistoryView('table'));
 $('u-tab-chart').addEventListener('click', () => setHistoryView('chart'));
 $('u-tab-calendar')?.addEventListener('click', () => setHistoryView('calendar'));
-$('u-route-filter')?.addEventListener('change', () => { currentPage = 1; selectedDateFilter = ''; calMonthKey = ''; renderOffers(); });
+const uHistoryViews = ['table', 'chart', 'calendar'];
+for (const [idx, id] of ['u-tab-table', 'u-tab-chart', 'u-tab-calendar'].entries()) {
+  $(id)?.addEventListener('keydown', event => {
+    const focusTab = v => { setHistoryView(v); $(v === 'table' ? 'u-tab-table' : (v === 'chart' ? 'u-tab-chart' : 'u-tab-calendar'))?.focus?.(); };
+    if (event.key === 'ArrowRight') { event.preventDefault(); focusTab(uHistoryViews[(idx + 1) % uHistoryViews.length]); }
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); focusTab(uHistoryViews[(idx + uHistoryViews.length - 1) % uHistoryViews.length]); }
+    else if (event.key === 'Home') { event.preventDefault(); focusTab('table'); }
+    else if (event.key === 'End') { event.preventDefault(); focusTab('calendar'); }
+  });
+}
+function applyUserRouteFilter(val) {
+  if ($('u-route-filter')) $('u-route-filter').value = val;
+  if ($('u-summary-route-filter')) $('u-summary-route-filter').value = val;
+  currentPage = 1;
+  selectedDateFilter = '';
+  calMonthKey = '';
+  renderOffers();
+}
+$('u-route-filter')?.addEventListener('change', e => applyUserRouteFilter(e.target.value));
+$('u-summary-route-filter')?.addEventListener('change', e => applyUserRouteFilter(e.target.value));
 $('u-date-chip')?.addEventListener('click', () => { selectedDateFilter = ''; currentPage = 1; renderOffers(); });
 $('u-chart-by-checked').addEventListener('click', () => { chartMode = 'checked'; $('u-chart-by-checked').setAttribute('aria-pressed', 'true'); $('u-chart-by-departure').setAttribute('aria-pressed', 'false'); renderOffers(); });
 $('u-chart-by-departure').addEventListener('click', () => { chartMode = 'departure'; $('u-chart-by-checked').setAttribute('aria-pressed', 'false'); $('u-chart-by-departure').setAttribute('aria-pressed', 'true'); renderOffers(); });
 $('u-sort').addEventListener('change', () => { currentPage = 1; renderOffers(); });
 $('u-dedupe').addEventListener('change', () => { currentPage = 1; renderOffers(); });
 $('u-page-size').addEventListener('change', () => { currentPage = 1; renderOffers(); });
-$('u-page-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderOffers(); } });
-$('u-page-next').addEventListener('click', () => { currentPage++; renderOffers(); });
+$('u-page-prev').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderOffers(); const b = $('u-history-modal')?.querySelector?.('.modal-body'); if (b) b.scrollTop = 0; } });
+$('u-page-next').addEventListener('click', () => { currentPage++; renderOffers(); const b = $('u-history-modal')?.querySelector?.('.modal-body'); if (b) b.scrollTop = 0; });
 
 function stopPendingPoll() {
   if (pendingPollTimer) {
@@ -904,41 +1113,96 @@ function stopPendingPoll() {
   if (pendingBox) pendingBox.hidden = true;
 }
 
+let lastUserModalTrigger = null;
+function openUserHistoryModal(view = 'table', trigger = null) {
+  lastUserModalTrigger = trigger || $('u-open-full-history');
+  setHistoryView(view);
+  const modal = $('u-history-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  document.body?.classList?.add('modal-open');
+  $('u-close-full-history')?.focus?.();
+}
+function closeUserHistoryModal() {
+  const modal = $('u-history-modal');
+  if (!modal) return;
+  modal.hidden = true;
+  document.body?.classList?.remove('modal-open');
+  (lastUserModalTrigger || $('u-open-full-history'))?.focus?.();
+}
+$('u-open-full-history')?.addEventListener('click', e => openUserHistoryModal('table', e.currentTarget));
+$('u-open-full-chart')?.addEventListener('click', e => openUserHistoryModal('chart', e.currentTarget));
+$('u-open-full-calendar')?.addEventListener('click', e => openUserHistoryModal('calendar', e.currentTarget));
+$('u-summary-sparkline')?.addEventListener('click', e => openUserHistoryModal('chart', e.currentTarget));
+$('u-close-full-history')?.addEventListener('click', closeUserHistoryModal);
+$('u-history-modal-backdrop')?.addEventListener('click', closeUserHistoryModal);
+$('u-summary-refresh')?.addEventListener('click', () => $('u-refresh')?.click());
+document.addEventListener('keydown', event => {
+  const modal = $('u-history-modal');
+  if (!modal || modal.hidden) return;
+  if (event.key === 'Escape') { closeUserHistoryModal(); return; }
+  if (event.key === 'Tab') {
+    const focusables = [...modal.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex]:not([tabindex="-1"])')]
+      .filter(el => el.offsetParent !== null && !el.closest('[hidden]'));
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+});
+
 function syncModeUi() {
   const linked = Boolean(session?.chatId);
+  const showWelcome = !linked && !guestEnteredSetup;
+  if (guestWelcome) guestWelcome.hidden = !showWelcome;
+  if (userAppShell) userAppShell.hidden = showWelcome;
   if (guestLanding) guestLanding.hidden = linked;
+  if (guestAside) guestAside.hidden = linked;
   if (loggedHero) loggedHero.hidden = !linked;
-  if (formEyebrow) formEyebrow.textContent = linked ? 'SUA VIAGEM' : 'COMECE AGORA';
   if (tgBanner) tgBanner.hidden = !linked;
   if (existingBar) existingBar.hidden = linked || !knownBotUsername;
   const tgStartUrl = knownBotUsername ? `https://t.me/${encodeURIComponent(knownBotUsername)}?start=radar` : '';
   if (botLink && tgStartUrl) botLink.href = tgStartUrl;
-  if (landingExistingLink) {
-    landingExistingLink.hidden = linked || !tgStartUrl;
-    if (tgStartUrl) landingExistingLink.href = tgStartUrl;
+  for (const el of [landingExistingLink, asideExistingLink, welcomeExistingLink]) {
+    if (!el) continue;
+    el.hidden = linked || !tgStartUrl;
+    if (tgStartUrl) el.href = tgStartUrl;
   }
   if (addRouteBtn) addRouteBtn.hidden = !linked;
   if (quickSearchBtn) quickSearchBtn.hidden = !linked;
   if (testTgBtn) testTgBtn.hidden = !linked;
   if (linkedOffers) linkedOffers.hidden = !linked;
   if (saveBtn) saveBtn.textContent = linked ? 'Salvar e buscar ofertas' : 'Ativar alertas no Telegram';
+  if (demoPreview) {
+    for (const b of [saveBtn, quickSearchBtn, testTgBtn, addRouteBtn, removeRouteBtn, logoutBtn]) if (b) b.disabled = true;
+  }
   if (!linked) {
+    closeUserHistoryModal();
     routesBar.hidden = true;
     routeMeta.hidden = true;
     scheduleHint.textContent = '';
   }
 }
 
-landingStartBtn?.addEventListener('click', () => {
-  $('user-workspace')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-  setTimeout(() => $('origin-search')?.focus?.({ preventScroll: true }), 350);
+function enterGuestSetup() {
+  guestEnteredSetup = true;
+  syncModeUi();
+  window.scrollTo?.({ top: 0, behavior: 'smooth' });
+  setTimeout(() => $('origin-search')?.focus?.({ preventScroll: true }), 180);
+}
+welcomeStartBtn?.addEventListener('click', enterGuestSetup);
+backToWelcomeBtn?.addEventListener('click', () => {
+  guestEnteredSetup = false;
+  syncModeUi();
+  window.scrollTo?.({ top: 0, behavior: 'smooth' });
 });
 
-async function showGuestForm(botUsername = '', message = '') {
+async function showGuestForm(botUsername = '', message = '', { enterSetup = false } = {}) {
   stopPendingPoll();
   stopSearchPoll();
   if (botUsername) knownBotUsername = botUsername;
   session = null;
+  if (enterSetup) guestEnteredSetup = true;
   offersData = [];
   selectedDateFilter = '';
   calMonthKey = '';
@@ -949,12 +1213,14 @@ async function showGuestForm(botUsername = '', message = '') {
   syncModeUi();
   await loadRouteIntoForm(routesDraft[0]);
   $('user-subtitle').textContent = 'Monte seu roteiro abaixo e ative os alertas gratuitos no Telegram em 1 toque.';
-  notice.textContent = message || 'Escolha origem, destino e datas acima e clique em "Ativar alertas no Telegram".';
+  setFeedback(message || 'Escolha origem, destino e datas acima e clique em "Ativar alertas no Telegram".', 'info');
 }
 
 async function loadUserState(fillForm = true) {
   const btn = $('u-refresh');
+  const sumBtn = $('u-summary-refresh');
   btn.disabled = true;
+  if (sumBtn) { sumBtn.disabled = true; sumBtn.textContent = 'Atualizando…'; }
   $('u-refresh-status').textContent = 'Atualizando…';
   try {
     const res = await fetch('/api/user/state', { cache: 'no-store' });
@@ -980,11 +1246,11 @@ async function loadUserState(fillForm = true) {
       searchPollTimer = null;
       if (prevRunning) {
         if (searchStatus.lastResult === 'error') {
-          notice.textContent = '⚠️ Não foi possível consultar os preços agora (instabilidade temporária do Google Voos). Tente novamente em 1 minuto.';
+          setFeedback('Não foi possível consultar os preços agora (instabilidade temporária do Google Voos). Tente novamente em 1 minuto.', 'error');
         } else if (!offersData.length) {
-          notice.textContent = 'Busca concluída, mas o Google Voos não retornou voos disponíveis para essas datas/aeroportos agora. Tente outras datas ou um grupo (ex.: SAO).';
+          setFeedback('Busca concluída, mas o Google Voos não retornou voos disponíveis para essas datas/aeroportos agora. Tente outras datas ou um grupo (ex.: SAO).', 'warn');
         } else {
-          notice.textContent = '✓ Busca concluída! Confira as ofertas atualizadas abaixo e no seu Telegram.';
+          setFeedback('Busca concluída. Confira as ofertas atualizadas no resumo ao lado e no seu Telegram.', 'success');
         }
       }
     }
@@ -1013,10 +1279,15 @@ async function loadUserState(fillForm = true) {
       }
       if (activeRouteIndex >= routesDraft.length) activeRouteIndex = 0;
       savedDatesByIndex = routesDraft.map(r => ({ startDate: r.startDate ?? '', endDate: r.endDate ?? '' }));
+      syncModeUi();
       await loadRouteIntoForm(routesDraft[activeRouteIndex]);
-      notice.textContent = existing.length
-        ? 'Suas viagens estão carregadas. Ao alterar datas ou aeroportos, clique em "Salvar e buscar ofertas".'
-        : 'Escolha origem, destino e datas abaixo e clique em "Salvar e buscar ofertas" para começar a receber alertas.';
+      setDirty(false);
+      setFeedback(
+        existing.length
+          ? 'Viagens carregadas. Ao alterar datas ou aeroportos, salve para atualizar as ofertas.'
+          : 'Escolha origem, destino e datas acima e salve para começar a receber alertas.',
+        'info'
+      );
     }
 
     const activeCount = routesDraft.filter(r => r.enabled !== false && (r.origins?.length || r.origin) && r.destinations?.length).length;
@@ -1036,18 +1307,20 @@ async function loadUserState(fillForm = true) {
     renderOffers();
     $('u-refresh-status').textContent = `✓ Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`;
   } catch (err) {
-    notice.textContent = err.message;
+    setFeedback(err.message, 'error');
     $('u-refresh-status').textContent = 'Falha ao atualizar.';
   } finally {
     btn.disabled = false;
+    if (sumBtn) { sumBtn.disabled = false; sumBtn.textContent = 'Atualizar'; }
   }
 }
 
 $('u-refresh').addEventListener('click', () => {
+  if (demoPreview) { renderOffers(); $('u-refresh-status').textContent = `✓ Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`; return; }
   const saved = savedDatesByIndex[activeRouteIndex];
   const editedDates = saved && (field('startDate').value !== saved.startDate || field('endDate').value !== saved.endDate);
   if (editedDates) {
-    notice.textContent = 'Você alterou as datas acima — clique em "Salvar e buscar ofertas" para salvar e consultar os voos das novas datas.';
+    setFeedback('Você alterou as datas acima — clique em "Salvar e buscar ofertas" para salvar e consultar os voos das novas datas.', 'warn');
   }
   loadUserState(false);
 });
@@ -1056,12 +1329,12 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   if (!field('startDate').value) {
     datePicker.open('start');
-    notice.textContent = `Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de salvar.`;
+    setFeedback(`Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de continuar.`, 'error');
     return;
   }
   if (!field('endDate').value) {
     datePicker.open('end');
-    notice.textContent = `Escolha ${(endDateLabel?.textContent || 'a data final').toLowerCase()} antes de salvar.`;
+    setFeedback(`Escolha ${(endDateLabel?.textContent || 'a data final').toLowerCase()} antes de continuar.`, 'error');
     return;
   }
   datePicker.close();
@@ -1093,7 +1366,7 @@ form.addEventListener('submit', async event => {
       stopPendingPoll();
       pendingBox.hidden = false;
       pendingBox.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-      notice.textContent = 'Toque em "Abrir Telegram e ativar viagem" acima, clique em Iniciar e confirme no botão do bot — sua viagem será salva automaticamente!';
+      setFeedback('Toque em "Abrir Telegram e ativar" acima, clique em Iniciar e confirme no botão do bot — sua viagem será salva automaticamente.', 'info');
       pendingPollTimer = setInterval(async () => {
         try {
           const stRes = await fetch(`/api/user/pending-status?code=${encodeURIComponent(created.code)}&secret=${encodeURIComponent(created.claimSecret)}`, { cache: 'no-store' });
@@ -1102,7 +1375,7 @@ form.addEventListener('submit', async event => {
           if (st.status === 'confirmed' || st.status === 'claimed') {
             stopPendingPoll();
             await loadUserState(true);
-            notice.textContent = '✓ Viagem ativada e Telegram vinculado automaticamente! Você já pode clicar em "⚡ Buscar primeiras ofertas" ou aguardar o próximo ciclo.';
+            setFeedback('Viagem ativada e Telegram vinculado automaticamente. Você já pode clicar em "Buscar agora" ou aguardar o próximo ciclo.', 'success');
           }
         } catch {}
       }, 2000);
@@ -1125,14 +1398,14 @@ form.addEventListener('submit', async event => {
     }
     await loadUserState(true);
     if (result.searchStarted && searchStatus.running) {
-      notice.textContent = '✓ Viagem salva! ⏳ Buscando ofertas para as novas datas… isso leva alguns segundos.';
+      setFeedback('Viagem salva. Buscando ofertas para as novas datas… isso leva alguns segundos.', 'loading');
     } else if (result.searchChanged && result.searchMessage) {
-      notice.textContent = `✓ Viagem salva! ${result.searchMessage}`;
+      setFeedback(`Viagem salva. ${result.searchMessage}`, 'success');
     } else if (!result.searchStarted) {
-      notice.textContent = '✓ Alterações salvas! O radar continuará acompanhando seus alertas no Telegram.';
+      setFeedback('Alterações salvas. O radar continuará acompanhando seus alertas no Telegram.', 'success');
     }
   } catch (err) {
-    notice.textContent = err.message;
+    setFeedback(err.message, 'error');
   } finally {
     setBusy(false);
   }
@@ -1140,12 +1413,12 @@ form.addEventListener('submit', async event => {
 
 pendingCancelBtn?.addEventListener('click', () => {
   stopPendingPoll();
-  notice.textContent = 'Você pode ajustar sua viagem e clicar novamente em "Ativar alertas no Telegram".';
+  setFeedback('Você pode ajustar sua viagem e clicar novamente em "Ativar alertas no Telegram".', 'info');
 });
 
 quickSearchBtn?.addEventListener('click', async () => {
   setBusy(true);
-  notice.textContent = 'Iniciando busca rápida das suas viagens salvas…';
+  setFeedback('Iniciando busca rápida das suas viagens salvas…', 'loading');
   try {
     const res = await fetch('/api/user/search', {
       method: 'POST',
@@ -1155,10 +1428,10 @@ quickSearchBtn?.addEventListener('click', async () => {
     const result = await res.json();
     if (!res.ok) throw Error(result.error || 'Não foi possível iniciar a busca rápida.');
     searchStatus = { running: true, nextAvailableAt: result.nextAvailableAt ?? null };
-    notice.textContent = '⏳ Buscando primeiras ofertas para sua viagem… isso leva alguns segundos.';
+    setFeedback('Buscando ofertas para sua viagem… isso leva alguns segundos.', 'loading');
     if (!searchPollTimer) searchPollTimer = setInterval(() => loadUserState(false), 3000);
   } catch (err) {
-    notice.textContent = err.message;
+    setFeedback(err.message, 'error');
   } finally {
     setBusy(false);
     syncQuickSearchButton();
@@ -1167,7 +1440,7 @@ quickSearchBtn?.addEventListener('click', async () => {
 
 testTgBtn.addEventListener('click', async () => {
   setBusy(true);
-  notice.textContent = 'Enviando mensagem de teste para o seu Telegram…';
+  setFeedback('Enviando mensagem de teste para o seu Telegram…', 'loading');
   try {
     const res = await fetch('/api/user/telegram/test', {
       method: 'POST',
@@ -1176,9 +1449,9 @@ testTgBtn.addEventListener('click', async () => {
     });
     const result = await res.json();
     if (!res.ok) throw Error(result.error || 'Não foi possível enviar o teste.');
-    notice.textContent = '✓ Mensagem de teste enviada! Confira a conversa com o bot no seu Telegram.';
+    setFeedback('Mensagem de teste enviada. Confira a conversa com o bot no seu Telegram.', 'success');
   } catch (err) {
-    notice.textContent = err.message;
+    setFeedback(err.message, 'error');
   } finally {
     setBusy(false);
   }
@@ -1189,7 +1462,8 @@ logoutBtn.addEventListener('click', async () => {
     await fetch('/api/telegram/logout', { method: 'POST' });
   } catch {}
   routesDraft = [blankRoute()];
-  await showGuestForm(knownBotUsername, 'Sessão encerrada neste navegador. Monte uma nova viagem ou clique em "Entrar pelo Telegram" no topo.');
+  guestEnteredSetup = false;
+  await showGuestForm(knownBotUsername, 'Sessão encerrada neste navegador. Monte uma nova viagem abaixo ou clique em "Já tenho viagens · Entrar" no topo.');
 });
 
 async function shareTextOrCopy(title, text, buttonEl, copiedLabel = '✓ Copiado!') {
@@ -1287,7 +1561,7 @@ shareRouteBtn?.addEventListener('click', async () => {
   const origs = cur?.originSelection?.length ? cur.originSelection : (cur?.origins ?? []);
   const dests = cur?.destinationSelection?.length ? cur.destinationSelection : (cur?.destinations ?? []);
   if (!origs.length && !dests.length) {
-    notice.textContent = 'Selecione origem e destino acima antes de gerar o link compartilhável da rota.';
+    setFeedback('Selecione origem e destino acima antes de gerar o link compartilhável da rota.', 'warn');
     return;
   }
   const q = new URLSearchParams();
@@ -1303,7 +1577,7 @@ shareRouteBtn?.addEventListener('click', async () => {
   const arrow = cur.tripType === 'round_trip' ? '⇄' : '→';
   const label = `${origs.join(', ') || '---'} ${arrow} ${dests.join(', ') || '---'}`;
   const ok = await shareTextOrCopy(`Radar de Passagens · ${label}`, `Monitore ${label} grátis no Radar de Passagens:\n${shareUrl}`, shareRouteBtn, '✓ Link copiado!');
-  if (ok) notice.textContent = `✓ Link da rota ${label} copiado! Quem abrir já encontra o trecho pré-preenchido.`;
+  if (ok) setFeedback(`Link da rota ${label} copiado. Quem abrir já encontra o trecho pré-preenchido.`, 'success');
 });
 
 async function bootstrap() {
@@ -1319,15 +1593,44 @@ async function bootstrap() {
     try { history.replaceState(null, '', location.pathname); } catch {}
   }
   if (!res.ok) {
+    if (res.status === 403 && !params.has('guest')) {
+      try {
+        const dRes = await fetch('/api/dashboard', { cache: 'no-store' });
+        const d = await dRes.json();
+        if (dRes.ok && d.mode === 'demo') {
+          demoPreview = true;
+          session = { chatId: 'demo', name: 'Visitante Demo' };
+          offersData = Array.isArray(d.records) ? d.records : [];
+          routesDraft = (d.config?.routes ?? []).map((r, index) => ({
+            ...r,
+            origins: [...(r.origins ?? (r.origin ? [r.origin] : []))],
+            destinations: [...(r.destinations ?? [])],
+            airlines: [...(r.airlines ?? [])],
+            customName: isAutoName(r.name, r, index) ? '' : r.name.trim()
+          }));
+          if (!routesDraft.length) routesDraft = [blankRoute()];
+          activeRouteIndex = 0;
+          syncModeUi();
+          tgText.textContent = 'Modo demonstração — visualização do painel de usuário vinculado ao Telegram.';
+          $('user-subtitle').textContent = `Você está acompanhando ${routesDraft.length} ${routesDraft.length === 1 ? 'viagem ativa' : 'viagens ativas'} com alertas automáticos no Telegram (dados fictícios).`;
+          await loadRouteIntoForm(routesDraft[0]);
+          syncUserRouteFilter();
+          renderOffers();
+          setFeedback('Modo demonstração ativo: explore o card lateral, o painel completo, o gráfico e o calendário. Para ver a tela inicial de visitante, abra /user?guest=1.', 'info');
+          scheduleHint.textContent = 'Nenhuma consulta real ou envio ao Telegram é feito neste modo.';
+          $('u-refresh-status').textContent = 'Modo demonstração';
+          return;
+        }
+      } catch {}
+    }
     if (prefill) routesDraft = [prefill];
-    await showGuestForm(knownBotUsername, data.error || 'Link do Telegram inválido. Monte sua viagem abaixo para gerar um novo link.');
+    await showGuestForm(knownBotUsername, data.error || 'Link do Telegram inválido. Monte sua viagem abaixo para gerar um novo link.', { enterSetup: Boolean(prefill || tgToken) });
     return;
   }
   if (!data.ok || !data.chatId) {
     if (prefill) {
       routesDraft = [prefill];
-      await showGuestForm(knownBotUsername, '✈️ Rota pré-preenchida pronta! Confira as datas e clique em "Ativar alertas no Telegram".');
-      setTimeout(() => $('user-workspace')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 150);
+      await showGuestForm(knownBotUsername, 'Rota pré-preenchida pronta. Confira as datas e clique em "Ativar alertas no Telegram".', { enterSetup: true });
       return;
     }
     await showGuestForm(knownBotUsername);
@@ -1340,9 +1643,9 @@ async function bootstrap() {
       routesDraft.push(prefill);
       activeRouteIndex = routesDraft.length - 1;
       await loadRouteIntoForm(prefill);
-      notice.textContent = '✈️ Nova rota pré-preenchida adicionada! Confira as datas e clique em "Salvar e buscar ofertas".';
+      setFeedback('Nova rota pré-preenchida adicionada. Confira as datas e clique em "Salvar e buscar ofertas".', 'info');
     } else {
-      notice.textContent = `Você já está no limite de ${maxRoutes} viagens. Remova uma viagem para adicionar a rota do link.`;
+      setFeedback(`Você já está no limite de ${maxRoutes} viagens. Remova uma viagem para adicionar a rota do link.`, 'warn');
     }
   }
 }

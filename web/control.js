@@ -1,8 +1,20 @@
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker } from './date-range-picker.js';
 const controlForm = document.getElementById('search-config');
+const controlFeedback = document.getElementById('control-feedback');
 const controlNotice = document.getElementById('control-notice');
 const saveButton = document.getElementById('save-config');
+const discardButton = document.getElementById('discard-config');
+let adminDirty = false;
+function setControlFeedback(text, state = 'info') {
+  if (controlNotice) controlNotice.textContent = text;
+  if (controlFeedback) controlFeedback.dataset.state = state;
+}
+function setAdminDirty(next) {
+  adminDirty = Boolean(next) && !demoDisabled && !controlsLocked;
+  if (discardButton) discardButton.hidden = !adminDirty;
+  if (adminDirty) setControlFeedback('Há alterações não salvas. Salve antes de buscar ou clique em "Descartar".', 'warn');
+}
 const searchButton = document.getElementById('run-search');
 const startMonitorButton = document.getElementById('start-monitor');
 const stopMonitorButton = document.getElementById('stop-monitor');
@@ -15,6 +27,10 @@ const restoreBackupButton = document.getElementById('restore-backup-btn');
 const restoreBackupFile = document.getElementById('restore-backup-file');
 const adminUsersList = document.getElementById('admin-users-list');
 const adminWeekdaysBox = document.getElementById('admin-weekdays');
+const adminAirlinesBox = document.getElementById('admin-airlines');
+const adminFiltersCountBadge = document.getElementById('admin-filters-count');
+const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
+let extraAdminAirlines = [];
 const routesBar = document.getElementById('routes-bar');
 const routeMeta = document.getElementById('route-meta');
 const routeTabs = document.getElementById('route-tabs');
@@ -25,6 +41,10 @@ const telegramBannerText = document.getElementById('telegram-link-text');
 const telegramClearButton = document.getElementById('telegram-link-clear');
 const telegramChatWrap = document.getElementById('telegram-chat-wrap');
 const telegramChatHint = document.getElementById('telegram-chat-hint');
+const adminSplit = document.getElementById('admin-split');
+const summaryCardEl = document.getElementById('summary-card');
+const historyModalEl = document.getElementById('history-modal');
+const closeHistoryBtn = document.getElementById('close-full-history');
 let localToken, lastConfig, polling, lastMonitorState, observedRunningJob = false, linkedTelegram = null;
 let routesDraft = [], activeRouteIndex = 0, controlsLocked = false, demoDisabled = false, appliedLinkedOnce = false;
 function syncLinkedTelegramUi() {
@@ -48,7 +68,7 @@ async function resolveLinkedTelegram() {
         linkedTelegram = { chatId: result.chatId, name: result.name || '' };
         try { sessionStorage.setItem('radar_tg_session', JSON.stringify(linkedTelegram)); } catch {}
       } else {
-        controlNotice.textContent = result.error || 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.';
+        setControlFeedback(result.error || 'Link do Telegram inválido. Envie /start ao bot para receber um novo link.', 'error');
       }
     } catch {}
     try { history.replaceState(null, '', location.pathname); } catch {}
@@ -64,7 +84,7 @@ telegramClearButton?.addEventListener('click', () => {
   linkedTelegram = null;
   try { sessionStorage.removeItem('radar_tg_session'); } catch {}
   syncLinkedTelegramUi();
-  controlNotice.textContent = 'Vínculo automático removido desta sessão. Você pode informar outro Chat ID manualmente se quiser.';
+  setControlFeedback('Vínculo automático removido desta sessão. Você pode informar outro Chat ID manualmente se quiser.', 'info');
 });
 const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)throw Error('Não foi possível carregar os aeroportos. Recarregue o painel.');return response.json();}).then(catalog=>airportPicker(catalog,controlForm,{
   onChange: ({ origins, originSelection, destinations, destinationSelection }) => {
@@ -76,9 +96,10 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
     current.destinations = destinations;
     current.destinationSelection = destinationSelection;
     renderRouteTabs();
+    setAdminDirty(true);
   }
 }));
-pickerReady.catch(() => { controlNotice.textContent='Falha ao carregar o catálogo de aeroportos. Recarregue a página.'; disableAll(); });
+pickerReady.catch(() => { setControlFeedback('Falha ao carregar o catálogo de aeroportos. Recarregue a página.', 'error'); disableAll(); });
 const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','maxDurationHours','departureTimeStart','departureTimeEnd','telegramChatId'];
 const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
@@ -99,9 +120,46 @@ function fillAdminWeekdays(list = []) {
     pill.classList.toggle('is-checked', checked);
   });
 }
+function syncAdminFiltersBadge() {
+  if (!adminFiltersCountBadge) return;
+  let count = 0;
+  if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
+  if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
+  if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
+  if (readAdminAirlines().length) count++;
+  if (readAdminWeekdays().length) count++;
+  if (field('dailyDigestEnabled')?.checked) count++;
+  if (field('telegramChatId')?.value?.trim()) count++;
+  adminFiltersCountBadge.hidden = count === 0;
+  adminFiltersCountBadge.textContent = count === 1 ? '1 ativo' : `${count} ativos`;
+}
+function readAdminAirlines() {
+  if (!adminAirlinesBox) return [...extraAdminAirlines];
+  const checked = [...adminAirlinesBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+  return [...checked, ...extraAdminAirlines];
+}
+function fillAdminAirlines(list = []) {
+  const raw = Array.isArray(list) ? list.map(a => String(a).trim()).filter(Boolean) : [];
+  const lowerSet = new Set(raw.map(a => a.toLowerCase()));
+  const presetLower = new Set(PRESET_AIRLINES.map(a => a.toLowerCase()));
+  extraAdminAirlines = raw.filter(a => !presetLower.has(a.toLowerCase()));
+  if (!adminAirlinesBox) return;
+  adminAirlinesBox.querySelectorAll('.weekday-pill').forEach(pill => {
+    const cb = pill.querySelector('input');
+    const checked = lowerSet.has(cb.value.toLowerCase());
+    cb.checked = checked;
+    pill.classList.toggle('is-checked', checked);
+  });
+}
+adminAirlinesBox?.addEventListener('change', event => {
+  const pill = event.target?.closest?.('.weekday-pill');
+  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+  syncAdminFiltersBadge();
+});
 adminWeekdaysBox?.addEventListener('change', event => {
   const pill = event.target?.closest?.('.weekday-pill');
   if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
+  syncAdminFiltersBadge();
 });
 function syncAdminDigestUi() {
   const on = Boolean(field('dailyDigestEnabled')?.checked);
@@ -110,8 +168,12 @@ function syncAdminDigestUi() {
     timeInput.hidden = !on;
     if (on && !timeInput.value) timeInput.value = '19:00';
   }
+  syncAdminFiltersBadge();
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncAdminDigestUi);
+for (const name of ['maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd', 'telegramChatId']) {
+  field(name)?.addEventListener('change', syncAdminFiltersBadge);
+}
 const datePicker = dateRangePicker({
   container: document.getElementById('trip-dates-wrap'),
   startInput: field('startDate'),
@@ -128,6 +190,7 @@ const datePicker = dateRangePicker({
       routesDraft[activeRouteIndex].startDate = startDate;
       routesDraft[activeRouteIndex].endDate = endDate;
       updateCostEstimate();
+      setAdminDirty(true);
     }
   }
 });
@@ -287,6 +350,7 @@ async function loadRouteIntoForm(route) {
   field('routeName').value = route.customName ?? '';
   field('routeEnabled').checked = route.enabled !== false;
   for (const name of routeFields) if (field(name)) field(name).value = route[name] ?? '';
+  fillAdminAirlines(route.airlines ?? []);
   fillAdminWeekdays(route.departureWeekdays ?? []);
   if (field('dailyDigestEnabled')) field('dailyDigestEnabled').checked = Boolean(route.dailyDigestEnabled);
   if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
@@ -295,6 +359,7 @@ async function loadRouteIntoForm(route) {
   syncTripType();
   field('adults').value = route.adults ?? 1;
   datePicker.sync();
+  syncAdminFiltersBadge();
   renderRouteTabs();
 }
 async function captureActiveRoute(strict = true) {
@@ -333,7 +398,7 @@ async function captureActiveRoute(strict = true) {
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
     departureTimeStart: field('departureTimeStart').value || null,
     departureTimeEnd: field('departureTimeEnd').value || null,
-    airlines: Array.isArray(current.airlines) ? [...current.airlines] : [],
+    airlines: readAdminAirlines(),
     telegramChatId: field('telegramChatId')?.value?.trim() || null
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
@@ -381,12 +446,12 @@ function syncControls(result) {
   const monitorStateChanged = prevMonitorState !== monitor.state;
   if (monitorManaged) {
     if (monitorStateChanged || !polling) {
-      controlNotice.textContent = monitor.state === 'stopping' ? 'Encerrando monitor contínuo…' : 'Monitor contínuo em execução pelo painel. Pare o monitor antes de editar a configuração.';
+      setControlFeedback(monitor.state === 'stopping' ? 'Encerrando monitor contínuo…' : 'Monitor contínuo em execução pelo painel. Pare o monitor antes de editar a configuração.', monitor.state === 'stopping' ? 'loading' : 'info');
     }
     watch();
   } else if (monitor.external) {
     if (monitorStateChanged || !polling) {
-      controlNotice.textContent = `Monitor ativo fora do painel (PID ${monitor.pid}). Encerre-o no terminal com Ctrl+C para editar ou iniciar pelo painel.`;
+      setControlFeedback(`Monitor ativo fora do painel (PID ${monitor.pid}). Encerre-o no terminal com Ctrl+C para editar ou iniciar pelo painel.`, 'warn');
     }
     watch();
   } else if (!jobRunning && polling && !observedRunningJob) {
@@ -395,9 +460,12 @@ function syncControls(result) {
 }
 function showJob(job) {
   if (!job) return;
-  if (job.state === 'running') controlNotice.textContent = 'Busca em andamento. Pode levar alguns minutos; não feche o terminal do painel.';
+  if (job.state === 'running') setControlFeedback('Busca em andamento. Pode levar alguns minutos; não feche o terminal do painel.', 'loading');
   else {
-    controlNotice.textContent = job.state === 'success' ? 'Busca concluída. O histórico foi atualizado; alertas elegíveis foram processados pelo bot.' : 'A busca terminou com falha. Confira o resultado do ciclo no painel e as credenciais com npm run doctor.';
+    setControlFeedback(
+      job.state === 'success' ? 'Busca concluída. O histórico foi atualizado; alertas elegíveis foram processados pelo bot.' : 'A busca terminou com falha. Confira o resultado do ciclo no painel e as credenciais com npm run doctor.',
+      job.state === 'success' ? 'success' : 'error'
+    );
     document.getElementById('refresh').click();
     clearInterval(polling); polling = null;
   }
@@ -412,12 +480,21 @@ async function getControl(fill = false) {
     if (result.readOnly) {
       const configWorkspace = document.getElementById('config-workspace');
       if (configWorkspace) configWorkspace.hidden = true;
+      if (adminSplit) adminSplit.hidden = true;
+      if (summaryCardEl) summaryCardEl.hidden = true;
+      if (historyModalEl) {
+        historyModalEl.hidden = false;
+        historyModalEl.classList?.add('is-inline');
+        historyModalEl.removeAttribute('role');
+        historyModalEl.removeAttribute('aria-modal');
+      }
+      if (closeHistoryBtn) closeHistoryBtn.hidden = true;
       const headerTag = document.getElementById('header-tag');
       if (headerTag) headerTag.textContent = 'PAINEL PÚBLICO';
       if (startMonitorButton) startMonitorButton.hidden = true;
       if (stopMonitorButton) stopMonitorButton.hidden = true;
     } else {
-      controlNotice.textContent = 'Modo demonstração: edição, controle do monitor e buscas reais desativados.';
+      setControlFeedback('Modo demonstração: edição, controle do monitor e buscas reais desativados.', 'info');
       if (stopMonitorButton) stopMonitorButton.hidden = true;
     }
     return;
@@ -477,7 +554,7 @@ async function getControl(fill = false) {
             maxStops: null,
             departureTimeStart: null,
             departureTimeEnd: null,
-            airlines: Array.isArray(current.airlines) ? [...current.airlines] : [],
+            airlines: [],
             telegramChatId: linkedTelegram.chatId
           });
           activeRouteIndex = routesDraft.length - 1;
@@ -494,12 +571,16 @@ async function getControl(fill = false) {
     }
     syncQuietHours();
     await loadRouteIntoForm(routesDraft[activeRouteIndex]);
+    setAdminDirty(false);
     const hasConfigured = routesDraft.some(r => (r.origins?.length || r.origin) && r.destinations?.length);
-    controlNotice.textContent = linkedTelegram?.chatId
-      ? `Telegram de ${linkedTelegram.name || linkedTelegram.chatId} vinculado! Escolha origem, destino e datas e clique em Salvar configuração.`
-      : hasConfigured
-        ? 'Configuração carregada. Edite os campos e salve antes de buscar ou iniciar o monitor.'
-        : 'Nenhuma viagem configurada ainda. Escolha origem, destinos e datas e clique em Salvar configuração.';
+    setControlFeedback(
+      linkedTelegram?.chatId
+        ? `Telegram de ${linkedTelegram.name || linkedTelegram.chatId} vinculado. Escolha origem, destino e datas e salve.`
+        : hasConfigured
+          ? 'Configuração carregada.'
+          : 'Nenhuma viagem configurada ainda. Escolha origem, destinos e datas e salve.',
+      'info'
+    );
   } else {
     updateCostEstimate();
   }
@@ -508,7 +589,7 @@ async function getControl(fill = false) {
   else if (observedRunningJob && !result.monitor?.active) { observedRunningJob = false; showJob(result.job); }
 }
 function watch() {
-  if (!polling) polling = setInterval(() => getControl().catch(() => { controlNotice.textContent = 'Conexão com o painel interrompida. Recarregue a página para conferir o estado antes de tentar outra ação.'; clearInterval(polling); polling = null; }), 2000);
+  if (!polling) polling = setInterval(() => getControl().catch(() => { setControlFeedback('Conexão com o painel interrompida. Recarregue a página para conferir o estado antes de tentar outra ação.', 'error'); clearInterval(polling); polling = null; }), 2000);
 }
 async function mutate(path, body) {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Token': localToken }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
@@ -517,6 +598,19 @@ async function mutate(path, body) {
   if (!response.ok) throw Error(result.error ?? `Falha na operação (HTTP ${response.status}).`);
   return result;
 }
+controlForm?.addEventListener('input', event => {
+  if (event.target?.id === 'origin-search' || event.target?.id === 'destination-search') return;
+  setAdminDirty(true);
+});
+controlForm?.addEventListener('change', event => {
+  if (event.target?.id === 'origin-search' || event.target?.id === 'destination-search') return;
+  setAdminDirty(true);
+});
+discardButton?.addEventListener('click', async () => {
+  setAdminDirty(false);
+  await getControl(true);
+  setControlFeedback('Alterações descartadas.', 'info');
+});
 addRouteButton?.addEventListener('click', async () => {
   if (routesDraft.length >= 10) return;
   await captureActiveRoute(false);
@@ -544,14 +638,15 @@ addRouteButton?.addEventListener('click', async () => {
     dailyDigestTime: '19:00',
     departureTimeStart: null,
     departureTimeEnd: null,
-    airlines: Array.isArray(current.airlines) ? [...current.airlines] : [],
+    airlines: [],
     telegramChatId: linkedTelegram?.chatId ?? null
   };
   routesDraft.push(route);
   activeRouteIndex = routesDraft.length - 1;
   await loadRouteIntoForm(route);
   document.getElementById('origin-search')?.focus();
-  controlNotice.textContent = 'Nova viagem adicionada. Escolha origem, destino e datas e clique em Salvar configuração.';
+  setAdminDirty(true);
+  setControlFeedback('Nova viagem adicionada. Escolha origem, destino e datas e clique em "Salvar configuração".', 'warn');
 });
 removeRouteButton?.addEventListener('click', async () => {
   if (routesDraft.length <= 1) return;
@@ -561,7 +656,8 @@ removeRouteButton?.addEventListener('click', async () => {
   routesDraft.splice(activeRouteIndex, 1);
   if (activeRouteIndex >= routesDraft.length) activeRouteIndex = routesDraft.length - 1;
   await loadRouteIntoForm(routesDraft[activeRouteIndex]);
-  controlNotice.textContent = 'Viagem removida do rascunho. Clique em Salvar configuração para confirmar.';
+  setAdminDirty(true);
+  setControlFeedback('Viagem removida do rascunho. Clique em "Salvar configuração" ou em "Descartar".', 'warn');
 });
 field('routeName')?.addEventListener('input', () => {
   if (!routesDraft[activeRouteIndex]) return;
@@ -580,12 +676,12 @@ controlForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!field('startDate').value) {
     datePicker.open('start');
-    controlNotice.textContent = `Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de salvar.`;
+    setControlFeedback(`Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de salvar.`, 'error');
     return;
   }
   if (!field('endDate').value) {
     datePicker.open('end');
-    controlNotice.textContent = `Escolha ${(endDateLabel?.textContent || 'a data final').toLowerCase()} antes de salvar.`;
+    setControlFeedback(`Escolha ${(endDateLabel?.textContent || 'a data final').toLowerCase()} antes de salvar.`, 'error');
     return;
   }
   datePicker.close();
@@ -610,61 +706,67 @@ controlForm.addEventListener('submit', async event => {
     };
     await mutate('/api/config', config);
     await getControl(true); document.getElementById('refresh').click();
-    controlNotice.textContent = routes.length > 1
-      ? 'Configuração salva. A busca manual e o monitor acompanharão todas as viagens ativas.'
-      : 'Configuração salva. A busca manual e o monitor usarão estes valores.';
+    setControlFeedback(
+      routes.length > 1
+        ? 'Configuração salva. A busca manual e o monitor acompanharão todas as viagens ativas.'
+        : 'Configuração salva. A busca manual e o monitor usarão estes valores.',
+      'success'
+    );
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 searchButton.addEventListener('click', async () => {
   if (!confirm('Executar um ciclo com a configuração SALVA? Isso usa a cota da API e pode enviar alertas no Telegram.')) return;
   disableAll();
-  try { await mutate('/api/search', {}); observedRunningJob = true; controlNotice.textContent = 'Busca iniciada. Aguardando o resultado…'; watch(); }
-  catch (error) { controlNotice.textContent = error.message; await getControl().catch(() => {}); }
+  try { await mutate('/api/search', {}); observedRunningJob = true; setControlFeedback('Busca iniciada. Aguardando o resultado…', 'loading'); watch(); }
+  catch (error) { setControlFeedback(error.message, 'error'); await getControl().catch(() => {}); }
 });
 startMonitorButton?.addEventListener('click', async () => {
   if (!confirm('Iniciar o monitor contínuo com a configuração SALVA? Ele executará ciclos periódicos, consumirá cota da API e poderá enviar alertas no Telegram.')) return;
   disableAll();
   try {
     await mutate('/api/monitor/start', {});
-    controlNotice.textContent = 'Monitor contínuo iniciado pelo painel. Mantenha o terminal do painel aberto.';
+    setControlFeedback('Monitor contínuo iniciado pelo painel. Mantenha o terminal do painel aberto.', 'success');
     await getControl();
     document.getElementById('refresh').click();
     watch();
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 stopMonitorButton?.addEventListener('click', async () => {
   disableAll();
-  controlNotice.textContent = 'Solicitando parada limpa do monitor…';
+  setControlFeedback('Solicitando parada limpa do monitor…', 'loading');
   try {
     await mutate('/api/monitor/stop', {});
     if (polling) { clearInterval(polling); polling = null; }
     await getControl();
     document.getElementById('refresh').click();
-    controlNotice.textContent = 'Monitor contínuo encerrado.';
+    setControlFeedback('Monitor contínuo encerrado.', 'info');
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 testTelegramButton?.addEventListener('click', async () => {
   disableAll();
   const chatId = field('telegramChatId')?.value?.trim() || null;
-  controlNotice.textContent = chatId ? `Enviando mensagem de teste para o Chat ID ${chatId}…` : 'Enviando mensagem de teste para o Telegram…';
+  setControlFeedback(chatId ? `Enviando mensagem de teste para o Chat ID ${chatId}…` : 'Enviando mensagem de teste para o Telegram…', 'loading');
   try {
     await mutate('/api/telegram/test', chatId ? { chatId } : {});
     await getControl();
-    controlNotice.textContent = chatId
-      ? `Mensagem de teste aceita pelo Telegram (Chat ID ${chatId}). Confira a conversa com o bot (0 consultas de voos usadas).`
-      : 'Mensagem de teste aceita pelo Telegram. Confira a conversa com o seu bot (0 consultas de voos usadas).';
+    setControlFeedback(
+      chatId
+        ? `Mensagem de teste aceita pelo Telegram (Chat ID ${chatId}). Confira a conversa com o bot (0 consultas de voos usadas).`
+        : 'Mensagem de teste aceita pelo Telegram. Confira a conversa com o seu bot (0 consultas de voos usadas).',
+      'success'
+    );
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 clearHistoryButton?.addEventListener('click', async () => {
@@ -674,10 +776,10 @@ clearHistoryButton?.addEventListener('click', async () => {
     await mutate('/api/history/clear', {});
     await getControl();
     document.getElementById('refresh').click();
-    controlNotice.textContent = 'Histórico de cotações limpo. Suas configurações e o contador local foram mantidos.';
+    setControlFeedback('Histórico de cotações limpo. Suas configurações e o contador local foram mantidos.', 'success');
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 pruneExpiredButton?.addEventListener('click', async () => {
@@ -687,12 +789,15 @@ pruneExpiredButton?.addEventListener('click', async () => {
     const res = await mutate('/api/admin/prune-expired', {});
     await getControl(true);
     document.getElementById('refresh').click();
-    controlNotice.textContent = res.removed > 0
-      ? `✓ ${res.removed} ${res.removed === 1 ? 'viagem expirada removida' : 'viagens expiradas removidas'}.`
-      : 'Nenhuma viagem expirada encontrada.';
+    setControlFeedback(
+      res.removed > 0
+        ? `${res.removed} ${res.removed === 1 ? 'viagem expirada removida' : 'viagens expiradas removidas'}.`
+        : 'Nenhuma viagem expirada encontrada.',
+      res.removed > 0 ? 'success' : 'info'
+    );
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 downloadBackupButton?.addEventListener('click', () => {
@@ -714,10 +819,10 @@ restoreBackupFile?.addEventListener('change', async () => {
     const res = await mutate('/api/admin/restore', parsed);
     await getControl(true);
     document.getElementById('refresh').click();
-    controlNotice.textContent = `✓ Backup restaurado com sucesso (${res.routes} viagens e ${res.restoredHistory} cotações).`;
+    setControlFeedback(`Backup restaurado com sucesso (${res.routes} viagens e ${res.restoredHistory} cotações).`, 'success');
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 resetUsageButton?.addEventListener('click', async () => {
@@ -727,14 +832,14 @@ resetUsageButton?.addEventListener('click', async () => {
     await mutate('/api/usage/reset', {});
     await getControl();
     document.getElementById('refresh').click();
-    controlNotice.textContent = 'Contador local zerado (0 tentativas registradas).';
+    setControlFeedback('Contador local zerado (0 tentativas registradas).', 'success');
   } catch (error) {
     await getControl().catch(() => {});
-    controlNotice.textContent = error.message;
+    setControlFeedback(error.message, 'error');
   }
 });
 document.getElementById('admin-logout')?.addEventListener('click', async () => {
   try { await fetch('/admin/logout', { method: 'POST', headers: { Accept: 'application/json' } }); } catch {}
   location.href = '/admin';
 });
-resolveLinkedTelegram().then(() => getControl(true)).catch(error => { controlNotice.textContent=error.message; disableAll(); });
+resolveLinkedTelegram().then(() => getControl(true)).catch(error => { setControlFeedback(error.message, 'error'); disableAll(); });

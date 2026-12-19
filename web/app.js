@@ -227,6 +227,11 @@ function render() {
     inTimeWindow(o.departure, timeStart, timeEnd)
   );
   const depFilter = $('departure').value;
+  const dateChip = $('admin-date-chip');
+  if (dateChip) {
+    dateChip.hidden = !depFilter;
+    if (depFilter) dateChip.textContent = `Data: ${brDate(depFilter)} ×`;
+  }
   const records = depFilter ? calendarRecords.filter(o => o.departure.slice(0, 10) === depFilter) : calendarRecords;
   filteredRecords = records;
   $('export-csv').disabled = !records.length;
@@ -254,7 +259,7 @@ function render() {
     if (best) {
       const depDate = best.departure.slice(0, 10).split('-').reverse().join('/');
       const retPart = best.returnDate ? ` (volta ${best.returnDate.split('-').reverse().join('/')})` : '';
-      bestBanner.textContent = `✨ Melhor dia encontrado: ${depDate}${retPart} · ${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination} por ${money(best.price)}${best.carrier ? ' (' + best.carrier + ')' : ''}`;
+      bestBanner.textContent = `Melhor dia encontrado: ${depDate}${retPart} · ${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination} por ${money(best.price)}${best.carrier ? ' (' + best.carrier + ')' : ''}`;
       bestBanner.hidden = false;
     } else {
       bestBanner.hidden = true;
@@ -313,12 +318,12 @@ function render() {
       row.className = 'offer-target';
       const lowTag = document.createElement('span');
       lowTag.className = 'price-badge record-low';
-      lowTag.textContent = ins.discountPct >= 5 ? `🏆 Menor em ${ins.days}d · -${ins.discountPct}%` : `🏆 Menor em ${ins.days} dias`;
+      lowTag.textContent = ins.discountPct >= 5 ? `Menor em ${ins.days}d · -${ins.discountPct}%` : `Menor em ${ins.days} dias`;
       priceTd.append(lowTag);
     } else if (ins?.discountPct >= 5) {
       const avgTag = document.createElement('span');
       avgTag.className = 'price-badge below-avg';
-      avgTag.textContent = `📉 -${ins.discountPct}% vs. média diária`;
+      avgTag.textContent = `-${ins.discountPct}% da média`;
       priceTd.append(avgTag);
     }
     const actionsWrap = document.createElement('div');
@@ -379,8 +384,136 @@ function render() {
   const chartTarget = overrideTarget ?? (distinctTargets.size === 1 && !distinctTargets.has(null) ? [...distinctTargets][0] : null);
   const calTargets = new Set(calendarRecords.map(targetFor));
   const calTarget = overrideTarget ?? (calTargets.size === 1 && !calTargets.has(null) ? [...calTargets][0] : null);
+  renderSummaryCard(records, allStats, targetFor);
   draw(records, chartTarget);
   renderAdminPriceCalendar(calendarRecords, calTarget);
+}
+function renderSummaryCard(records, allStats, targetFor) {
+  const bestBox = $('summary-best');
+  const sparkBox = $('summary-sparkline');
+  const topBox = $('summary-top-list');
+  if (!bestBox || !sparkBox || !topBox) return;
+  bestBox.replaceChildren();
+  sparkBox.replaceChildren();
+  topBox.replaceChildren();
+  const uniqueByPrice = dedupeRecords(records).sort((a, b) => a.price - b.price || (a.stops ?? 99) - (b.stops ?? 99) || a.departure.localeCompare(b.departure));
+  if (!uniqueByPrice.length) {
+    const empty = document.createElement('p');
+    empty.className = 'hint';
+    empty.textContent = 'Nenhuma cotação salva ainda. Configure sua viagem ao lado e clique em "Buscar agora" para ver o resumo aqui.';
+    bestBox.append(empty);
+    sparkBox.hidden = true;
+    topBox.hidden = true;
+    return;
+  }
+  const best = uniqueByPrice[0];
+  const target = targetFor(best);
+  const ins = insightFor(best, allStats);
+  const badge = document.createElement('span');
+  if (target !== null && best.price <= target) {
+    badge.className = 'price-badge in-target';
+    badge.textContent = `Dentro do valor ideal (${money(target)})`;
+  } else if (ins?.isHistoricalLow) {
+    badge.className = 'price-badge record-low';
+    badge.textContent = `Menor em ${ins.days} dias`;
+  } else {
+    badge.className = 'price-badge below-avg';
+    badge.textContent = 'Menor preço atual';
+  }
+  const topRow = document.createElement('div');
+  topRow.className = 'summary-best-top';
+  const priceEl = document.createElement('strong');
+  priceEl.className = 'summary-best-price';
+  priceEl.textContent = best.adults > 1 ? `${money(best.price)} (${best.adults} ad.)` : money(best.price);
+  const routeEl = document.createElement('span');
+  routeEl.className = 'summary-best-route';
+  routeEl.textContent = `${best.origin} ${best.returnDate ? '⇄' : '→'} ${best.destination}`;
+  topRow.append(priceEl, routeEl);
+  const metaEl = document.createElement('p');
+  metaEl.className = 'summary-best-meta';
+  const retText = best.returnDate ? ` · Volta ${brDate(best.returnDate)}` : '';
+  const stopsText = formatLegHead(best.stops, best.layovers, best.durationMinutes);
+  metaEl.textContent = `${brDateTime(best.departure)}${retText}${best.carrier ? ' · ' + best.carrier : ''}${stopsText && stopsText !== '—' ? ' · ' + stopsText : ''}`;
+  const linkEl = document.createElement('a');
+  linkEl.className = 'offer-open-link';
+  linkEl.href = flightSearchUrl(best);
+  linkEl.target = '_blank';
+  linkEl.rel = 'noopener noreferrer';
+  linkEl.textContent = 'Ver melhor voo no Google Voos ↗';
+  bestBox.append(badge, topRow, metaEl, linkEl);
+
+  const daily = new Map();
+  for (const o of records) {
+    const day = localCheckedDay(o.checkedAt);
+    if (!day) continue;
+    daily.set(day, Math.min(daily.get(day) ?? Infinity, o.price));
+  }
+  const pts = [...daily].sort(([a], [b]) => a.localeCompare(b));
+  if (pts.length >= 2 && document.createElementNS) {
+    const values = pts.map(([, v]) => v);
+    const min = Math.min(...values), max = Math.max(...values);
+    const span = max - min || 1;
+    const w = 280, h = 58, pad = 6;
+    const coords = pts.map(([, v], i) => [
+      pad + (i / (pts.length - 1)) * (w - pad * 2),
+      h - pad - ((v - min) / span) * (h - pad * 2)
+    ]);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.setAttribute('aria-hidden', 'true');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', 'currentColor');
+    poly.setAttribute('stroke-width', '2.5');
+    poly.setAttribute('stroke-linecap', 'round');
+    poly.setAttribute('stroke-linejoin', 'round');
+    poly.setAttribute('points', coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
+    svg.append(poly);
+    const last = coords.at(-1);
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    dot.setAttribute('cx', last[0].toFixed(1));
+    dot.setAttribute('cy', last[1].toFixed(1));
+    dot.setAttribute('r', '3.5');
+    dot.setAttribute('fill', 'currentColor');
+    svg.append(dot);
+    const head = document.createElement('div');
+    head.className = 'summary-spark-head';
+    const lbl = document.createElement('span');
+    lbl.textContent = `Histórico (${pts.length} dias) · abrir gráfico →`;
+    const range = document.createElement('strong');
+    range.textContent = `${moneyCompact(min)} – ${moneyCompact(max)}`;
+    head.append(lbl, range);
+    sparkBox.append(head, svg);
+    sparkBox.hidden = false;
+  } else {
+    sparkBox.hidden = true;
+  }
+
+  const topItems = uniqueByPrice.slice(0, 3);
+  const listHead = document.createElement('span');
+  listHead.className = 'field-caption';
+  listHead.textContent = uniqueByPrice.length > 3 ? `Melhores ofertas (top 3 de ${uniqueByPrice.length})` : 'Ofertas encontradas';
+  topBox.append(listHead);
+  for (const o of topItems) {
+    const item = document.createElement('a');
+    item.className = 'summary-offer-row';
+    item.href = flightSearchUrl(o);
+    item.target = '_blank';
+    item.rel = 'noopener noreferrer';
+    const left = document.createElement('div');
+    left.className = 'summary-offer-info';
+    const rMain = document.createElement('strong');
+    rMain.textContent = `${o.origin} ${o.returnDate ? '⇄' : '→'} ${o.destination}`;
+    const rSub = document.createElement('small');
+    rSub.textContent = `${brDate(o.departure)}${o.carrier ? ' · ' + o.carrier : ''}${Number.isInteger(o.stops) ? (o.stops === 0 ? ' · Direto' : ` · ${o.stops} esc.`) : ''}`;
+    left.append(rMain, rSub);
+    const rPrice = document.createElement('span');
+    rPrice.className = 'summary-offer-price';
+    rPrice.textContent = money(o.price);
+    item.append(left, rPrice);
+    topBox.append(item);
+  }
+  topBox.hidden = false;
 }
 function renderAdminPriceCalendar(records, targetPrice = null) {
   const host = $('price-calendar');
@@ -435,7 +568,8 @@ function renderAdminPriceCalendar(records, targetPrice = null) {
     const tier = info.minPrice <= lowCut + 1e-9 ? 'low' : (info.minPrice <= midCut + 1e-9 ? 'mid' : 'high');
     const btn = document.createElement('button'); btn.type = 'button';
     btn.className = `pcal-day tier-${tier}${isBest ? ' is-best' : ''}${$('departure')?.value === iso ? ' is-selected' : ''}`;
-    const num = document.createElement('span'); num.className = 'pcal-num'; num.textContent = `${dayNum}${isBest ? ' 🏆' : ''}`;
+    btn.title = `${brDate(iso)}: ${money(info.minPrice)} (${info.count} ${info.count === 1 ? 'cotação' : 'cotações'}) — clique para ver os voos`;
+    const num = document.createElement('span'); num.className = 'pcal-num'; num.textContent = `${dayNum}${isBest ? ' ★' : ''}`;
     const price = document.createElement('strong'); price.className = 'pcal-price'; price.textContent = moneyCompact(info.minPrice);
     btn.append(num, price);
     btn.addEventListener('click', () => {
@@ -467,7 +601,7 @@ function renderSentAlerts(list) {
     row.className = 'sent-alert-row';
     const left = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = `${item.kind === 'digest' ? '🗓️ Resumo' : '🔔 Oferta'} · ${item.routeName || `${item.origin} → ${item.destination}`}`;
+    title.textContent = `${item.kind === 'digest' ? 'Resumo' : 'Oferta'} · ${item.routeName || `${item.origin} → ${item.destination}`}`;
     const meta = document.createElement('span');
     meta.className = 'admin-user-meta';
     const when = item.sentAt ? new Date(item.sentAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -524,16 +658,16 @@ function draw(records, chartTarget = null) {
   const min = Math.max(0, Math.floor(rawMin / 10) * 10);
   const step = Math.max(10, Math.ceil(Math.max(rawMax - min, 60) / 3 / 10) * 10);
   const spread = step * 3;
-  for(let i=0;i<4;i++){const y=35+i*55;el('line',{x1:95,y1:y,x2:965,y2:y,stroke:'#e2ebef'});el('text',{x:0,y:y+5,fill:'#6b8293','font-size':13},money(min+spread-i*step));}
+  for(let i=0;i<4;i++){const y=35+i*55;el('line',{x1:95,y1:y,x2:965,y2:y,stroke:'#e2e8f0'});el('text',{x:0,y:y+5,fill:'#64748b','font-size':13},money(min+spread-i*step));}
   if (chartTarget !== null) {
     const ty = 200 - (chartTarget - min) * 165 / spread;
-    el('line',{x1:95,y1:ty,x2:965,y2:ty,stroke:'#087d73','stroke-width':2,'stroke-dasharray':'7 5'});
-    el('text',{x:960,y:Math.max(18,ty-6),fill:'#06665d','text-anchor':'end','font-size':13,'font-weight':'700'},`Valor ideal: ${money(chartTarget)}`);
+    el('line',{x1:95,y1:ty,x2:965,y2:ty,stroke:'#15803d','stroke-width':2,'stroke-dasharray':'7 5'});
+    el('text',{x:960,y:Math.max(18,ty-6),fill:'#166534','text-anchor':'end','font-size':13,'font-weight':'700'},`Valor ideal: ${money(chartTarget)}`);
   }
   const pts=entries.map((e,i)=>[95+(entries.length===1?435:i*870/(entries.length-1)),200-(e[1]-min)*165/spread]);
   if (pts.length > 1) {
-    el('polygon',{points:`${pts[0][0]},200 ${pts.map(p=>p.join(',')).join(' ')} ${pts.at(-1)[0]},200`,fill:'#0c948818'});
-    el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#0c9488','stroke-width':3});
+    el('polygon',{points:`${pts[0][0]},200 ${pts.map(p=>p.join(',')).join(' ')} ${pts.at(-1)[0]},200`,fill:'#0f4c5c18'});
+    el('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#0f4c5c','stroke-width':3});
   }
   const minVal = Math.min(...entries.map(e => e[1]));
   const minIdx = entries.findIndex(e => e[1] === minVal);
@@ -541,26 +675,27 @@ function draw(records, chartTarget = null) {
   pts.forEach(([x,y],i)=>{
     const within = chartTarget !== null && entries[i][1] <= chartTarget;
     const above = chartTarget !== null && entries[i][1] > chartTarget;
-    const c=el('circle',{cx:x,cy:y,r:within?6.5:(above?4.5:5.5),fill:within?'#067a6f':(above?'#7a95a6':'#0c9488'),stroke:'#ffffff','stroke-width':2});
+    const c=el('circle',{cx:x,cy:y,r:within?6.5:(above?4.5:5.5),fill:within?'#15803d':(above?'#64748b':'#0f4c5c'),stroke:'#ffffff','stroke-width':2});
     const labelText = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
     const title=document.createElementNS(ns,'title');
     title.textContent=`${labelText}: ${money(entries[i][1])}${within?' (até o valor ideal)':(above?' (acima do valor ideal)':'')}`;
     c.append(title);
     if (labelIndices.has(i)) {
       const anchor = i === 0 && entries.length > 1 ? 'start' : (i === entries.length - 1 && entries.length > 1 ? 'end' : 'middle');
-      el('text',{x,y:Math.max(18,y-12),fill:'#143849','text-anchor':anchor,'font-size':12,'font-weight':'700'},money(entries[i][1]));
+      el('text',{x,y:Math.max(18,y-12),fill:'#0f172a','text-anchor':anchor,'font-size':12,'font-weight':'700'},money(entries[i][1]));
     }
   });
   const xIndices = entries.length <= 6 ? entries.map((_, i) => i) : [...new Set([0, Math.floor((entries.length - 1) / 2), entries.length - 1])];
   for (const i of xIndices) {
     const label = intraday ? entries[i][0] : entries[i][0].split('-').reverse().join('/');
-    el('text',{x:pts[i][0],y:242,fill:'#6b8293','text-anchor':'middle','font-size':13},label);
+    el('text',{x:pts[i][0],y:242,fill:'#64748b','text-anchor':'middle','font-size':13},label);
   }
   $('chart').append(svg);
 }
 async function load() {
   $('refresh').disabled=true;
   $('refresh').textContent='Atualizando…';
+  if ($('summary-refresh')) { $('summary-refresh').disabled = true; $('summary-refresh').textContent = 'Atualizando…'; }
   $('refresh-status').textContent='Atualização em andamento…';
   $('notice').textContent='Lendo histórico e status do monitor…';
   try {
@@ -633,10 +768,14 @@ async function load() {
     $('notice').className = 'notice-warn';
     $('notice').textContent='Não foi possível atualizar o painel. Confira o servidor e os arquivos locais; os últimos dados exibidos podem estar desatualizados.';
   }
-  finally {$('refresh').disabled=false;$('refresh').textContent='Atualizar dados';}
+  finally {
+    $('refresh').disabled=false;$('refresh').textContent='Atualizar dados';
+    if ($('summary-refresh')) { $('summary-refresh').disabled = false; $('summary-refresh').textContent = 'Atualizar'; }
+  }
 }
 for(const id of filterIds){$(id).addEventListener('input',()=>{currentPage=1;if(data)render();});$(id).addEventListener('change',()=>{currentPage=1;if(data)render();});}
 $('clear').addEventListener('click',()=>{currentPage=1;for(const id of filterIds)$(id).value='';if(data)render();});
+$('admin-date-chip')?.addEventListener('click',()=>{if($('departure'))$('departure').value='';currentPage=1;if(data)render();});
 function setHistoryView(view, focus = false) {
   const showTable = view === 'table';
   const showChart = view === 'chart';
@@ -647,8 +786,8 @@ function setHistoryView(view, focus = false) {
   if ($('panel-table')) $('panel-table').hidden = !showTable;
   if ($('panel-chart')) $('panel-chart').hidden = !showChart;
   if ($('panel-calendar')) $('panel-calendar').hidden = !showCal;
-  if ($('sort-offers')) $('sort-offers').hidden = !showTable;
-  if ($('dedupe-wrap')) $('dedupe-wrap').hidden = !showTable;
+  const body = $('history-modal')?.querySelector?.('.modal-body');
+  if (body) body.scrollTop = 0;
   if (focus) $(showTable ? 'tab-table' : (showChart ? 'tab-chart' : 'tab-calendar'))?.focus?.();
 }
 function setChartMode(mode) {
@@ -660,8 +799,8 @@ function setChartMode(mode) {
 $('sort-offers')?.addEventListener('change', () => { currentPage = 1; if (data) render(); });
 $('dedupe-offers')?.addEventListener('change', () => { currentPage = 1; if (data) render(); });
 $('page-size')?.addEventListener('change', () => { currentPage = 1; if (data) render(); });
-$('page-prev')?.addEventListener('click', () => { if (currentPage > 1 && data) { currentPage--; render(); document.querySelector?.('.history-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); } });
-$('page-next')?.addEventListener('click', () => { if (data) { currentPage++; render(); document.querySelector?.('.history-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); } });
+$('page-prev')?.addEventListener('click', () => { if (currentPage > 1 && data) { currentPage--; render(); const b = $('history-modal')?.querySelector?.('.modal-body'); if (b) b.scrollTop = 0; } });
+$('page-next')?.addEventListener('click', () => { if (data) { currentPage++; render(); const b = $('history-modal')?.querySelector?.('.modal-body'); if (b) b.scrollTop = 0; } });
 $('chart-by-checked')?.addEventListener('click', () => setChartMode('checked'));
 $('chart-by-departure')?.addEventListener('click', () => setChartMode('departure'));
 $('tab-table')?.addEventListener('click', () => setHistoryView('table'));
@@ -686,6 +825,45 @@ $('export-csv').addEventListener('click',()=>{
   a.download=`radar-passagens-${localDay}.csv`;
   a.click();
   setTimeout(()=>URL.revokeObjectURL(href),1000);
+});
+let lastModalTrigger = null;
+function openHistoryModal(view = 'table', trigger = null) {
+  lastModalTrigger = trigger || $('open-full-history');
+  setHistoryView(view);
+  const modal = $('history-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  document.body?.classList?.add('modal-open');
+  $('close-full-history')?.focus?.();
+}
+function closeHistoryModal() {
+  const modal = $('history-modal');
+  if (!modal || modal.classList?.contains('is-inline')) return;
+  modal.hidden = true;
+  document.body?.classList?.remove('modal-open');
+  (lastModalTrigger || $('open-full-history'))?.focus?.();
+}
+$('open-full-history')?.addEventListener('click', e => openHistoryModal('table', e.currentTarget));
+$('open-full-chart')?.addEventListener('click', e => openHistoryModal('chart', e.currentTarget));
+$('open-full-calendar')?.addEventListener('click', e => openHistoryModal('calendar', e.currentTarget));
+$('summary-sparkline')?.addEventListener('click', e => openHistoryModal('chart', e.currentTarget));
+$('close-full-history')?.addEventListener('click', closeHistoryModal);
+$('history-modal-backdrop')?.addEventListener('click', closeHistoryModal);
+$('summary-refresh')?.addEventListener('click', load);
+function trapModalTab(modal, event) {
+  if (event.key !== 'Tab' || !modal?.querySelectorAll) return;
+  const focusables = [...modal.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex]:not([tabindex="-1"])')]
+    .filter(el => el.offsetParent !== null && !el.closest('[hidden]'));
+  if (!focusables.length) return;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+document.addEventListener?.('keydown', event => {
+  const modal = $('history-modal');
+  if (!modal || modal.hidden || modal.classList?.contains('is-inline')) return;
+  if (event.key === 'Escape') { closeHistoryModal(); return; }
+  trapModalTab(modal, event);
 });
 $('refresh').addEventListener('click',load);load();
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }

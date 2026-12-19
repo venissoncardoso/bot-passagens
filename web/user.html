@@ -1,116 +1,185 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Alertas de voos no Telegram</title><meta name="description" content="Escolha origem, destino e datas uma única vez. O Radar monitora o Google Voos 24h e avisa grátis no Telegram assim que o preço cair."><link rel="canonical" href="__PUBLIC_ORIGIN__/"><meta property="og:type" content="website"><meta property="og:locale" content="pt_BR"><meta property="og:site_name" content="Radar de Passagens"><meta property="og:title" content="Radar de Passagens · Alertas de voos no Telegram"><meta property="og:description" content="Escolha origem, destino e datas uma única vez. O Radar monitora o Google Voos 24h e avisa grátis no Telegram assim que o preço cair."><meta property="og:url" content="__PUBLIC_ORIGIN__/"><meta property="og:image" content="__PUBLIC_ORIGIN__/og-image.jpg"><meta property="og:image:secure_url" content="__PUBLIC_ORIGIN__/og-image.jpg"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Radar de Passagens — Monitoramento automático 24h de passagens aéreas com alertas grátis no Telegram"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Radar de Passagens · Alertas de voos no Telegram"><meta name="twitter:description" content="Monitore o Google Voos 24h no piloto automático e receba alertas grátis no Telegram quando a passagem baixar."><meta name="twitter:image" content="__PUBLIC_ORIGIN__/og-image.jpg"><meta name="theme-color" content="#0f3340"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Radar Voos"><link rel="manifest" href="/manifest.json"><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"><link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png"><link rel="shortcut icon" href="/icon-192.png"><link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png"><link rel="stylesheet" href="/style.css"><script src="/theme.js" defer></script><script src="/user.js" type="module"></script></head>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Radar de Passagens · Alertas de voos no Telegram</title><meta name="description" content="Escolha origem, destino e datas uma única vez. O Radar monitora o Google Voos 24h e avisa grátis no Telegram assim que o preço cair."><link rel="canonical" href="__PUBLIC_ORIGIN__/"><meta property="og:type" content="website"><meta property="og:locale" content="pt_BR"><meta property="og:site_name" content="Radar de Passagens"><meta property="og:title" content="Radar de Passagens · Alertas de voos no Telegram"><meta property="og:description" content="Escolha origem, destino e datas uma única vez. O Radar monitora o Google Voos 24h e avisa grátis no Telegram assim que o preço cair."><meta property="og:url" content="__PUBLIC_ORIGIN__/"><meta property="og:image" content="__PUBLIC_ORIGIN__/og-image.jpg"><meta property="og:image:secure_url" content="__PUBLIC_ORIGIN__/og-image.jpg"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Radar de Passagens — Monitoramento automático 24h de passagens aéreas com alertas grátis no Telegram"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Radar de Passagens · Alertas de voos no Telegram"><meta name="twitter:description" content="Monitore o Google Voos 24h no piloto automático e receba alertas grátis no Telegram quando a passagem baixar."><meta name="twitter:image" content="__PUBLIC_ORIGIN__/og-image.jpg"><meta name="theme-color" content="#0f4c5c"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Radar Voos"><link rel="manifest" href="/manifest.json"><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png"><link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png"><link rel="shortcut icon" href="/icon-192.png"><link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png"><link rel="stylesheet" href="/style.css"><script src="/theme.js"></script><script src="/user.js" type="module"></script></head>
 <body>
-<header><div class="header-inner"><a class="brand" href="/"><img class="brand-avatar" src="/bot-avatar.jpg" alt="" width="30" height="30"><span><strong>Radar</strong> de Passagens</span></a><div class="header-right"><button type="button" id="pwa-install" class="plain header-btn install-btn" hidden>📲 Instalar app</button><button type="button" id="theme-toggle" class="theme-switch" role="switch" aria-checked="false" aria-label="Alternar tema claro e escuro"><svg class="theme-icon theme-icon-sun" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.2v1.8M10 16v1.8M2.2 10H4M16 10h1.8M4.5 4.5l1.3 1.3M14.2 14.2l1.3 1.3M15.5 4.5l-1.3 1.3M5.8 14.2l-1.3 1.3"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.7 6.7 0 1 0 8.8 8.8Z"/></svg><span class="theme-switch-label">Tema claro</span><span class="theme-switch-track" aria-hidden="true"><span class="theme-switch-thumb"></span></span></button><span class="tag">MEU RADAR</span></div></div></header>
+<header><div class="header-inner"><a class="brand" href="/"><img class="brand-avatar" src="/bot-avatar.jpg" alt="" width="28" height="28"><span><strong>Radar</strong> de Passagens</span></a><div class="header-right"><button type="button" id="pwa-install" class="plain header-btn install-btn" hidden>Instalar app</button><button type="button" id="theme-toggle" class="theme-switch" role="switch" aria-checked="false" aria-label="Alternar tema claro e escuro"><svg class="theme-icon theme-icon-sun" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.2v1.8M10 16v1.8M2.2 10H4M16 10h1.8M4.5 4.5l1.3 1.3M14.2 14.2l1.3 1.3M15.5 4.5l-1.3 1.3M5.8 14.2l-1.3 1.3"/></svg><svg class="theme-icon theme-icon-moon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.7 6.7 0 1 0 8.8 8.8Z"/></svg><span class="theme-switch-track" aria-hidden="true"><span class="theme-switch-thumb"></span></span></button><span class="tag">MEU RADAR</span></div></div></header>
 <main>
-  <div id="guest-landing" class="landing-shell">
-    <section class="landing-hero" aria-label="Apresentação do Radar de Passagens">
-      <div class="landing-copy">
-        <span class="landing-pill">✦ MONITORAMENTO AUTOMÁTICO 24H</span>
-        <h1>Passagens mais baratas, <span class="landing-accent">direto no seu Telegram.</span></h1>
-        <p class="landing-lead">Defina origem, destino e datas uma única vez. O Radar acompanha o Google Voos o dia inteiro e avisa assim que surgir uma tarifa que vale a pena.</p>
-        <div class="connect-actions">
-          <button type="button" id="landing-start-btn" class="btn-link btn-link--lg">Montar meu alerta grátis ↓</button>
-          <a id="landing-existing-link" class="landing-secondary-btn" href="#" target="_blank" rel="noopener noreferrer" hidden>Já tenho viagens · Entrar ↗</a>
+  <div id="guest-welcome" class="welcome-shell">
+    <section class="welcome-hero" aria-label="Boas-vindas ao Radar de Passagens">
+      <div class="welcome-hero-copy">
+        <div class="welcome-kicker-row">
+          <img class="welcome-avatar" src="/bot-avatar.jpg" alt="" width="34" height="34">
+          <span class="welcome-kicker">Bot gratuito no Telegram · Google Voos</span>
         </div>
-        <ul class="landing-trust" aria-label="Principais diferenciais">
-          <li>✓ 100% gratuito</li>
-          <li>✓ Sem senha ou cadastro</li>
-          <li>✓ Até 3 viagens simultâneas</li>
+        <h1>Monitore passagens aéreas no piloto automático.</h1>
+        <p class="welcome-lead">Informe origem, destino e datas uma única vez. O Radar acompanha os preços ao longo do dia e avisa no seu Telegram assim que surgir uma tarifa melhor.</p>
+        <div class="welcome-actions">
+          <button type="button" id="welcome-start-btn" class="welcome-cta">Configurar minha viagem →</button>
+          <a id="welcome-existing-link" class="landing-secondary-btn" href="#" target="_blank" rel="noopener noreferrer" hidden>Já tenho viagens · Entrar ↗</a>
+        </div>
+        <ul class="welcome-checks" aria-label="Principais garantias">
+          <li><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.6 12.8 4.8"/></svg><span>100% gratuito</span></li>
+          <li><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.6 12.8 4.8"/></svg><span>Sem conta ou senha</span></li>
+          <li><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.6 12.8 4.8"/></svg><span>Até 3 viagens simultâneas</span></li>
         </ul>
       </div>
 
-      <div class="landing-showcase" aria-label="Exemplo de alerta enviado no Telegram">
-        <div class="showcase-head">
-          <img class="showcase-avatar" src="/bot-avatar.jpg" alt="Radar de Passagens" width="46" height="46">
-          <div class="showcase-title">
-            <strong>Radar de Passagens</strong>
-            <span>● Bot ativo 24h no Telegram</span>
+      <aside class="welcome-preview" aria-label="Exemplo ilustrativo de acompanhamento">
+        <div class="welcome-preview-top">
+          <span class="welcome-preview-label">Exemplo de acompanhamento</span>
+          <span class="price-badge below-avg">-27% da média</span>
+        </div>
+        <div class="welcome-preview-route">
+          <div>
+            <strong>Aracaju ⇄ São Paulo</strong>
+            <small>AJU ⇄ GRU · Ida e volta · 1 adulto</small>
           </div>
-          <span class="showcase-time">agora</span>
-        </div>
-        <div class="showcase-bubble">
-          <span class="showcase-badge">🔥 DENTRO DO SEU VALOR IDEAL</span>
-          <div class="showcase-route"><strong>AJU ⇄ GRU</strong><span>R$ 895,00</span></div>
-          <div class="showcase-legs">
-            <div><strong>Ida · 09/04</strong> · 03:35 · Voo direto (2h45)</div>
-            <div><strong>Volta · 11/04</strong> · 20:40 · 1 escala em BSB (1h15)</div>
+          <div class="welcome-preview-price">
+            <span class="preview-old-price">R$ 1.190</span>
+            <strong>R$ 864</strong>
           </div>
-          <div class="showcase-link">Ver voos no Google Voos ↗</div>
         </div>
-        <div class="showcase-chips" aria-hidden="true">
-          <span>📉 Histórico de preços</span>
-          <span>🗓️ Calendário mensal</span>
-          <span>✈️ Escalas e conexões</span>
+        <div class="welcome-preview-chart" aria-hidden="true">
+          <svg viewBox="0 0 320 82" fill="none">
+            <defs>
+              <linearGradient id="preview-fill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="currentColor" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <path d="M8 22 L60 28 L112 18 L164 38 L216 34 L268 54 L312 64 L312 80 L8 80 Z" fill="url(#preview-fill)"/>
+            <polyline points="8,22 60,28 112,18 164,38 216,34 268,54 312,64" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="312" cy="64" r="4.5" fill="currentColor"/>
+          </svg>
+          <div class="welcome-preview-axis"><span>Últimos 7 dias</span><span>Menor preço hoje</span></div>
         </div>
-      </div>
+        <div class="welcome-preview-alert">
+          <div class="welcome-preview-alert-head">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M21.9 4.2a1.2 1.2 0 0 0-1.3-.2L2.8 11a1.2 1.2 0 0 0 .1 2.2l4.4 1.5 1.7 5.3a1 1 0 0 0 1.6.4l2.5-2.3 4.6 3.4a1.3 1.3 0 0 0 2-.8L22.3 5.5a1.2 1.2 0 0 0-.4-1.3ZM9.4 14.3l8.6-6.2-6.8 7.5-.4 2.7-1.4-4Z"/></svg>
+            <strong>Alerta no Telegram</strong>
+            <span>agora</span>
+          </div>
+          <p>GOL · Voo direto (2h45) · Dentro do seu valor ideal de R$ 900. Link direto para o Google Voos incluído.</p>
+        </div>
+      </aside>
     </section>
 
-    <section class="landing-features" aria-label="Como funciona">
-      <article class="feature-card">
-        <span class="feature-step">01</span>
-        <h3>Monte seu roteiro abaixo</h3>
-        <p>Escolha aeroportos ou grupos como <strong>SAO</strong> e <strong>RIO</strong>, ida e volta ou só ida, filtros de escalas, horários e valor ideal.</p>
-      </article>
-      <article class="feature-card">
-        <span class="feature-step">02</span>
-        <h3>Ative no Telegram em 1 toque</h3>
-        <p>Sem criar conta nem guardar senha: basta tocar em <strong>Iniciar</strong> no bot para confirmar sua viagem e ativar os alertas com segurança.</p>
-      </article>
-      <article class="feature-card">
-        <span class="feature-step">03</span>
-        <h3>Acompanhe e economize</h3>
-        <p>Receba avisos automáticos de queda de preço, resumo diário opcional, calendário mensal e link direto para reservar no Google Voos.</p>
-      </article>
+    <section class="welcome-info-split" aria-label="Como funciona e recursos do Radar">
+      <div class="welcome-panel">
+        <h2>Como funciona</h2>
+        <ol class="welcome-steps-list">
+          <li>
+            <span class="step-num" aria-hidden="true">1</span>
+            <div>
+              <strong>Monte sua rota</strong>
+              <p>Escolha aeroportos ou grupos (<strong>SAO</strong>, <strong>RIO</strong>), datas, adultos e valor ideal.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">2</span>
+            <div>
+              <strong>Confirme no Telegram</strong>
+              <p>Sem conta ou senha: abra o bot e toque em <strong>Iniciar</strong> para vincular sua viagem.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num" aria-hidden="true">3</span>
+            <div>
+              <strong>Receba avisos e acompanhe</strong>
+              <p>O bot avisa quando o preço cair e libera seu histórico de tarifas com link para o Google Voos.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="welcome-panel">
+        <h2>O que está incluído</h2>
+        <ul class="welcome-features-list">
+          <li>
+            <span class="welcome-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7.5a5 5 0 0 0-10 0c0 4.5-2 5.8-2 5.8h14s-2-1.3-2-5.8"/><path d="M8.4 16.5a1.8 1.8 0 0 0 3.2 0"/></svg></span>
+            <div>
+              <strong>Alertas e comandos no chat</strong>
+              <p>Botões rápidos para pausar ou baixar o valor ideal, resumo diário opcional e comandos <code>/viagens</code>, <code>/ofertas</code> e <code>/verificar</code>.</p>
+            </div>
+          </li>
+          <li>
+            <span class="welcome-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15.5h14"/><path d="m4.5 12 3.5-3.5 3 2.5 4.5-5.5"/></svg></span>
+            <div>
+              <strong>Histórico, calendário e filtros</strong>
+              <p>Compare os dias mais baratos do mês e filtre por voo direto, duração, horários, dias da semana e companhias (GOL, LATAM, Azul).</p>
+            </div>
+          </li>
+          <li>
+            <span class="welcome-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h12a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 16 14.5H8l-3.5 2.5v-2.5H4A1.5 1.5 0 0 1 2.5 13V7A1.5 1.5 0 0 1 4 5.5Z"/></svg></span>
+            <div>
+              <strong>Ainda não usa o Telegram?</strong>
+              <p>É grátis para celular e PC, usado só para enviar alertas (nunca pede cartão). <a href="https://telegram.org/" target="_blank" rel="noopener noreferrer">Baixar Telegram ↗</a></p>
+            </div>
+          </li>
+        </ul>
+      </div>
     </section>
   </div>
+
+  <div id="user-app-shell" hidden>
+  <section id="guest-landing" class="page-intro" aria-label="Configuração inicial">
+    <div class="page-intro-copy">
+      <button type="button" id="back-to-welcome" class="plain back-welcome-btn">← Como funciona</button>
+      <h1>Configure seu alerta de passagens</h1>
+      <p class="page-intro-lead">Preencha origem, destino e datas abaixo. Depois, basta confirmar no Telegram em 1 toque.</p>
+    </div>
+    <div class="page-intro-aside">
+      <a id="landing-existing-link" class="landing-secondary-btn" href="#" target="_blank" rel="noopener noreferrer" hidden>Já tenho viagens · Entrar ↗</a>
+    </div>
+  </section>
 
   <div id="user-logged-hero" class="user-hero-bar" hidden>
     <div class="user-hero">
-      <p class="eyebrow">ALERTAS AUTOMÁTICOS NO TELEGRAM</p>
-      <h1>Acompanhe passagens sem precisar buscar todo dia.</h1>
-      <p id="user-subtitle">Monte seu roteiro abaixo e ative os alertas gratuitos no Telegram em 1 toque.</p>
+      <h1>Minhas viagens</h1>
+      <p id="user-subtitle">Acompanhe suas ofertas e alertas automáticos no Telegram.</p>
     </div>
-    <div id="user-existing-bar" class="existing-user-box" hidden>
-      <span>Já tem viagens salvas?</span>
-      <a id="user-bot-link" class="existing-user-link" href="#" target="_blank" rel="noopener noreferrer">Entrar pelo Telegram ↗</a>
+    <div class="user-hero-actions">
+      <div id="user-existing-bar" class="existing-user-box" hidden>
+        <span>Já tem viagens salvas?</span>
+        <a id="user-bot-link" class="existing-user-link" href="#" target="_blank" rel="noopener noreferrer">Entrar pelo Telegram ↗</a>
+      </div>
     </div>
   </div>
 
-  <div id="user-workspace">
-    <section class="workspace">
+  <div id="user-workspace" class="split-layout">
+    <section id="user-form-section" class="workspace">
       <div class="section-head">
-        <div><p id="user-form-eyebrow" class="eyebrow">COMECE AGORA</p><h2 id="user-form-title">Configure seu alerta de passagens</h2></div>
-        <button type="button" class="plain" id="user-add-route" hidden>+ Monitorar outra viagem</button>
+        <div><h2 id="user-form-title">Configurar alerta</h2></div>
+        <button type="button" class="plain" id="user-add-route" hidden>+ Nova viagem</button>
       </div>
       <div id="user-tg-banner" class="tg-link-banner" hidden>
-        <span id="user-tg-text">Telegram vinculado automaticamente.</span>
+        <span id="user-tg-text">Telegram vinculado.</span>
         <button type="button" class="plain" id="user-tg-logout">Sair</button>
       </div>
       <div id="user-routes-bar" class="routes-bar" hidden>
-        <div class="routes-bar-head"><span class="field-caption">Suas viagens</span><small class="hint">Você pode acompanhar até 3 viagens ao mesmo tempo.</small></div>
+        <div class="routes-bar-head"><span class="field-caption">Suas viagens</span><small class="hint">Até 3 viagens simultâneas</small></div>
         <div id="user-route-tabs" class="route-tabs" role="tablist" aria-label="Suas viagens monitoradas"></div>
       </div>
 
       <form id="user-trip-form" class="trip-form-grid">
         <div id="user-route-meta" class="route-meta" hidden>
-          <label>Apelido da viagem (opcional)<input type="text" name="routeName" maxlength="80" placeholder="Ex.: Férias de julho"></label>
-          <label class="route-toggle"><input type="checkbox" name="routeEnabled" checked><span>Ativar alertas desta viagem</span></label>
-          <button type="button" class="plain danger-outline" id="user-remove-route">Remover viagem</button>
+          <label>Nome da viagem (opcional)<input type="text" name="routeName" maxlength="80" placeholder="Ex.: Férias de julho"></label>
+          <label class="route-toggle"><input type="checkbox" name="routeEnabled" checked><span>Alertas ativos</span></label>
+          <button type="button" class="plain danger-outline" id="user-remove-route">Remover</button>
         </div>
 
         <div class="trip-route-inputs">
-          <label>Tipo de viagem<select name="tripType"><option value="one_way">Só de ida</option><option value="round_trip">Ida e volta</option></select></label>
-          <div class="trip-field-wrap"><label>De onde você sai?<span class="destination-entry"><input id="origin-search" list="origin-options" autocomplete="off" placeholder="Cidade, aeroporto ou grupo (SAO, RIO)"><button type="button" id="add-origin" class="plain">Adicionar</button></span><datalist id="origin-options"></datalist></label><input name="origins" type="hidden"></div>
-          <div class="trip-field-wrap"><label>Para onde você vai?<span class="destination-entry"><input id="destination-search" list="destination-options" autocomplete="off" placeholder="Cidade, aeroporto ou grupo (SAO, RIO)"><button type="button" id="add-destination" class="plain">Adicionar</button></span><datalist id="destination-options"></datalist></label><input name="destinations" type="hidden"></div>
+          <label>Tipo<select name="tripType"><option value="one_way">Só de ida</option><option value="round_trip">Ida e volta</option></select></label>
+          <div class="trip-field-wrap"><label>Origem<span class="destination-entry"><input id="origin-search" list="origin-options" autocomplete="off" placeholder="Ex.: Aracaju, GRU ou SAO"><button type="button" id="add-origin" class="plain" title="Adicionar aeroporto de origem" aria-label="Adicionar origem">+</button></span><datalist id="origin-options"></datalist></label><input name="origins" type="hidden"></div>
+          <button type="button" id="swap-airports" class="plain swap-airports-btn" title="Inverter origem e destino" aria-label="Inverter origem e destino">⇄</button>
+          <div class="trip-field-wrap"><label>Destino<span class="destination-entry"><input id="destination-search" list="destination-options" autocomplete="off" placeholder="Ex.: São Paulo, GIG ou RIO"><button type="button" id="add-destination" class="plain" title="Adicionar aeroporto de destino" aria-label="Adicionar destino">+</button></span><datalist id="destination-options"></datalist></label><input name="destinations" type="hidden"></div>
         </div>
 
-        <div class="trip-selected-board">
+        <div class="trip-selected-board" hidden>
           <div class="trip-route-selected">
-            <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Origens selecionadas</span><span id="origin-summary"></span></div><div id="selected-origins" aria-label="Aeroportos de origem selecionados"></div></div>
-            <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Destinos selecionados</span><span id="selection-summary"></span></div><div id="selected-destinations" aria-label="Aeroportos de destino selecionados"></div></div>
+            <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Origens</span><span id="origin-summary"></span></div><div id="selected-origins" class="airport-chips" aria-label="Aeroportos de origem selecionados"></div></div>
+            <div class="trip-selected-pane"><div class="selection-heading"><span class="field-caption">Destinos</span><span id="selection-summary"></span></div><div id="selected-destinations" class="airport-chips" aria-label="Aeroportos de destino selecionados"></div></div>
           </div>
-          <small class="board-note">Grupos (SAO, RIO) incluem todos os aeroportos indicados. Use × para remover.</small>
+          <small class="board-note" hidden></small>
         </div>
 
         <div class="trip-dates-wrap" id="trip-dates-wrap">
@@ -118,62 +187,68 @@
             <div class="date-field"><span id="start-date-label" class="date-field-label">Partida a partir de</span><button type="button" id="start-date-trigger" class="date-trigger" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="start-date-label start-date-value"><span id="start-date-value" class="date-trigger-value is-placeholder">Selecionar data</span><svg class="date-trigger-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M6.5 2.5v3M13.5 2.5v3"/></svg></button><input type="hidden" name="startDate"></div>
             <div class="date-field"><span id="end-date-label" class="date-field-label">Partida até</span><button type="button" id="end-date-trigger" class="date-trigger" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="end-date-label end-date-value"><span id="end-date-value" class="date-trigger-value is-placeholder">Selecionar data</span><svg class="date-trigger-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M3 8.5h14M6.5 2.5v3M13.5 2.5v3"/></svg></button><input type="hidden" name="endDate"></div>
             <label>Adultos<input type="number" name="adults" min="1" max="9" step="1" value="1" required></label>
-            <label>Valor ideal (opcional)<input type="number" name="maxPrice" min="1" placeholder="Ex.: 800 (R$)"></label>
+            <label>Valor ideal (opcional)<span class="input-prefix-wrap"><span class="input-prefix" aria-hidden="true">R$</span><input type="number" name="maxPrice" min="1" placeholder="800"></span></label>
           </div>
         </div>
-        <p class="hint field-note">Se informar um valor ideal, passagens até esse preço ganham destaque especial aqui e no seu Telegram.</p>
+        <p class="hint field-note">Voos até o valor ideal ganham destaque aqui e no Telegram, sem ocultar os demais.</p>
 
-        <div class="trip-filters">
-          <label>Máximo de escalas<select name="maxStops"><option value="">Qualquer</option><option value="0">Somente voo direto</option><option value="1">Até 1 escala</option><option value="2">Até 2 escalas</option></select></label>
-          <label>Duração máxima<select name="maxDurationHours"><option value="">Qualquer</option><option value="4">Até 4h</option><option value="6">Até 6h</option><option value="8">Até 8h</option><option value="12">Até 12h</option><option value="18">Até 18h</option></select></label>
-          <label>Partida a partir das<input type="time" name="departureTimeStart"></label>
-          <label>Partida até as<input type="time" name="departureTimeEnd"></label>
-        </div>
-
-        <div class="trip-airlines-row">
-          <span class="field-caption">Companhias preferidas (opcional)</span>
-          <div class="weekday-picker airline-picker" id="user-airlines" role="group" aria-label="Companhias aéreas preferidas">
-            <label class="weekday-pill"><input type="checkbox" value="GOL">GOL</label>
-            <label class="weekday-pill"><input type="checkbox" value="LATAM">LATAM</label>
-            <label class="weekday-pill"><input type="checkbox" value="Azul">Azul</label>
-          </div>
-          <small class="hint">Deixe todas desmarcadas para pesquisar todas as companhias.</small>
-        </div>
-
-        <div class="trip-extra-row">
-          <div class="weekday-wrap">
-            <span class="field-caption">Dias da semana preferidos (opcional)</span>
-            <div class="weekday-picker" id="user-weekdays" role="group" aria-label="Dias da semana preferidos">
-              <label class="weekday-pill"><input type="checkbox" value="0">Dom</label>
-              <label class="weekday-pill"><input type="checkbox" value="1">Seg</label>
-              <label class="weekday-pill"><input type="checkbox" value="2">Ter</label>
-              <label class="weekday-pill"><input type="checkbox" value="3">Qua</label>
-              <label class="weekday-pill"><input type="checkbox" value="4">Qui</label>
-              <label class="weekday-pill"><input type="checkbox" value="5">Sex</label>
-              <label class="weekday-pill"><input type="checkbox" value="6">Sáb</label>
+        <details id="user-more-filters" class="more-filters-panel">
+          <summary>Mais filtros e resumo diário <span id="user-filters-count" class="filter-badge" hidden></span></summary>
+          <div class="more-filters-body">
+            <div class="trip-filters">
+              <label>Escalas<select name="maxStops"><option value="">Qualquer</option><option value="0">Somente voo direto</option><option value="1">Até 1 escala</option><option value="2">Até 2 escalas</option></select></label>
+              <label>Duração máxima<select name="maxDurationHours"><option value="">Qualquer</option><option value="4">Até 4h</option><option value="6">Até 6h</option><option value="8">Até 8h</option><option value="12">Até 12h</option><option value="18">Até 18h</option></select></label>
+              <label>Partida a partir das<input type="time" name="departureTimeStart"></label>
+              <label>Partida até as<input type="time" name="departureTimeEnd"></label>
             </div>
-            <small class="hint">Deixe todos desmarcados para pesquisar qualquer dia da semana.</small>
-          </div>
-          <div class="digest-wrap">
-            <div class="digest-inline">
-              <label class="digest-toggle"><input type="checkbox" name="dailyDigestEnabled"><span>Resumo diário no Telegram</span></label>
-              <input type="time" name="dailyDigestTime" class="digest-time" value="19:00" aria-label="Horário do resumo diário" hidden>
+
+            <div class="trip-airlines-row">
+              <span class="field-caption">Companhias preferidas</span>
+              <div class="weekday-picker airline-picker" id="user-airlines" role="group" aria-label="Companhias aéreas preferidas">
+                <label class="weekday-pill"><input type="checkbox" value="GOL">GOL</label>
+                <label class="weekday-pill"><input type="checkbox" value="LATAM">LATAM</label>
+                <label class="weekday-pill"><input type="checkbox" value="Azul">Azul</label>
+              </div>
+              <small class="hint">Desmarcado acompanha todas as companhias.</small>
             </div>
-            <small class="hint">Receba 1 resumo por dia com o menor preço atual desta viagem.</small>
+
+            <div class="trip-extra-row">
+              <div class="weekday-wrap">
+                <span class="field-caption">Dias da semana preferidos</span>
+                <div class="weekday-picker" id="user-weekdays" role="group" aria-label="Dias da semana preferidos">
+                  <label class="weekday-pill"><input type="checkbox" value="0">Dom</label>
+                  <label class="weekday-pill"><input type="checkbox" value="1">Seg</label>
+                  <label class="weekday-pill"><input type="checkbox" value="2">Ter</label>
+                  <label class="weekday-pill"><input type="checkbox" value="3">Qua</label>
+                  <label class="weekday-pill"><input type="checkbox" value="4">Qui</label>
+                  <label class="weekday-pill"><input type="checkbox" value="5">Sex</label>
+                  <label class="weekday-pill"><input type="checkbox" value="6">Sáb</label>
+                </div>
+                <small class="hint">Desmarcado pesquisa qualquer dia.</small>
+              </div>
+              <div class="digest-wrap">
+                <div class="digest-inline">
+                  <label class="digest-toggle"><input type="checkbox" name="dailyDigestEnabled"><span>Resumo diário no Telegram</span></label>
+                  <input type="time" name="dailyDigestTime" class="digest-time" value="19:00" aria-label="Horário do resumo diário" hidden>
+                </div>
+                <small class="hint">1 mensagem por dia com o menor preço atual desta viagem.</small>
+              </div>
+            </div>
           </div>
-        </div>
+        </details>
 
         <div class="control-actions">
           <button type="submit" id="user-save">Ativar alertas no Telegram</button>
-          <button type="button" class="user-search-btn" id="user-quick-search" hidden>⚡ Buscar agora</button>
-          <button type="button" class="plain" id="user-share-route">🔗 Compartilhar rota</button>
-          <button type="button" class="plain" id="user-test-tg" hidden>Testar meu Telegram</button>
+          <button type="button" class="plain" id="user-discard" hidden>Descartar</button>
+          <button type="button" class="plain" id="user-quick-search" hidden>Buscar agora</button>
+          <button type="button" class="plain" id="user-share-route">Compartilhar rota</button>
+          <button type="button" class="plain" id="user-test-tg" hidden>Testar Telegram</button>
         </div>
 
         <div id="user-pending-box" class="pending-activate-box" hidden>
           <div class="pending-activate-head">
             <div>
-              <strong>Quase lá! Falta só 1 toque no Telegram</strong>
+              <strong>Falta confirmar no Telegram</strong>
               <p id="user-pending-summary" class="hint"></p>
             </div>
             <button type="button" class="plain" id="user-pending-cancel">Editar</button>
@@ -181,83 +256,140 @@
           <div class="pending-activate-actions">
             <a id="user-pending-link" class="btn-link" href="#" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M21.9 4.2a1.2 1.2 0 0 0-1.3-.2L2.8 11a1.2 1.2 0 0 0 .1 2.2l4.4 1.5 1.7 5.3a1 1 0 0 0 1.6.4l2.5-2.3 4.6 3.4a1.3 1.3 0 0 0 2-.8L22.3 5.5a1.2 1.2 0 0 0-.4-1.3ZM9.4 14.3l8.6-6.2-6.8 7.5-.4 2.7-1.4-4Z"/></svg>
-              <span>Abrir Telegram e ativar viagem</span>
+              <span>Abrir Telegram e ativar</span>
             </a>
-            <span class="pending-live-status">⏳ Aguardando você tocar em <strong>Iniciar</strong> no Telegram — esta página atualiza sozinha!</span>
+            <span class="pending-live-status">Toque em <strong>Iniciar</strong> no bot — esta tela atualiza automaticamente.</span>
           </div>
         </div>
 
-        <div class="control-feedback">
-          <p id="user-notice" role="status" aria-live="polite">Escolha origem, destino e datas acima para ativar seus alertas gratuitos no Telegram.</p>
+        <div id="user-feedback" class="control-feedback" data-state="info">
+          <p id="user-notice" role="status" aria-live="polite">Informe origem, destino e datas para ativar alertas gratuitos no Telegram.</p>
           <p id="user-schedule-hint" class="hint"></p>
         </div>
       </form>
     </section>
 
-    <div id="user-linked-offers" hidden>
-      <section class="metrics metrics--user" aria-label="Resumo das suas ofertas">
-        <article><span>MENOR PREÇO ENCONTRADO</span><strong id="u-lowest">—</strong><small>Entre as suas cotações</small></article>
-        <article><span>COTAÇÕES SALVAS</span><strong id="u-count">0</strong><small>Das suas viagens monitoradas</small></article>
-        <article><span>ÚLTIMA COTAÇÃO</span><strong id="u-latest">—</strong><small>Horário do seu navegador</small></article>
+    <div id="user-guest-aside" class="user-summary-col">
+      <section class="workspace summary-card" aria-label="Como funciona o seu painel">
+        <div class="summary-card-head">
+          <h2>Como funciona</h2>
+        </div>
+        <div class="summary-info-box">
+          <ol class="guest-checklist">
+            <li><strong>Monte sua rota ao lado</strong> com aeroportos, datas e valor ideal opcional.</li>
+            <li><strong>Confirme no Telegram</strong> sem criar conta nem cadastrar senha.</li>
+            <li><strong>Acompanhe por aqui</strong> o menor preço, a tendência diária e o calendário mensal.</li>
+          </ol>
+        </div>
+        <div class="summary-card-actions">
+          <a id="aside-existing-link" class="landing-secondary-btn" href="#" target="_blank" rel="noopener noreferrer" hidden>Já tenho viagens · Entrar ↗</a>
+          <p class="hint">Gratuito · até 3 viagens simultâneas.</p>
+        </div>
       </section>
+    </div>
 
-      <section class="workspace history-section">
-        <div class="section-head">
-          <div><p class="eyebrow">SUAS OFERTAS</p><h2>Passagens encontradas</h2></div>
-          <div class="refresh-control"><button type="button" id="u-refresh" title="Recarrega a lista com as cotações já salvas no servidor">Recarregar ofertas</button><span id="u-refresh-status" role="status" aria-live="polite">Aguardando atualização</span></div>
+    <div id="user-linked-offers" class="user-summary-col" hidden>
+      <section class="workspace summary-card" aria-label="Resumo das suas ofertas">
+        <div class="summary-card-head">
+          <h2>Resumo de preços</h2>
+          <button type="button" class="plain summary-refresh-btn" id="u-summary-refresh">Atualizar</button>
         </div>
 
-        <div class="history-toolbar">
-          <div class="view-tabs" role="tablist" aria-label="Visualização das suas ofertas">
-            <button type="button" id="u-tab-table" class="view-tab" role="tab" aria-selected="true" aria-controls="u-panel-table">Ofertas (tabela)</button>
-            <button type="button" id="u-tab-chart" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-chart">Evolução (gráfico)</button>
-            <button type="button" id="u-tab-calendar" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-calendar">Calendário de preços</button>
-          </div>
-          <div class="table-actions">
-            <select id="u-route-filter" class="compact-select" aria-label="Filtrar por viagem" hidden><option value="">Todas as viagens</option></select>
-            <button type="button" id="u-date-chip" class="date-filter-chip" hidden></button>
-            <span id="u-table-count" class="tag"></span>
-            <label id="u-dedupe-wrap" class="dedupe-toggle"><input type="checkbox" id="u-dedupe" checked><span>Agrupar voos repetidos</span></label>
-            <select id="u-sort" class="compact-select" aria-label="Ordenar ofertas"><option value="price" selected>Menor preço</option><option value="recent">Mais recentes</option><option value="departure">Data da viagem</option></select>
-          </div>
+        <select id="u-summary-route-filter" class="compact-select summary-route-select" aria-label="Filtrar resumo por viagem" hidden><option value="">Todas as viagens</option></select>
+
+        <div class="summary-mini-metrics">
+          <div><span>Menor preço</span><strong id="u-lowest">—</strong></div>
+          <div><span>Registros</span><strong id="u-count">0</strong></div>
+          <div><span>Atualizado</span><strong id="u-latest">—</strong></div>
         </div>
 
-        <div id="u-best-day-banner" class="best-day-banner" hidden></div>
+        <div id="u-summary-best" class="summary-best"><p class="hint">Carregando suas ofertas…</p></div>
+        <button type="button" id="u-summary-sparkline" class="summary-sparkline" title="Abrir gráfico completo do histórico de preços" hidden></button>
+        <div id="u-summary-top-list" class="summary-top-list" hidden></div>
 
-        <div id="u-panel-table" role="tabpanel" aria-labelledby="u-tab-table">
-          <div class="table-wrap">
-            <table><thead><tr><th>Rota</th><th>Partida</th><th>Companhia</th><th>Escalas / Conexões</th><th>Preço</th><th>Consulta</th></tr></thead><tbody id="u-rows"></tbody></table>
+        <div class="summary-card-actions">
+          <button type="button" id="u-open-full-history" class="summary-primary-btn">Abrir painel completo</button>
+          <div class="summary-quick-tabs">
+            <button type="button" class="plain" id="u-open-full-chart">Histórico</button>
+            <button type="button" class="plain" id="u-open-full-calendar">Calendário</button>
           </div>
-          <div id="u-pagination-bar" class="pagination-bar" hidden>
-            <span id="u-page-summary" class="hint"></span>
-            <div class="pagination-controls">
-              <select id="u-page-size" class="compact-select" aria-label="Ofertas por página"><option value="5" selected>5 por página</option><option value="10">10 por página</option><option value="20">20 por página</option></select>
-              <button type="button" class="plain" id="u-page-prev">← Anterior</button>
-              <span id="u-page-indicator" class="page-indicator">1 / 1</span>
-              <button type="button" class="plain" id="u-page-next">Próxima →</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  </div>
+
+  <div id="u-history-modal" class="history-modal" role="dialog" aria-modal="true" aria-labelledby="u-history-modal-title" hidden>
+    <div class="history-modal-backdrop" id="u-history-modal-backdrop"></div>
+    <div class="history-modal-dialog">
+      <section class="workspace history-section modal-shell">
+        <div class="modal-header">
+          <div class="modal-header-top">
+            <div class="modal-title-group">
+              <h2 id="u-history-modal-title">Ofertas e histórico de preços</h2>
+              <span id="u-refresh-status" class="modal-subtitle" role="status" aria-live="polite"></span>
+            </div>
+            <div class="modal-header-actions">
+              <button type="button" class="plain" id="u-refresh" title="Recarrega os preços já salvos no servidor">Atualizar</button>
+              <button type="button" class="plain modal-close-btn" id="u-close-full-history" title="Fechar (Esc)" aria-label="Fechar painel completo">✕</button>
+            </div>
+          </div>
+          <div class="modal-nav-bar">
+            <div class="view-tabs" role="tablist" aria-label="Visualização das suas ofertas">
+              <button type="button" id="u-tab-table" class="view-tab" role="tab" aria-selected="true" aria-controls="u-panel-table">Ofertas</button>
+              <button type="button" id="u-tab-chart" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-chart">Histórico de preços</button>
+              <button type="button" id="u-tab-calendar" class="view-tab" role="tab" aria-selected="false" aria-controls="u-panel-calendar">Calendário</button>
+            </div>
+            <div class="modal-nav-right">
+              <select id="u-route-filter" class="compact-select" aria-label="Filtrar por viagem" hidden><option value="">Todas as viagens</option></select>
+              <button type="button" id="u-date-chip" class="date-filter-chip" title="Remover filtro de data" hidden></button>
+              <span id="u-table-count" class="modal-count-pill"></span>
             </div>
           </div>
         </div>
 
-        <div id="u-panel-chart" role="tabpanel" aria-labelledby="u-tab-chart" hidden>
-          <div class="chart-toolbar">
-            <p id="u-chart-hint" class="hint">Cada ponto representa o menor preço observado no dia da consulta.</p>
-            <div class="chart-mode-tabs" role="group" aria-label="Agrupamento do gráfico">
-              <button type="button" id="u-chart-by-checked" class="chart-mode-btn" aria-pressed="true">Por dia da consulta</button>
-              <button type="button" id="u-chart-by-departure" class="chart-mode-btn" aria-pressed="false">Por data da viagem</button>
+        <div class="modal-body">
+          <div id="u-best-day-banner" class="best-day-banner" hidden></div>
+
+          <div id="u-panel-table" role="tabpanel" aria-labelledby="u-tab-table">
+            <div class="table-controls-row table-controls-row--user">
+              <label id="u-dedupe-wrap" class="dedupe-toggle"><input type="checkbox" id="u-dedupe" checked><span>Ocultar repetidos</span></label>
+              <div class="sort-group"><span class="sort-label">Ordenar por</span><select id="u-sort" class="compact-select" aria-label="Ordenar ofertas"><option value="price" selected>Menor preço</option><option value="recent">Mais recentes</option><option value="departure">Data da viagem</option></select></div>
+            </div>
+            <div class="table-wrap">
+              <table class="offers-table"><thead><tr><th>Rota</th><th>Partida</th><th>Companhia</th><th>Escalas / Conexões</th><th class="col-price">Preço</th><th class="col-actions">Ações</th></tr></thead><tbody id="u-rows"></tbody></table>
+            </div>
+            <div id="u-pagination-bar" class="pagination-bar" hidden>
+              <span id="u-page-summary" class="hint"></span>
+              <div class="pagination-controls">
+                <select id="u-page-size" class="compact-select" aria-label="Ofertas por página"><option value="5" selected>5 por página</option><option value="10">10 por página</option><option value="20">20 por página</option></select>
+                <button type="button" class="plain" id="u-page-prev">← Anterior</button>
+                <span id="u-page-indicator" class="page-indicator">1 / 1</span>
+                <button type="button" class="plain" id="u-page-next">Próxima →</button>
+              </div>
             </div>
           </div>
-          <div id="u-chart" class="chart"></div>
-          <div class="legend"><span id="u-chart-legend-label" class="legend-main">● Menor preço por dia da consulta</span> <span>Valores em BRL · sem garantia de disponibilidade</span></div>
-        </div>
 
-        <div id="u-panel-calendar" role="tabpanel" aria-labelledby="u-tab-calendar" hidden>
-          <div id="u-price-calendar" class="price-cal"></div>
+          <div id="u-panel-chart" role="tabpanel" aria-labelledby="u-tab-chart" hidden>
+            <div class="chart-toolbar">
+              <p id="u-chart-hint" class="hint">Menor preço observado por dia da consulta.</p>
+              <div class="chart-mode-tabs" role="group" aria-label="Agrupamento do gráfico">
+                <button type="button" id="u-chart-by-checked" class="chart-mode-btn" aria-pressed="true">Por dia da consulta</button>
+                <button type="button" id="u-chart-by-departure" class="chart-mode-btn" aria-pressed="false">Por data da viagem</button>
+              </div>
+            </div>
+            <div id="u-chart" class="chart"></div>
+            <div class="legend"><span id="u-chart-legend-label" class="legend-main">● Menor preço por dia da consulta</span> <span>Valores em BRL · confirme disponibilidade no site da companhia</span></div>
+          </div>
+
+          <div id="u-panel-calendar" role="tabpanel" aria-labelledby="u-tab-calendar" hidden>
+            <div id="u-price-calendar" class="price-cal"></div>
+          </div>
         </div>
       </section>
     </div>
   </div>
 
-  <footer>Radar de Passagens · Alertas no Telegram<br>Links abrem uma pesquisa para a rota e data. Preços e bagagem devem ser confirmados antes da compra.</footer>
+  <footer>Radar de Passagens · Links abrem pesquisa no Google Voos. Confirme preço e bagagem antes de comprar.</footer>
 </main>
 </body></html>

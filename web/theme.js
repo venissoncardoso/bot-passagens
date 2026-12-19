@@ -15,7 +15,7 @@ function applyTheme(theme) {
   const isDark = theme === 'dark';
   document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', isDark ? '#0b1922' : '#0f3340');
+  if (meta) meta.setAttribute('content', isDark ? '#0b1120' : '#0f4c5c');
   const btn = document.getElementById('theme-toggle');
   if (btn) {
     btn.setAttribute('aria-checked', String(isDark));
@@ -29,8 +29,17 @@ function applyTheme(theme) {
 let currentTheme = preferredTheme();
 applyTheme(currentTheme);
 
-document.getElementById('theme-toggle')?.addEventListener('click', () => {
-  currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem(STORAGE_KEY, currentTheme); } catch {}
+function bindThemeToggle() {
   applyTheme(currentTheme);
-});
+  document.getElementById('theme-toggle')?.addEventListener('click', () => {
+    currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem(STORAGE_KEY, currentTheme); } catch {}
+    applyTheme(currentTheme);
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bindThemeToggle, { once: true });
+} else {
+  bindThemeToggle();
+}

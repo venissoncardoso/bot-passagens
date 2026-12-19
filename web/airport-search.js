@@ -19,6 +19,27 @@ export function resolveAirport(catalog, text) {
 export function airportPicker(catalog, form, { onChange } = {}) {
   const fullCatalog = [...airportGroups, ...catalog];
   const labelFor = code => { const found = fullCatalog.find(a=>a.code===code); return found ? airportShortLabel(found) : code; };
+  const board = form.querySelector('.trip-selected-board');
+  const boardNote = board?.querySelector('.board-note');
+
+  function syncBoardVisibility() {
+    if (!board || !originSide || !destinationSide) return;
+    const origs = originSide.selection();
+    const dests = destinationSide.selection();
+    const hasAny = origs.length > 0 || dests.length > 0;
+    board.hidden = !hasAny;
+    if (boardNote) {
+      const hasSao = origs.includes('SAO') || dests.includes('SAO');
+      const hasGroup = hasSao || origs.includes('RIO') || dests.includes('RIO');
+      boardNote.hidden = !hasGroup;
+      if (hasSao) {
+        boardNote.textContent = 'SAO inclui GRU, CGH e VCP (Viracopos fica em Campinas).';
+      } else if (hasGroup) {
+        boardNote.textContent = 'RIO inclui GIG (Galeão) e SDU (Santos Dumont).';
+      }
+    }
+  }
+
   function attachSuggestions(input, id, onSelect) {
     input.removeAttribute('list');
     const list=document.createElement('div'); list.id=id+'-popup'; list.className='airport-suggestions'; list.hidden=true;
@@ -51,6 +72,7 @@ export function airportPicker(catalog, form, { onChange } = {}) {
     });
     return close;
   }
+
   function createSide({ inputId, listId, addButtonId, chipsId, summaryId, hiddenName, emptyText, removeTitle }) {
     const input = document.getElementById(inputId);
     const chips = document.getElementById(chipsId);
@@ -69,34 +91,33 @@ export function airportPicker(catalog, form, { onChange } = {}) {
       chips.replaceChildren();
       const expanded = expandDestinations(selected);
       if (hidden) hidden.value = expanded.join(',');
-      if (summary) summary.textContent = `${expanded.length} ${expanded.length === 1 ? 'aeroporto incluído' : 'aeroportos incluídos'}`;
+      if (summary) summary.textContent = expanded.length ? `${expanded.length} ${expanded.length === 1 ? 'aeroporto' : 'aeroportos'}` : '';
       if (!selected.length) {
         const empty=document.createElement('p');empty.className='selection-empty';empty.textContent=emptyText;chips.append(empty);
       }
       for (const code of selected) {
         const airport = fullCatalog.find(a=>a.code===code);
-        const card=document.createElement('div');card.className='selected-airport-card'+(airport?.members?' selected-airport-card--group':'');
-        const heading=document.createElement('div');heading.className='selected-airport-heading';
-        const title=document.createElement('strong');title.textContent=airport?.city || code;
-        const badge=document.createElement('span');badge.className='selected-airport-code';badge.textContent=code;
-        const remove=document.createElement('button');remove.type='button';remove.className='remove-airport';remove.textContent='×';remove.title=removeTitle;remove.setAttribute('aria-label',removeTitle+' '+labelFor(code));
+        const chip=document.createElement('span');
+        chip.className='airport-chip'+(airport?.members?' airport-chip--group':'');
+        const codeEl=document.createElement('strong');
+        codeEl.className='airport-chip-code';
+        codeEl.textContent=code;
+        const nameEl=document.createElement('span');
+        nameEl.className='airport-chip-name';
+        nameEl.textContent=airport?.members
+          ? `${airport.city || code} (${airport.members.join(', ')})`
+          : (airport?.city || airport?.name || code);
+        const remove=document.createElement('button');
+        remove.type='button';
+        remove.className='airport-chip-remove';
+        remove.textContent='×';
+        remove.title=removeTitle;
+        remove.setAttribute('aria-label',removeTitle+' '+labelFor(code));
         remove.addEventListener('click',()=>{selected=selected.filter(c=>c!==code);paint();input.focus();});
-        heading.append(title,badge,remove);card.append(heading);
-        const description=document.createElement('p');description.className='selected-airport-description';description.textContent=airport?.members ? `Todos os aeroportos · ${airport.members.length} incluídos` : airport?.name || 'Aeroporto selecionado';card.append(description);
-        if(airport?.members){
-          const members=document.createElement('div');members.className='selected-airport-members';
-          for(const member of airport.members){const tag=document.createElement('span');const found=catalog.find(a=>a.code===member);tag.textContent=member+' · '+({GRU:'Guarulhos',CGH:'Congonhas',VCP:'Viracopos',GIG:'Galeão',SDU:'Santos Dumont'}[member]||found?.city||member);members.append(tag);}
-          card.append(members);
-          if(code==='SAO'){const note=document.createElement('p');note.className='selected-airport-note';note.textContent='Viracopos fica em Campinas. Considere o deslocamento até São Paulo.';card.append(note);}
-        } else {
-          const meta=document.createElement('div');meta.className='selected-airport-members selected-airport-meta';
-          const kind=document.createElement('span');kind.textContent='Aeroporto individual';
-          meta.append(kind);
-          if(airport?.country){const country=document.createElement('span');country.textContent='País: '+airport.country;meta.append(country);}
-          card.append(meta);
-        }
-        chips.append(card);
+        chip.append(codeEl,nameEl,remove);
+        chips.append(chip);
       }
+      syncBoardVisibility();
       if (!silent) notify();
     }
     function add() {
@@ -109,32 +130,49 @@ export function airportPicker(catalog, form, { onChange } = {}) {
     }
     const close = attachSuggestions(input, listId, add);
     input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();add();}});
-    document.getElementById(addButtonId).addEventListener('click',()=>{add();if(!input.value)close();});
+    document.getElementById(addButtonId)?.addEventListener('click',()=>{add();if(!input.value)close();});
     return {
       fill(codes) { input.value=''; input.setCustomValidity(''); selected=[...(codes ?? []).filter(Boolean)]; paint(true); },
+      setSelection(codes) { input.value=''; input.setCustomValidity(''); selected=[...(codes ?? []).filter(Boolean)]; paint(false); },
       confirmPending(label) { if(input.value.trim()) { add(); if(input.value.trim()) throw Error(`Confirme ${label} digitado antes de salvar.`); } },
       selection: () => [...selected],
       expanded: () => expandDestinations(selected)
     };
   }
-  const originSide = createSide({
+
+  let originSide = null;
+  let destinationSide = null;
+  originSide = createSide({
     inputId: 'origin-search', listId: 'origin-options', addButtonId: 'add-origin',
     chipsId: 'selected-origins', summaryId: 'origin-summary', hiddenName: 'origins',
-    emptyText: 'Nenhuma origem selecionada. Busque uma cidade, aeroporto ou grupo (SAO, RIO) acima.',
+    emptyText: 'Nenhuma origem ainda.',
     removeTitle: 'Remover origem'
   });
-  const destinationSide = createSide({
+  destinationSide = createSide({
     inputId: 'destination-search', listId: 'destination-options', addButtonId: 'add-destination',
     chipsId: 'selected-destinations', summaryId: 'selection-summary', hiddenName: 'destinations',
-    emptyText: 'Nenhum destino selecionado. Busque uma cidade, aeroporto ou grupo (SAO, RIO) acima.',
+    emptyText: 'Nenhum destino ainda.',
     removeTitle: 'Remover destino'
   });
+
+  const swapBtn = form.querySelector('#swap-airports') || document.getElementById('swap-airports');
+  swapBtn?.addEventListener('click', () => {
+    const prevOrigins = originSide.selection();
+    const prevDestinations = destinationSide.selection();
+    if (!prevOrigins.length && !prevDestinations.length) return;
+    originSide.fill(prevDestinations);
+    destinationSide.setSelection(prevOrigins);
+  });
+
+  syncBoardVisibility();
+
   return {
     fill(config) {
       const initialOrigins = config.originSelection ?? (Array.isArray(config.origins) && config.origins.length ? config.origins : (config.origin ? [config.origin] : []));
       const initialDestinations = config.destinationSelection ?? config.destinations ?? [];
       originSide.fill(initialOrigins);
       destinationSide.fill(initialDestinations);
+      syncBoardVisibility();
     },
     draftValues() {
       const origins = originSide.expanded();
