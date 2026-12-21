@@ -1,4 +1,4 @@
-const CACHE_NAME = 'radar-passagens-v8';
+const CACHE_NAME = 'radar-passagens-v9';
 const STATIC_ASSETS = ['/style.css', '/icon-192.png', '/icon-512.png', '/bot-avatar.jpg', '/manifest.json'];
 
 self.addEventListener('install', event => {

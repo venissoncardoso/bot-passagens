@@ -207,17 +207,20 @@
             </div>
             <input type="hidden" name="flexDays" value="0">
           </div>
+          <div class="trip-quick-prefs">
+            <label>Turno da ida<select name="departureShift"><option value="">Qualquer turno</option><option value="madrugada">Madrugada (00h–06h)</option><option value="manha">Manhã (06h–12h)</option><option value="tarde">Tarde (12h–18h)</option><option value="noite">Noite (18h–00h)</option></select></label>
+            <label id="user-ret-shift-wrap" hidden>Turno da volta<select name="returnShift"><option value="">Qualquer turno</option><option value="madrugada">Madrugada (00h–06h)</option><option value="manha">Manhã (06h–12h)</option><option value="tarde">Tarde (12h–18h)</option><option value="noite">Noite (18h–00h)</option></select></label>
+            <label>Escalas<select name="maxStops"><option value="">Qualquer</option><option value="0">Somente voo direto</option><option value="1">Até 1 escala</option><option value="2">Até 2 escalas</option></select></label>
+          </div>
         </div>
         <p class="hint field-note">Voos até o valor ideal ganham destaque aqui e no Telegram, sem ocultar os demais.</p>
 
         <details id="user-more-filters" class="more-filters-panel">
           <summary>Mais filtros <span id="user-filters-count" class="filter-badge" hidden></span></summary>
           <div class="more-filters-body">
-            <div class="trip-filters">
+            <div class="trip-filters trip-filters--compact">
               <label>Classe<select name="travelClass"><option value="1">Econômica</option><option value="2">Econômica Premium</option><option value="3">Executiva</option><option value="4">Primeira</option></select></label>
               <label>Duração máxima<select name="maxDurationHours"><option value="">Qualquer</option><option value="4">Até 4h</option><option value="6">Até 6h</option><option value="8">Até 8h</option><option value="12">Até 12h</option><option value="18">Até 18h</option></select></label>
-              <label>Turno da ida<select name="departureShift"><option value="">Qualquer turno</option><option value="madrugada">Madrugada (00h–06h)</option><option value="manha">Manhã (06h–12h)</option><option value="tarde">Tarde (12h–18h)</option><option value="noite">Noite (18h–00h)</option></select></label>
-              <label id="user-ret-shift-wrap" hidden>Turno da volta<select name="returnShift"><option value="">Qualquer turno</option><option value="madrugada">Madrugada (00h–06h)</option><option value="manha">Manhã (06h–12h)</option><option value="tarde">Tarde (12h–18h)</option><option value="noite">Noite (18h–00h)</option></select></label>
             </div>
 
             <div class="trip-airlines-row">

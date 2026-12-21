@@ -158,8 +158,6 @@ function syncOptionalFiltersBadge() {
     let count = 0;
     if (Number(field('travelClass')?.value) > 1) count++;
     if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
-    if (field('departureShift')?.value) count++;
-    if (field('tripType')?.value === 'round_trip' && field('returnShift')?.value) count++;
     if (readAirlines().length) count++;
     if (readWeekdays().length) count++;
     filtersCountBadge.hidden = count === 0;
@@ -432,6 +430,7 @@ async function loadRouteIntoForm(route) {
   field('endDate').value = route.endDate ?? '';
   field('adults').value = route.adults ?? 1;
   field('maxPrice').value = route.maxPrice ?? '';
+  if (field('maxStops')) field('maxStops').value = route.maxStops ?? '';
   if (field('maxDurationHours')) field('maxDurationHours').value = route.maxDurationHours ?? '';
   fillAirlines(route.airlines ?? []);
   fillWeekdays(route.departureWeekdays ?? []);
@@ -477,7 +476,7 @@ async function captureActiveRoute(strict = true) {
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
-    maxStops: null,
+    maxStops: field('maxStops')?.value === '' || !field('maxStops') ? null : Number(field('maxStops').value),
     maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
     departureWeekdays: readWeekdays(),
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),

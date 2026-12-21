@@ -1527,6 +1527,14 @@ input, select {
   border-color: var(--primary);
   color: #ffffff;
 }
+.trip-quick-prefs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.trip-quick-prefs label { min-width: 0; font-size: .88rem; }
+.trip-filters--compact { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 .date-day.is-in-range {
   background: var(--accent-soft-2);
   color: var(--accent-text);

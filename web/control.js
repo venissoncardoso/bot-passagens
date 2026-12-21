@@ -132,7 +132,7 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
   }
 }));
 pickerReady.catch(() => { setControlFeedback('Falha ao carregar o catálogo de aeroportos. Recarregue a página.', 'error'); disableAll(); });
-const routeFields = ['tripType','travelClass','flexDays','startDate','endDate','adults','maxPrice','maxDurationHours','telegramChatId'];
+const routeFields = ['tripType','travelClass','flexDays','startDate','endDate','adults','maxPrice','maxStops','maxDurationHours','telegramChatId'];
 const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
@@ -180,8 +180,6 @@ function syncAdminFiltersBadge() {
     let count = 0;
     if (Number(field('travelClass')?.value) > 1) count++;
     if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
-    if (field('departureShift')?.value) count++;
-    if (field('tripType')?.value === 'round_trip' && field('returnShift')?.value) count++;
     if (readAdminAirlines().length) count++;
     if (readAdminWeekdays().length) count++;
     if (field('telegramChatId')?.value?.trim()) count++;
@@ -435,6 +433,10 @@ function renderAdminUsersOverview() {
 }
 async function loadRouteIntoForm(route) {
   (await pickerReady).fill(route);
+  if (route.maxStops !== undefined && route.maxStops !== null && field('maxStops')) {
+    const select = field('maxStops');
+    if (![...select.options].some(o => o.value === String(route.maxStops))) select.append(new Option(`Até ${route.maxStops} escalas`, String(route.maxStops)));
+  }
   field('routeName').value = route.customName ?? '';
   field('routeEnabled').checked = route.enabled !== false;
   for (const name of routeFields) if (field(name)) field(name).value = route[name] ?? '';
@@ -488,7 +490,7 @@ async function captureActiveRoute(strict = true) {
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
-    maxStops: null,
+    maxStops: field('maxStops')?.value === '' || !field('maxStops') ? null : Number(field('maxStops').value),
     maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
     departureWeekdays: readAdminWeekdays(),
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
