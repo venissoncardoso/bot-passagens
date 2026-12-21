@@ -144,8 +144,9 @@ function insightFor(o, stats) {
   if (!g || g.days < 2) return null;
   const isHistoricalLow = g.maxDailyLow > g.minPrice + 1e-9 && o.price <= g.minPrice + 1e-9;
   const pct = g.avgPrice > 0 ? Math.round(((g.avgPrice - o.price) / g.avgPrice) * 100) : 0;
-  const discountPct = g.days >= 3 && pct >= 5 ? pct : 0;
-  return isHistoricalLow || discountPct ? { isHistoricalLow, discountPct, days: g.days } : null;
+  const discountPct = (g.days >= 3 && pct >= 5) || pct >= 20 ? pct : 0;
+  const isFlashDrop = discountPct >= 20;
+  return isHistoricalLow || discountPct ? { isHistoricalLow, isFlashDrop, discountPct, days: g.days } : null;
 }
 function formatDuration(mins) {
   if (!Number.isInteger(mins) || mins <= 0) return '';
@@ -311,9 +312,15 @@ function render() {
       const tag = document.createElement('span');
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
       tag.textContent = within
-        ? (ins?.isHistoricalLow ? `★ Ideal · Menor em ${ins.days}d` : `★ Até ${money(target)}`)
+        ? (ins?.isFlashDrop ? `★ Ideal · Queda -${ins.discountPct}%` : (ins?.isHistoricalLow ? `★ Ideal · Menor em ${ins.days}d` : `★ Até ${money(target)}`))
         : `+${money(o.price - target)}`;
       priceTd.append(tag);
+    } else if (ins?.isFlashDrop) {
+      row.className = 'offer-target';
+      const flashTag = document.createElement('span');
+      flashTag.className = 'price-badge flash-drop';
+      flashTag.textContent = `Queda -${ins.discountPct}%`;
+      priceTd.append(flashTag);
     } else if (ins?.isHistoricalLow) {
       row.className = 'offer-target';
       const lowTag = document.createElement('span');
@@ -413,6 +420,9 @@ function renderSummaryCard(records, allStats, targetFor) {
   if (target !== null && best.price <= target) {
     badge.className = 'price-badge in-target';
     badge.textContent = `Dentro do valor ideal (${money(target)})`;
+  } else if (ins?.isFlashDrop) {
+    badge.className = 'price-badge flash-drop';
+    badge.textContent = `Queda relâmpago (-${ins.discountPct}%)`;
   } else if (ins?.isHistoricalLow) {
     badge.className = 'price-badge record-low';
     badge.textContent = `Menor em ${ins.days} dias`;

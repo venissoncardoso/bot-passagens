@@ -1,5 +1,81 @@
 const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const holidayCache = new Map();
+
+export function easterSundayIso(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return toIsoDate(year, month - 1, day);
+}
+
+export function brazilHolidaysForYear(year) {
+  if (holidayCache.has(year)) return holidayCache.get(year);
+  const easter = easterSundayIso(year);
+  const entries = [
+    [`${year}-01-01`, 'Confraternização Universal'],
+    [shiftIsoDate(easter, -48), 'Carnaval (segunda)'],
+    [shiftIsoDate(easter, -47), 'Carnaval'],
+    [shiftIsoDate(easter, -2), 'Sexta-feira Santa'],
+    [easter, 'Páscoa'],
+    [`${year}-04-21`, 'Tiradentes'],
+    [`${year}-05-01`, 'Dia do Trabalho'],
+    [shiftIsoDate(easter, 60), 'Corpus Christi'],
+    [`${year}-09-07`, 'Independência do Brasil'],
+    [`${year}-10-12`, 'Nossa Sra. Aparecida'],
+    [`${year}-11-02`, 'Finados'],
+    [`${year}-11-15`, 'Proclamação da República'],
+    [`${year}-11-20`, 'Consciência Negra'],
+    [`${year}-12-25`, 'Natal']
+  ];
+  const map = new Map(entries.sort(([a], [b]) => a.localeCompare(b)));
+  holidayCache.set(year, map);
+  return map;
+}
+
+export function holidayName(iso) {
+  const parsed = parseIsoDate(iso);
+  if (!parsed) return '';
+  return brazilHolidaysForYear(parsed.year).get(iso) ?? '';
+}
+
+export function nextHolidayRange(now = new Date()) {
+  const today = todayIso(now);
+  const tomorrow = shiftIsoDate(today, 1);
+  const year = now.getFullYear();
+  const candidates = [
+    ...brazilHolidaysForYear(year).entries(),
+    ...brazilHolidaysForYear(year + 1).entries()
+  ].sort(([a], [b]) => a.localeCompare(b));
+  const next = candidates.find(([iso]) => iso >= tomorrow);
+  if (!next) return null;
+  const [hIso, name] = next;
+  const p = parseIsoDate(hIso);
+  const dow = new Date(p.year, p.month, p.day).getDay();
+  let startDate = hIso;
+  let endDate = shiftIsoDate(hIso, 2);
+  if (dow === 1) { startDate = shiftIsoDate(hIso, -3); endDate = hIso; }
+  else if (dow === 2) { startDate = shiftIsoDate(hIso, -3); endDate = hIso; }
+  else if (dow === 3) { startDate = shiftIsoDate(hIso, -1); endDate = shiftIsoDate(hIso, 2); }
+  else if (dow === 4) { startDate = hIso; endDate = shiftIsoDate(hIso, 3); }
+  else if (dow === 5) { startDate = hIso; endDate = shiftIsoDate(hIso, 2); }
+  else if (dow === 6) { startDate = shiftIsoDate(hIso, -1); endDate = shiftIsoDate(hIso, 1); }
+  else if (dow === 0) { startDate = shiftIsoDate(hIso, -2); endDate = hIso; }
+  if (startDate < tomorrow) startDate = tomorrow;
+  if (endDate <= startDate) endDate = shiftIsoDate(startDate, 2);
+  return { startDate, endDate, holidayDate: hIso, name };
+}
 
 export function pad2(n) {
   return String(n).padStart(2, '0');
@@ -63,6 +139,10 @@ export function computePresetRange(preset, { startDate = '', isRoundTrip = false
     const span = preset === 'plus7' ? 7 : 15;
     const anchor = startDate && startDate >= today ? startDate : tomorrow;
     return { startDate: anchor, endDate: shiftIsoDate(anchor, span) };
+  }
+  if (preset === 'nextHoliday') {
+    const hol = nextHolidayRange(now);
+    return hol ? { startDate: hol.startDate, endDate: hol.endDate, label: hol.name } : null;
   }
   if (preset === 'nextMonth') {
     const firstNext = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -294,7 +374,7 @@ export function dateRangePicker({
 
     const presets = document.createElement('div');
     presets.className = 'date-popover-presets';
-    for (const [id, text] of [['weekend', 'Fim de semana'], ['plus7', '+7 dias'], ['plus15', '+15 dias'], ['nextMonth', 'Próximo mês']]) {
+    for (const [id, text] of [['weekend', 'Fim de semana'], ['nextHoliday', 'Próximo feriado'], ['plus7', '+7 dias'], ['plus15', '+15 dias'], ['nextMonth', 'Próximo mês']]) {
       const pBtn = document.createElement('button');
       pBtn.type = 'button';
       pBtn.className = 'date-preset-btn';
@@ -364,10 +444,15 @@ export function dateRangePicker({
       btn.dataset.iso = iso;
       btn.textContent = String(Number(iso.slice(-2)));
       const isPast = iso < today;
+      const hName = holidayName(iso);
       if (isPast) btn.disabled = true;
       if (iso === today) btn.classList.add('is-today');
+      if (hName) {
+        btn.classList.add('is-holiday');
+        btn.title = `${formatBrDate(iso)} — ${hName}`;
+      }
       applyDayRangeClasses(btn, iso, rs, sVal, eVal);
-      btn.setAttribute('aria-label', formatBrDate(iso));
+      btn.setAttribute('aria-label', hName ? `${formatBrDate(iso)}, feriado: ${hName}` : formatBrDate(iso));
       btn.setAttribute('aria-pressed', String(iso === sVal || iso === eVal));
       btn.addEventListener('click', () => selectDay(iso));
       btn.addEventListener('mouseenter', () => {
@@ -402,7 +487,16 @@ export function dateRangePicker({
     actions.append(closeBtn, okBtn);
     foot.append(guide, actions);
 
-    popover.append(steps, presets, nav, weekdaysRow, grid, foot);
+    const monthHolidays = [...brazilHolidaysForYear(viewYear).entries()]
+      .filter(([iso]) => Number(iso.slice(5, 7)) === viewMonth + 1);
+    if (monthHolidays.length) {
+      const holStrip = document.createElement('div');
+      holStrip.className = 'date-holiday-strip';
+      holStrip.textContent = 'Feriados: ' + monthHolidays.map(([iso, name]) => `${formatShortBrDate(iso)} ${name}`).join(' · ');
+      popover.append(steps, presets, nav, weekdaysRow, grid, holStrip, foot);
+    } else {
+      popover.append(steps, presets, nav, weekdaysRow, grid, foot);
+    }
   }
 
   startTrigger.addEventListener('click', () => openFor('start'));

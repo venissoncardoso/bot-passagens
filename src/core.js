@@ -33,7 +33,18 @@ export function dates(config, now = new Date()) {
     ? new Set(config.departureWeekdays)
     : null;
   if ((config.tripType ?? 'one_way') === 'round_trip' && !Number.isInteger(config.roundTripDays)) {
-    if (config.startDate < today(config.timezone, now)) return [];
+    const flex = Number.isInteger(config.flexDays) && config.flexDays > 0 ? config.flexDays : 0;
+    const todayStr = today(config.timezone, now);
+    if (flex > 0) {
+      const windowStart = [addDays(config.startDate, -flex), todayStr].sort().at(-1);
+      const windowEnd = addDays(config.startDate, flex);
+      const result = [];
+      for (let d = new Date(`${windowStart}T12:00:00Z`); d.toISOString().slice(0, 10) <= windowEnd; d.setUTCDate(d.getUTCDate() + 1)) {
+        if (!allowed || allowed.has(d.getUTCDay())) result.push(d.toISOString().slice(0, 10));
+      }
+      return result;
+    }
+    if (config.startDate < todayStr) return [];
     if (allowed) {
       const dow = new Date(`${config.startDate}T12:00:00Z`).getUTCDay();
       if (!allowed.has(dow)) return [];
@@ -89,6 +100,7 @@ function validateRoute(r, fallbackTimezone) {
   const tripType = r.tripType ?? 'one_way';
   if (tripType !== 'one_way' && tripType !== 'round_trip') throw new Error('Tipo de viagem inválido; use one_way ou round_trip.');
   if (r.roundTripDays !== undefined && r.roundTripDays !== null && (!Number.isInteger(r.roundTripDays) || r.roundTripDays < 1 || r.roundTripDays > 90)) throw new Error('Duração da viagem inválida; informe entre 1 e 90 dias.');
+  if (r.flexDays !== undefined && r.flexDays !== null && (!Number.isInteger(r.flexDays) || r.flexDays < 0 || r.flexDays > 3)) throw new Error('Flexibilidade de datas inválida; escolha entre 0 e 3 dias.');
   if (tripType === 'round_trip' && (r.roundTripDays === undefined || r.roundTripDays === null)) {
     if (r.endDate <= r.startDate) throw new Error('Na opção ida e volta, a data de volta deve ser posterior à data de ida.');
     if (diffDays(r.startDate, r.endDate) > 330) throw new Error('Na opção ida e volta, o intervalo máximo entre ida e volta é de 330 dias.');
@@ -111,6 +123,7 @@ export function resolveRoutes(c) {
         ...(r.destinationSelection ? { destinationSelection: [...r.destinationSelection] } : {}),
         tripType: r.tripType ?? 'one_way',
         roundTripDays: (r.tripType ?? 'one_way') === 'round_trip' ? (r.roundTripDays ?? null) : null,
+        flexDays: (r.tripType ?? 'one_way') === 'round_trip' && Number.isInteger(r.flexDays) && r.flexDays > 0 ? r.flexDays : 0,
         startDate: r.startDate,
         endDate: r.endDate,
         timezone: r.timezone ?? c.timezone,
@@ -144,6 +157,7 @@ export function resolveRoutes(c) {
     ...(c.destinationSelection ? { destinationSelection: [...c.destinationSelection] } : {}),
     tripType: c.tripType ?? 'one_way',
     roundTripDays: (c.tripType ?? 'one_way') === 'round_trip' ? (c.roundTripDays ?? null) : null,
+    flexDays: (c.tripType ?? 'one_way') === 'round_trip' && Number.isInteger(c.flexDays) && c.flexDays > 0 ? c.flexDays : 0,
     startDate: c.startDate,
     endDate: c.endDate,
     timezone: c.timezone,
@@ -224,8 +238,17 @@ export function offerMatchesRoute(offer, route) {
   const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(depDate)) return false;
   if (routeTrip === 'round_trip' && !Number.isInteger(route.roundTripDays)) {
-    if (route.startDate && depDate !== route.startDate) return false;
-    if (route.endDate && offer.returnDate !== route.endDate) return false;
+    const flex = Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0;
+    if (flex > 0 && route.startDate && route.endDate) {
+      const minDep = addDays(route.startDate, -flex);
+      const maxDep = addDays(route.startDate, flex);
+      if (depDate < minDep || depDate > maxDep) return false;
+      if (typeof offer.returnDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(offer.returnDate)) return false;
+      if (diffDays(depDate, offer.returnDate) !== diffDays(route.startDate, route.endDate)) return false;
+    } else {
+      if (route.startDate && depDate !== route.startDate) return false;
+      if (route.endDate && offer.returnDate !== route.endDate) return false;
+    }
   } else {
     if (route.startDate && depDate < route.startDate) return false;
     if (route.endDate && depDate > route.endDate) return false;
@@ -276,6 +299,7 @@ export function matchesFilters(offer, config = {}) {
 
 export function filterSummary(config = {}) {
   const parts = [];
+  if ((config.tripType ?? 'one_way') === 'round_trip' && Number.isInteger(config.flexDays) && config.flexDays > 0) parts.push(`±${config.flexDays} ${config.flexDays === 1 ? 'dia' : 'dias'}`);
   if (config.maxStops === 0) parts.push('somente voo direto');
   else if (Number.isInteger(config.maxStops) && config.maxStops > 0) parts.push(`até ${config.maxStops} ${config.maxStops === 1 ? 'escala' : 'escalas'}`);
   if (Number.isInteger(config.maxDurationHours) && config.maxDurationHours > 0) parts.push(`até ${config.maxDurationHours}h`);
@@ -527,7 +551,13 @@ export function message(o) {
   const roundTrip = Boolean(o.returnDate);
   const hasTarget = Number.isFinite(o.targetPrice) && o.targetPrice > 0;
   const inTarget = hasTarget && o.price <= o.targetPrice;
-  const targetBanner = inTarget ? `🔥 ÓTIMO PREÇO (até ${brMoney(o.targetPrice)})!\n` : '';
+  const ins = o.priceInsight;
+  const isFlashDrop = Boolean(ins?.isFlashDrop || (Number.isFinite(ins?.discountPct) && ins.discountPct >= 20));
+  const targetBanner = inTarget
+    ? `🔥 ÓTIMO PREÇO (até ${brMoney(o.targetPrice)})!\n`
+    : isFlashDrop
+      ? `⚡ QUEDA RELÂMPAGO (-${ins.discountPct}% abaixo da média)!\n`
+      : '';
   const routeHeader = o.routeName ? `📌 ${o.routeName}\n` : '';
   const title = roundTrip
     ? `Passagem ida e volta: ${o.origin} ⇄ ${o.destination}`
@@ -537,7 +567,6 @@ export function message(o) {
     ? `${brMoney(o.price)} por adulto (total cotado)`
     : `${brMoney(o.price)} para ${adults} adultos (total cotado; ~${brMoney(o.price / adults)} por adulto)`) + targetNote;
   let insightLine = '';
-  const ins = o.priceInsight;
   const daysLabel = Number.isInteger(ins?.days) && ins.days >= 2 ? `nos ${ins.days} dias monitorados` : 'nos dias monitorados';
   if (ins?.isHistoricalLow && ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
     insightLine = `\n🏆 Menor preço ${daysLabel}! (📉 ${ins.discountPct}% abaixo da média diária de ${brMoney(ins.avgPrice)})`;

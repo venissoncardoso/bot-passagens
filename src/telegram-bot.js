@@ -226,11 +226,12 @@ function formatTripLine(route, index) {
   const dates = route.startDate === route.endDate
     ? brDate(route.startDate)
     : `${brDate(route.startDate)} até ${brDate(route.endDate)}`;
+  const flex = route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? ` (±${route.flexDays}d)` : '';
   const target = Number.isFinite(route.maxPrice) && route.maxPrice > 0 ? ` · ⭐ Ideal até ${brMoney(route.maxPrice)}` : '';
   const stops = route.maxStops === 0 ? ' · Direto' : Number.isInteger(route.maxStops) ? ` · Até ${route.maxStops} esc.` : '';
   const adults = (route.adults ?? 1) > 1 ? ` · ${route.adults} adultos` : '';
   const header = route.name && route.name !== `${origs} ${arrow} ${dests}` ? `${index + 1}. ${route.name} (${status})` : `${index + 1}. ${origs} ${arrow} ${dests} (${status})`;
-  return `${header}\n   ✈️ ${origs} ${arrow} ${dests} · 📅 ${dates}${adults}${target}${stops}`;
+  return `${header}\n   ✈️ ${origs} ${arrow} ${dests} · 📅 ${dates}${flex}${adults}${target}${stops}`;
 }
 
 function formatUserTripsReply(ownedRoutes, url) {

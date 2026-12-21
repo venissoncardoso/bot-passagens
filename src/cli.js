@@ -310,7 +310,8 @@ if (demo) {
               ? `serpapi:link-v1:${routePrefix}${chatSuffix}rt:${returnDate}:a${route.adults}:${offer.key}`
               : route.adults === 1 && !routePrefix && !chatSuffix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}${chatSuffix}a${route.adults}:${offer.key}`;
             const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
-            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
+            const isFlashDrop = Boolean(priceInsight?.isFlashDrop);
+            pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, isFlashDrop, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
           }
         } catch { failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
@@ -327,7 +328,7 @@ if (demo) {
           }
           const actionable = [...uniquePending.values()]
             .filter(item => Object.keys(available).some(ch => shouldAlert(state[item.key]?.[ch], item.price, minDrop)))
-            .sort((a, b) => Number(b.inTarget) - Number(a.inTarget) || a.price - b.price || a.departure.localeCompare(b.departure));
+            .sort((a, b) => Number(b.inTarget) - Number(a.inTarget) || Number(b.isFlashDrop) - Number(a.isFlashDrop) || a.price - b.price || a.departure.localeCompare(b.departure));
           const byRecipient = new Map();
           for (const item of actionable) {
             const rk = item.chatId ?? '__default__';

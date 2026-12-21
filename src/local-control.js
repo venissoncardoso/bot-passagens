@@ -27,6 +27,9 @@ function cleanRouteFields(input) {
   const roundTripDays = tripType === 'round_trip'
     ? (input.roundTripDays === undefined || input.roundTripDays === '' ? null : input.roundTripDays)
     : null;
+  const flexDays = tripType === 'round_trip'
+    ? (input.flexDays === undefined || input.flexDays === '' || input.flexDays === null ? 0 : Number(input.flexDays))
+    : 0;
   const origins = input.origins !== undefined ? input.origins : (typeof input.origin === 'string' && input.origin ? [input.origin] : []);
   const fields = {
     origin: Array.isArray(origins) && origins.length ? origins[0] : input.origin,
@@ -34,6 +37,7 @@ function cleanRouteFields(input) {
     destinations: input.destinations,
     tripType,
     roundTripDays,
+    flexDays,
     startDate: input.startDate,
     endDate: input.endDate,
     adults: input.adults === undefined ? 1 : input.adults,
@@ -253,6 +257,7 @@ export function localControl(base, customLaunch, customTelegram) {
     origins: [...(Array.isArray(r?.origins) && r.origins.length ? r.origins : (r?.origin ? [r.origin] : []))].sort(),
     destinations: [...(Array.isArray(r?.destinations) ? r.destinations : [])].sort(),
     tripType: r?.tripType ?? 'one_way',
+    flexDays: Number.isInteger(r?.flexDays) ? r.flexDays : 0,
     roundTripDays: r?.roundTripDays ?? null,
     startDate: r?.startDate ?? '',
     endDate: r?.endDate ?? '',

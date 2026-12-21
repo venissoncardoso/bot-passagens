@@ -65,7 +65,7 @@ export function provider(env, beforeRequest = async () => {}, { signal = null } 
     const isRoundTrip = (config.tripType ?? 'one_way') === 'round_trip';
     const params = { engine: 'google_flights_calendar', departure_id: origin, arrival_id: destination, date_range_start: start, date_range_end: end, type: isRoundTrip ? '1' : '2', adults: String(config.adults), currency: 'BRL', hl: 'pt', gl: 'br', api_key: env.SERPAPI_API_KEY };
     if (isRoundTrip) {
-      const tripDays = Number.isInteger(config.roundTripDays) ? config.roundTripDays : diffDays(start, config.endDate);
+      const tripDays = Number.isInteger(config.roundTripDays) ? config.roundTripDays : diffDays(config.startDate ?? start, config.endDate);
       params.round_trip_days = String(tripDays);
     }
     const data = await fetchWithNoCacheRetry(params);

@@ -30,7 +30,38 @@ const adminWeekdaysBox = document.getElementById('admin-weekdays');
 const adminAirlinesBox = document.getElementById('admin-airlines');
 const adminFiltersCountBadge = document.getElementById('admin-filters-count');
 const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
+const EXPLORE_PRESETS = {
+  nordeste: { label: 'Nordeste', codes: ['REC', 'SSA', 'FOR', 'NAT', 'MCZ'] },
+  sudeste: { label: 'Sudeste', codes: ['GRU', 'CGH', 'GIG', 'CNF'] },
+  sul: { label: 'Sul', codes: ['FLN', 'POA', 'CWB'] },
+  capitais: { label: 'Capitais BR', codes: ['GRU', 'GIG', 'BSB', 'SSA', 'REC', 'FLN'] }
+};
 let extraAdminAirlines = [];
+
+document.getElementById('admin-explore-presets')?.addEventListener('click', async event => {
+  const btn = event.target?.closest?.('.explore-chip[data-explore]');
+  if (!btn) return;
+  const preset = EXPLORE_PRESETS[btn.dataset.explore];
+  if (!preset) return;
+  const picker = await pickerReady;
+  const draft = picker.draftValues();
+  const originSet = new Set(draft.origins ?? []);
+  const filtered = preset.codes.filter(code => !originSet.has(code));
+  if (!filtered.length) {
+    setControlFeedback('Todos os destinos deste grupo já estão selecionados como origem.', 'warn');
+    return;
+  }
+  picker.fill({ ...draft, destinations: filtered, destinationSelection: filtered });
+  const current = routesDraft[activeRouteIndex];
+  if (current) {
+    current.destinations = filtered;
+    current.destinationSelection = filtered;
+    renderRouteTabs();
+  }
+  setAdminDirty(true);
+  setControlFeedback(`Explorar ${preset.label}: ${filtered.length} destinos adicionados. Informe um valor ideal em R$ se quiser destacar tarifas abaixo de um teto.`, 'info');
+  if (field('maxPrice') && !field('maxPrice').value) field('maxPrice').focus();
+});
 const routesBar = document.getElementById('routes-bar');
 const routeMeta = document.getElementById('route-meta');
 const routeTabs = document.getElementById('route-tabs');
@@ -100,7 +131,7 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
   }
 }));
 pickerReady.catch(() => { setControlFeedback('Falha ao carregar o catálogo de aeroportos. Recarregue a página.', 'error'); disableAll(); });
-const routeFields = ['tripType','startDate','endDate','adults','maxPrice','maxStops','maxDurationHours','departureTimeStart','departureTimeEnd','telegramChatId'];
+const routeFields = ['tripType','flexDays','startDate','endDate','adults','maxPrice','maxStops','maxDurationHours','departureTimeStart','departureTimeEnd','telegramChatId'];
 const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
@@ -123,6 +154,7 @@ function fillAdminWeekdays(list = []) {
 function syncAdminFiltersBadge() {
   if (!adminFiltersCountBadge) return;
   let count = 0;
+  if (field('tripType')?.value === 'round_trip' && Number(field('flexDays')?.value) > 0) count++;
   if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
   if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
   if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
@@ -171,8 +203,14 @@ function syncAdminDigestUi() {
   syncAdminFiltersBadge();
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncAdminDigestUi);
-for (const name of ['maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd', 'telegramChatId']) {
-  field(name)?.addEventListener('change', syncAdminFiltersBadge);
+for (const name of ['flexDays', 'maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd', 'telegramChatId']) {
+  field(name)?.addEventListener('change', () => {
+    if (name === 'flexDays' && routesDraft[activeRouteIndex]) {
+      routesDraft[activeRouteIndex].flexDays = Number(field('flexDays').value) || 0;
+      renderRouteTabs();
+    }
+    syncAdminFiltersBadge();
+  });
 }
 const datePicker = dateRangePicker({
   container: document.getElementById('trip-dates-wrap'),
@@ -209,6 +247,10 @@ function syncTripType() {
   const isRoundTrip = field('tripType').value === 'round_trip';
   if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
   if (endDateLabel) endDateLabel.textContent = isRoundTrip ? 'Data de volta' : 'Partida até';
+  const flexWrap = document.getElementById('admin-flex-wrap');
+  if (flexWrap) flexWrap.hidden = !isRoundTrip;
+  if (!isRoundTrip && field('flexDays')) field('flexDays').value = '0';
+  syncAdminFiltersBadge();
   datePicker.sync();
 }
 field('tripType')?.addEventListener('change', () => {
@@ -227,7 +269,7 @@ function routePairs(r) {
   return (r.origins?.length || (r.origin ? 1 : 0)) * (r.destinations?.length ?? 0);
 }
 function isRouteSingleDay(r) {
-  return Boolean((r.tripType === 'round_trip' && !r.roundTripDays) || (r.startDate && r.startDate === r.endDate));
+  return Boolean((r.tripType === 'round_trip' && !r.roundTripDays && !(Number.isInteger(r.flexDays) && r.flexDays > 0)) || (r.startDate && r.startDate === r.endDate));
 }
 function estimateRouteCost(route, activeRoutes, details) {
   const todayStr = new Date().toLocaleDateString('sv-SE');
@@ -356,6 +398,7 @@ async function loadRouteIntoForm(route) {
   if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
   syncAdminDigestUi();
   field('tripType').value = route.tripType ?? 'one_way';
+  if (field('flexDays')) field('flexDays').value = String(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
   syncTripType();
   field('adults').value = route.adults ?? 1;
   datePicker.sync();
@@ -387,6 +430,7 @@ async function captureActiveRoute(strict = true) {
     enabled: field('routeEnabled').checked,
     tripType,
     roundTripDays: null,
+    flexDays: tripType === 'round_trip' ? (Number(field('flexDays')?.value) || 0) : 0,
     startDate: field('startDate').value,
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,

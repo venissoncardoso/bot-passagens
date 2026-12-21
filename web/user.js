@@ -59,7 +59,38 @@ const endDateLabel = $('end-date-label');
 const weekdaysBox = $('user-weekdays');
 const airlinesBox = $('user-airlines');
 const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
+const EXPLORE_PRESETS = {
+  nordeste: { label: 'Nordeste', codes: ['REC', 'SSA', 'FOR', 'NAT', 'MCZ'] },
+  sudeste: { label: 'Sudeste', codes: ['GRU', 'CGH', 'GIG', 'CNF'] },
+  sul: { label: 'Sul', codes: ['FLN', 'POA', 'CWB'] },
+  capitais: { label: 'Capitais BR', codes: ['GRU', 'GIG', 'BSB', 'SSA', 'REC', 'FLN'] }
+};
 let extraAirlines = [];
+
+$('user-explore-presets')?.addEventListener('click', async event => {
+  const btn = event.target?.closest?.('.explore-chip[data-explore]');
+  if (!btn) return;
+  const preset = EXPLORE_PRESETS[btn.dataset.explore];
+  if (!preset) return;
+  const picker = await pickerReady;
+  const draft = picker.draftValues();
+  const originSet = new Set(draft.origins ?? []);
+  const filtered = preset.codes.filter(code => !originSet.has(code));
+  if (!filtered.length) {
+    setFeedback('Todos os destinos deste grupo já estão selecionados como origem.', 'warn');
+    return;
+  }
+  picker.fill({ ...draft, destinations: filtered, destinationSelection: filtered });
+  const current = routesDraft[activeRouteIndex];
+  if (current) {
+    current.destinations = filtered;
+    current.destinationSelection = filtered;
+    renderRouteTabs();
+  }
+  setDirty(true);
+  setFeedback(`Explorar ${preset.label}: ${filtered.length} destinos selecionados. Defina um valor ideal em R$ para destacar os mais baratos.`, 'info');
+  if (field('maxPrice') && !field('maxPrice').value) field('maxPrice').focus();
+});
 
 let session = null;
 let demoPreview = false;
@@ -102,6 +133,7 @@ function syncOptionalFiltersBadge() {
   let count = 0;
   if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
   if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
+  if (field('tripType')?.value === 'round_trip' && Number(field('flexDays')?.value) > 0) count++;
   if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
   if (readAirlines().length) count++;
   if (readWeekdays().length) count++;
@@ -147,7 +179,7 @@ function syncDigestUi() {
   syncOptionalFiltersBadge();
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncDigestUi);
-for (const name of ['maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd']) {
+for (const name of ['flexDays', 'maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd']) {
   field(name)?.addEventListener('change', syncOptionalFiltersBadge);
 }
 
@@ -199,6 +231,10 @@ function syncTripType() {
   const isRoundTrip = field('tripType').value === 'round_trip';
   if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
   if (endDateLabel) endDateLabel.textContent = isRoundTrip ? 'Data de volta' : 'Partida até';
+  const flexWrap = $('user-flex-wrap');
+  if (flexWrap) flexWrap.hidden = !isRoundTrip;
+  if (!isRoundTrip && field('flexDays')) field('flexDays').value = '0';
+  syncOptionalFiltersBadge();
   datePicker.sync();
 }
 
@@ -336,6 +372,7 @@ async function loadRouteIntoForm(route) {
   field('routeName').value = route.customName ?? '';
   field('routeEnabled').checked = route.enabled !== false;
   field('tripType').value = route.tripType ?? 'one_way';
+  if (field('flexDays')) field('flexDays').value = String(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
   field('startDate').value = route.startDate ?? '';
   field('endDate').value = route.endDate ?? '';
   field('adults').value = route.adults ?? 1;
@@ -377,6 +414,7 @@ async function captureActiveRoute(strict = true) {
     enabled: field('routeEnabled').checked,
     tripType: field('tripType').value,
     roundTripDays: null,
+    flexDays: field('tripType').value === 'round_trip' ? (Number(field('flexDays')?.value) || 0) : 0,
     startDate: field('startDate').value,
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
@@ -771,9 +809,15 @@ function renderOffers() {
       const tag = document.createElement('span');
       tag.className = within ? 'price-badge in-target' : 'price-badge above-target';
       tag.textContent = within
-        ? (ins?.isHistoricalLow ? `★ Ideal · Menor em ${ins.days}d` : `★ Até ${money(target)}`)
+        ? (ins?.isFlashDrop ? `★ Ideal · Queda -${ins.discountPct}%` : (ins?.isHistoricalLow ? `★ Ideal · Menor em ${ins.days}d` : `★ Até ${money(target)}`))
         : `+${money(o.price - target)}`;
       priceTd.append(tag);
+    } else if (ins?.isFlashDrop) {
+      row.className = 'offer-target';
+      const flashTag = document.createElement('span');
+      flashTag.className = 'price-badge flash-drop';
+      flashTag.textContent = `Queda -${ins.discountPct}%`;
+      priceTd.append(flashTag);
     } else if (ins?.isHistoricalLow) {
       row.className = 'offer-target';
       const lowTag = document.createElement('span');
@@ -862,6 +906,9 @@ function renderUserSummaryCard(records, allStats, targetFor) {
   if (target !== null && best.price <= target) {
     badge.className = 'price-badge in-target';
     badge.textContent = `Dentro do valor ideal (${money(target)})`;
+  } else if (ins?.isFlashDrop) {
+    badge.className = 'price-badge flash-drop';
+    badge.textContent = `Queda relâmpago (-${ins.discountPct}%)`;
   } else if (ins?.isHistoricalLow) {
     badge.className = 'price-badge record-low';
     badge.textContent = `Menor em ${ins.days} dias`;
@@ -1535,6 +1582,8 @@ function parsePrefillParams(params) {
   if (!origs.length && !dests.length) return null;
   const rawType = String(params.get('tipo') ?? params.get('type') ?? '').toLowerCase();
   const tripType = rawType === 'ida_volta' || rawType === 'round_trip' ? 'round_trip' : 'one_way';
+  const flexRaw = Number(params.get('flex'));
+  const flexDays = tripType === 'round_trip' && Number.isInteger(flexRaw) && flexRaw >= 1 && flexRaw <= 3 ? flexRaw : 0;
   const isoOrEmpty = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : '');
   const startDate = isoOrEmpty(params.get('ida') ?? params.get('start'));
   const endDate = isoOrEmpty(params.get('volta') ?? params.get('end'));
@@ -1551,6 +1600,7 @@ function parsePrefillParams(params) {
     destinations: dests,
     destinationSelection: dests,
     tripType,
+    flexDays,
     startDate,
     endDate,
     adults,
@@ -1572,6 +1622,7 @@ shareRouteBtn?.addEventListener('click', async () => {
   if (origs.length) q.set('origem', origs.join(','));
   if (dests.length) q.set('destino', dests.join(','));
   if (cur.tripType === 'round_trip') q.set('tipo', 'ida_volta');
+  if (cur.tripType === 'round_trip' && Number.isInteger(cur.flexDays) && cur.flexDays > 0) q.set('flex', String(cur.flexDays));
   if (cur.startDate) q.set('ida', cur.startDate);
   if (cur.endDate) q.set('volta', cur.endDate);
   if ((cur.adults ?? 1) > 1) q.set('adultos', String(cur.adults));

@@ -1435,6 +1435,58 @@ input, select {
 .date-day:hover:not(:disabled) { background: var(--surface-muted); }
 .date-day:disabled { color: var(--text-subtle); opacity: .4; cursor: not-allowed; }
 .date-day.is-today { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.date-day.is-holiday { position: relative; }
+.date-day.is-holiday::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--warn-text);
+}
+.date-day.is-holiday.is-start::after,
+.date-day.is-holiday.is-end::after { background: #ffffff; }
+.date-holiday-strip {
+  font-size: .75rem;
+  color: var(--text-muted);
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  line-height: 1.45;
+}
+.explore-presets-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: -8px;
+}
+.explore-label {
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--text-subtle);
+  margin-right: 2px;
+}
+.explore-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: .76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.explore-chip:hover {
+  background: var(--surface-muted-hover);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
 .date-day.is-in-range {
   background: var(--accent-soft-2);
   color: var(--accent-text);
@@ -1875,6 +1927,7 @@ tr.offer-above td:nth-child(5) { color: var(--text-muted); font-weight: 600; }
 .price-badge.in-target { background: var(--accent); color: #ffffff; }
 .price-badge.above-target { background: var(--surface-muted); color: var(--text-muted); font-weight: 600; }
 .price-badge.record-low { background: var(--record-bg); color: var(--record-text); border: 1px solid var(--record-border); }
+.price-badge.flash-drop { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
 .price-badge.below-avg { background: var(--accent-soft-2); color: var(--accent-text); border: 1px solid var(--accent-border); }
 .offer-actions-cell { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .offer-open-link {

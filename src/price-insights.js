@@ -76,10 +76,12 @@ export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, 
     const priorAvg = priorLows.reduce((sum, v) => sum + v, 0) / priorLows.length;
     const isHistoricalLow = offer.price < priorMin - 1e-9;
     const rawPct = priorAvg > 0 ? Math.round(((priorAvg - offer.price) / priorAvg) * 100) : 0;
-    const discountPct = priorLows.length >= 2 && rawPct >= 5 ? rawPct : 0;
+    const discountPct = (priorLows.length >= 2 && rawPct >= 5) || rawPct >= 20 ? rawPct : 0;
+    const isFlashDrop = discountPct >= 20;
     if (!isHistoricalLow && !discountPct) return null;
     return {
       isHistoricalLow,
+      isFlashDrop,
       discountPct,
       avgPrice: priorAvg,
       minPrice: priorMin,
@@ -91,10 +93,12 @@ export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, 
   const hasVariation = g.maxDailyLow > g.minPrice + 1e-9;
   const isHistoricalLow = hasVariation && offer.price <= g.minPrice + 1e-9;
   const rawPct = g.avgPrice > 0 ? Math.round(((g.avgPrice - offer.price) / g.avgPrice) * 100) : 0;
-  const discountPct = g.days >= 3 && rawPct >= 5 ? rawPct : 0;
+  const discountPct = (g.days >= 3 && rawPct >= 5) || rawPct >= 20 ? rawPct : 0;
+  const isFlashDrop = discountPct >= 20;
   if (!isHistoricalLow && !discountPct) return null;
   return {
     isHistoricalLow,
+    isFlashDrop,
     discountPct,
     avgPrice: g.avgPrice,
     minPrice: g.minPrice,
