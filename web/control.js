@@ -26,18 +26,13 @@ const downloadBackupButton = document.getElementById('download-backup');
 const restoreBackupButton = document.getElementById('restore-backup-btn');
 const restoreBackupFile = document.getElementById('restore-backup-file');
 const adminUsersList = document.getElementById('admin-users-list');
-const adminWeekdaysBox = document.getElementById('admin-weekdays');
-const adminAirlinesBox = document.getElementById('admin-airlines');
-const adminFiltersCountBadge = document.getElementById('admin-filters-count');
 const adminNotifsCountBadge = document.getElementById('admin-notifs-count');
-const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
 const EXPLORE_PRESETS = {
   nordeste: { label: 'Nordeste', codes: ['REC', 'SSA', 'FOR', 'NAT', 'MCZ'] },
   sudeste: { label: 'Sudeste', codes: ['GRU', 'CGH', 'GIG', 'CNF'] },
   sul: { label: 'Sul', codes: ['FLN', 'POA', 'CWB'] },
   capitais: { label: 'Capitais BR', codes: ['GRU', 'GIG', 'BSB', 'SSA', 'REC', 'FLN'] }
 };
-let extraAdminAirlines = [];
 
 document.getElementById('admin-explore-presets')?.addEventListener('click', async event => {
   const btn = event.target?.closest?.('.explore-chip[data-explore]');
@@ -132,26 +127,12 @@ const pickerReady = fetch('/airports.json').then(response => {if(!response.ok)th
   }
 }));
 pickerReady.catch(() => { setControlFeedback('Falha ao carregar o catálogo de aeroportos. Recarregue a página.', 'error'); disableAll(); });
-const routeFields = ['tripType','travelClass','flexDays','startDate','endDate','adults','maxPrice','maxStops','maxDurationHours','telegramChatId'];
+const routeFields = ['tripType','flexDays','startDate','endDate','adults','maxPrice','maxStops','telegramChatId'];
 const globalFields = ['intervalMinutes','maxDetailsPerCycle','requestBudget','maxAlertsPerCycle','minPriceDrop','quietHoursStart','quietHoursEnd'];
 const field = name => controlForm.elements.namedItem(name);
 const startDateLabel = document.getElementById('start-date-label');
 const endDateLabel = document.getElementById('end-date-label');
 const quietHoursFields = document.getElementById('quiet-hours-fields');
-function readAdminWeekdays() {
-  if (!adminWeekdaysBox) return [];
-  return [...adminWeekdaysBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => Number(el.value)).sort((a, b) => a - b);
-}
-function fillAdminWeekdays(list = []) {
-  if (!adminWeekdaysBox) return;
-  const set = new Set((Array.isArray(list) ? list : []).map(Number));
-  adminWeekdaysBox.querySelectorAll('.weekday-pill').forEach(pill => {
-    const cb = pill.querySelector('input');
-    const checked = set.has(Number(cb.value));
-    cb.checked = checked;
-    pill.classList.toggle('is-checked', checked);
-  });
-}
 const ADMIN_SHIFTS = {
   madrugada: ['00:00', '05:59'],
   manha: ['06:00', '11:59'],
@@ -176,16 +157,6 @@ function adminWindowToShift(start, end) {
   return 'noite';
 }
 function syncAdminFiltersBadge() {
-  if (adminFiltersCountBadge) {
-    let count = 0;
-    if (Number(field('travelClass')?.value) > 1) count++;
-    if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
-    if (readAdminAirlines().length) count++;
-    if (readAdminWeekdays().length) count++;
-    if (field('telegramChatId')?.value?.trim()) count++;
-    adminFiltersCountBadge.hidden = count === 0;
-    adminFiltersCountBadge.textContent = count === 1 ? '1 ativo' : `${count} ativos`;
-  }
   if (adminNotifsCountBadge) {
     let nCount = 0;
     if (field('dailyDigestEnabled')?.checked) nCount++;
@@ -194,34 +165,6 @@ function syncAdminFiltersBadge() {
     adminNotifsCountBadge.textContent = nCount === 1 ? '1 ativo' : `${nCount} ativos`;
   }
 }
-function readAdminAirlines() {
-  if (!adminAirlinesBox) return [...extraAdminAirlines];
-  const checked = [...adminAirlinesBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
-  return [...checked, ...extraAdminAirlines];
-}
-function fillAdminAirlines(list = []) {
-  const raw = Array.isArray(list) ? list.map(a => String(a).trim()).filter(Boolean) : [];
-  const lowerSet = new Set(raw.map(a => a.toLowerCase()));
-  const presetLower = new Set(PRESET_AIRLINES.map(a => a.toLowerCase()));
-  extraAdminAirlines = raw.filter(a => !presetLower.has(a.toLowerCase()));
-  if (!adminAirlinesBox) return;
-  adminAirlinesBox.querySelectorAll('.weekday-pill').forEach(pill => {
-    const cb = pill.querySelector('input');
-    const checked = lowerSet.has(cb.value.toLowerCase());
-    cb.checked = checked;
-    pill.classList.toggle('is-checked', checked);
-  });
-}
-adminAirlinesBox?.addEventListener('change', event => {
-  const pill = event.target?.closest?.('.weekday-pill');
-  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
-  syncAdminFiltersBadge();
-});
-adminWeekdaysBox?.addEventListener('change', event => {
-  const pill = event.target?.closest?.('.weekday-pill');
-  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
-  syncAdminFiltersBadge();
-});
 function syncAdminDigestUi() {
   const on = Boolean(field('dailyDigestEnabled')?.checked);
   const timeInput = field('dailyDigestTime');
@@ -233,9 +176,6 @@ function syncAdminDigestUi() {
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncAdminDigestUi);
 field('weeklySummaryEnabled')?.addEventListener('change', syncAdminFiltersBadge);
-for (const name of ['travelClass', 'maxDurationHours', 'departureShift', 'returnShift', 'telegramChatId']) {
-  field(name)?.addEventListener('change', syncAdminFiltersBadge);
-}
 const datePicker = dateRangePicker({
   container: document.getElementById('trip-dates-wrap'),
   startInput: field('startDate'),
@@ -442,14 +382,11 @@ async function loadRouteIntoForm(route) {
   for (const name of routeFields) if (field(name)) field(name).value = route[name] ?? '';
   if (field('departureShift')) field('departureShift').value = adminWindowToShift(route.departureTimeStart, route.departureTimeEnd);
   if (field('returnShift')) field('returnShift').value = adminWindowToShift(route.returnTimeStart, route.returnTimeEnd);
-  fillAdminAirlines(route.airlines ?? []);
-  fillAdminWeekdays(route.departureWeekdays ?? []);
   if (field('dailyDigestEnabled')) field('dailyDigestEnabled').checked = Boolean(route.dailyDigestEnabled);
   if (field('weeklySummaryEnabled')) field('weeklySummaryEnabled').checked = Boolean(route.weeklySummaryEnabled);
   if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
   syncAdminDigestUi();
   field('tripType').value = route.tripType ?? 'one_way';
-  if (field('travelClass')) field('travelClass').value = String(Number.isInteger(route.travelClass) && route.travelClass >= 1 && route.travelClass <= 4 ? route.travelClass : 1);
   setAdminFlexDaysUi(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
   syncTripType();
   field('adults').value = route.adults ?? 1;
@@ -485,14 +422,14 @@ async function captureActiveRoute(strict = true) {
     tripType,
     roundTripDays: null,
     flexDays: tripType === 'round_trip' ? (Number(field('flexDays')?.value) || 0) : 0,
-    travelClass: Number(field('travelClass')?.value) || 1,
+    travelClass: 1,
     startDate: field('startDate').value,
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
     maxStops: field('maxStops')?.value === '' || !field('maxStops') ? null : Number(field('maxStops').value),
-    maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
-    departureWeekdays: readAdminWeekdays(),
+    maxDurationHours: null,
+    departureWeekdays: [],
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
     weeklySummaryEnabled: Boolean(field('weeklySummaryEnabled')?.checked),
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
@@ -500,8 +437,8 @@ async function captureActiveRoute(strict = true) {
     departureTimeEnd: outWin.end,
     returnTimeStart: retWin.start,
     returnTimeEnd: retWin.end,
-    airlines: readAdminAirlines(),
-    telegramChatId: field('telegramChatId')?.value?.trim() || null
+    airlines: [],
+    telegramChatId: field('telegramChatId') ? (field('telegramChatId').value.trim() || null) : (current.telegramChatId ?? null)
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
   routesDraft[activeRouteIndex] = next;

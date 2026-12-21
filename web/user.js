@@ -20,7 +20,6 @@ const asideExistingLink = $('aside-existing-link');
 const loggedHero = $('user-logged-hero');
 const userWorkspace = $('user-workspace');
 const landingExistingLink = $('landing-existing-link');
-const filtersCountBadge = $('user-filters-count');
 const notifsCountBadge = $('user-notifs-count');
 const existingBar = $('user-existing-bar');
 const botLink = $('user-bot-link');
@@ -57,16 +56,12 @@ function setDirty(next) {
 const scheduleHint = $('user-schedule-hint');
 const startDateLabel = $('start-date-label');
 const endDateLabel = $('end-date-label');
-const weekdaysBox = $('user-weekdays');
-const airlinesBox = $('user-airlines');
-const PRESET_AIRLINES = ['GOL', 'LATAM', 'Azul'];
 const EXPLORE_PRESETS = {
   nordeste: { label: 'Nordeste', codes: ['REC', 'SSA', 'FOR', 'NAT', 'MCZ'] },
   sudeste: { label: 'Sudeste', codes: ['GRU', 'CGH', 'GIG', 'CNF'] },
   sul: { label: 'Sul', codes: ['FLN', 'POA', 'CWB'] },
   capitais: { label: 'Capitais BR', codes: ['GRU', 'GIG', 'BSB', 'SSA', 'REC', 'FLN'] }
 };
-let extraAirlines = [];
 
 $('user-explore-presets')?.addEventListener('click', async event => {
   const btn = event.target?.closest?.('.explore-chip[data-explore]');
@@ -115,20 +110,6 @@ const CAL_MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 
 const CAL_WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const moneyCompact = n => 'R$ ' + Math.round(n).toLocaleString('pt-BR');
 
-function readWeekdays() {
-  if (!weekdaysBox) return [];
-  return [...weekdaysBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => Number(el.value)).sort((a, b) => a - b);
-}
-function fillWeekdays(list = []) {
-  if (!weekdaysBox) return;
-  const set = new Set((Array.isArray(list) ? list : []).map(Number));
-  weekdaysBox.querySelectorAll('.weekday-pill').forEach(pill => {
-    const cb = pill.querySelector('input');
-    const checked = set.has(Number(cb.value));
-    cb.checked = checked;
-    pill.classList.toggle('is-checked', checked);
-  });
-}
 const SHIFT_WINDOWS = {
   madrugada: ['00:00', '05:59'],
   manha: ['06:00', '11:59'],
@@ -154,15 +135,6 @@ function windowToShift(start, end) {
 }
 
 function syncOptionalFiltersBadge() {
-  if (filtersCountBadge) {
-    let count = 0;
-    if (Number(field('travelClass')?.value) > 1) count++;
-    if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
-    if (readAirlines().length) count++;
-    if (readWeekdays().length) count++;
-    filtersCountBadge.hidden = count === 0;
-    filtersCountBadge.textContent = count === 1 ? '1 ativo' : `${count} ativos`;
-  }
   if (notifsCountBadge) {
     let nCount = 0;
     if (field('dailyDigestEnabled')?.checked) nCount++;
@@ -171,34 +143,6 @@ function syncOptionalFiltersBadge() {
     notifsCountBadge.textContent = nCount === 1 ? '1 ativo' : `${nCount} ativos`;
   }
 }
-weekdaysBox?.addEventListener('change', event => {
-  const pill = event.target?.closest?.('.weekday-pill');
-  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
-  syncOptionalFiltersBadge();
-});
-function readAirlines() {
-  if (!airlinesBox) return [...extraAirlines];
-  const checked = [...airlinesBox.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
-  return [...checked, ...extraAirlines];
-}
-function fillAirlines(list = []) {
-  const raw = Array.isArray(list) ? list.map(a => String(a).trim()).filter(Boolean) : [];
-  const lowerSet = new Set(raw.map(a => a.toLowerCase()));
-  const presetLower = new Set(PRESET_AIRLINES.map(a => a.toLowerCase()));
-  extraAirlines = raw.filter(a => !presetLower.has(a.toLowerCase()));
-  if (!airlinesBox) return;
-  airlinesBox.querySelectorAll('.weekday-pill').forEach(pill => {
-    const cb = pill.querySelector('input');
-    const checked = lowerSet.has(cb.value.toLowerCase());
-    cb.checked = checked;
-    pill.classList.toggle('is-checked', checked);
-  });
-}
-airlinesBox?.addEventListener('change', event => {
-  const pill = event.target?.closest?.('.weekday-pill');
-  if (pill) pill.classList.toggle('is-checked', Boolean(event.target.checked));
-  syncOptionalFiltersBadge();
-});
 function syncDigestUi() {
   const on = Boolean(field('dailyDigestEnabled')?.checked);
   const timeInput = field('dailyDigestTime');
@@ -210,9 +154,6 @@ function syncDigestUi() {
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncDigestUi);
 field('weeklySummaryEnabled')?.addEventListener('change', syncOptionalFiltersBadge);
-for (const name of ['travelClass', 'maxDurationHours', 'departureShift', 'returnShift']) {
-  field(name)?.addEventListener('change', syncOptionalFiltersBadge);
-}
 
 const pickerReady = fetch('/airports.json')
   .then(r => { if (!r.ok) throw Error('Falha ao carregar aeroportos.'); return r.json(); })
@@ -424,16 +365,12 @@ async function loadRouteIntoForm(route) {
   field('routeName').value = route.customName ?? '';
   field('routeEnabled').checked = route.enabled !== false;
   field('tripType').value = route.tripType ?? 'one_way';
-  if (field('travelClass')) field('travelClass').value = String(Number.isInteger(route.travelClass) && route.travelClass >= 1 && route.travelClass <= 4 ? route.travelClass : 1);
   setFlexDaysUi(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
   field('startDate').value = route.startDate ?? '';
   field('endDate').value = route.endDate ?? '';
   field('adults').value = route.adults ?? 1;
   field('maxPrice').value = route.maxPrice ?? '';
   if (field('maxStops')) field('maxStops').value = route.maxStops ?? '';
-  if (field('maxDurationHours')) field('maxDurationHours').value = route.maxDurationHours ?? '';
-  fillAirlines(route.airlines ?? []);
-  fillWeekdays(route.departureWeekdays ?? []);
   if (field('dailyDigestEnabled')) field('dailyDigestEnabled').checked = Boolean(route.dailyDigestEnabled);
   if (field('weeklySummaryEnabled')) field('weeklySummaryEnabled').checked = Boolean(route.weeklySummaryEnabled);
   if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
@@ -471,14 +408,14 @@ async function captureActiveRoute(strict = true) {
     tripType: field('tripType').value,
     roundTripDays: null,
     flexDays: field('tripType').value === 'round_trip' ? (Number(field('flexDays')?.value) || 0) : 0,
-    travelClass: Number(field('travelClass')?.value) || 1,
+    travelClass: 1,
     startDate: field('startDate').value,
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
     maxStops: field('maxStops')?.value === '' || !field('maxStops') ? null : Number(field('maxStops').value),
-    maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
-    departureWeekdays: readWeekdays(),
+    maxDurationHours: null,
+    departureWeekdays: [],
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
     weeklySummaryEnabled: Boolean(field('weeklySummaryEnabled')?.checked),
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
@@ -486,7 +423,7 @@ async function captureActiveRoute(strict = true) {
     departureTimeEnd: outWin.end,
     returnTimeStart: retWin.start,
     returnTimeEnd: retWin.end,
-    airlines: readAirlines()
+    airlines: []
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
   routesDraft[activeRouteIndex] = next;

@@ -1492,7 +1492,7 @@ input, select {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .flex-days-row[hidden] { display: none; }
 .flex-days-label {
