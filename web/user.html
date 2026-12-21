@@ -211,16 +211,13 @@
         <p class="hint field-note">Voos até o valor ideal ganham destaque aqui e no Telegram, sem ocultar os demais.</p>
 
         <details id="user-more-filters" class="more-filters-panel">
-          <summary>Mais filtros e resumo diário <span id="user-filters-count" class="filter-badge" hidden></span></summary>
+          <summary>Mais filtros <span id="user-filters-count" class="filter-badge" hidden></span></summary>
           <div class="more-filters-body">
             <div class="trip-filters">
               <label>Classe<select name="travelClass"><option value="1">Econômica</option><option value="2">Econômica Premium</option><option value="3">Executiva</option><option value="4">Primeira</option></select></label>
-              <label>Escalas<select name="maxStops"><option value="">Qualquer</option><option value="0">Somente voo direto</option><option value="1">Até 1 escala</option><option value="2">Até 2 escalas</option></select></label>
               <label>Duração máxima<select name="maxDurationHours"><option value="">Qualquer</option><option value="4">Até 4h</option><option value="6">Até 6h</option><option value="8">Até 8h</option><option value="12">Até 12h</option><option value="18">Até 18h</option></select></label>
-              <label>Partida a partir das<input type="time" name="departureTimeStart"></label>
-              <label>Partida até as<input type="time" name="departureTimeEnd"></label>
-              <label id="user-ret-start-wrap" hidden>Volta a partir das<input type="time" name="returnTimeStart"></label>
-              <label id="user-ret-end-wrap" hidden>Volta até as<input type="time" name="returnTimeEnd"></label>
+              <label>Turno da ida<select name="departureShift"><option value="">Qualquer turno</option><option value="madrugada">Madrugada (00h–06h)</option><option value="manha">Manhã (06h–12h)</option><option value="tarde">Tarde (12h–18h)</option><option value="noite">Noite (18h–00h)</option></select></label>
+              <label id="user-ret-shift-wrap" hidden>Turno da volta<select name="returnShift"><option value="">Qualquer turno</option><option value="madrugada">Madrugada (00h–06h)</option><option value="manha">Manhã (06h–12h)</option><option value="tarde">Tarde (12h–18h)</option><option value="noite">Noite (18h–00h)</option></select></label>
             </div>
 
             <div class="trip-airlines-row">
@@ -233,27 +230,35 @@
               <small class="hint">Desmarcado acompanha todas as companhias.</small>
             </div>
 
-            <div class="trip-extra-row">
-              <div class="weekday-wrap">
-                <span class="field-caption">Dias da semana preferidos</span>
-                <div class="weekday-picker" id="user-weekdays" role="group" aria-label="Dias da semana preferidos">
-                  <label class="weekday-pill"><input type="checkbox" value="0">Dom</label>
-                  <label class="weekday-pill"><input type="checkbox" value="1">Seg</label>
-                  <label class="weekday-pill"><input type="checkbox" value="2">Ter</label>
-                  <label class="weekday-pill"><input type="checkbox" value="3">Qua</label>
-                  <label class="weekday-pill"><input type="checkbox" value="4">Qui</label>
-                  <label class="weekday-pill"><input type="checkbox" value="5">Sex</label>
-                  <label class="weekday-pill"><input type="checkbox" value="6">Sáb</label>
-                </div>
-                <small class="hint">Desmarcado pesquisa qualquer dia.</small>
+            <div class="weekday-wrap">
+              <span class="field-caption">Dias da semana preferidos</span>
+              <div class="weekday-picker" id="user-weekdays" role="group" aria-label="Dias da semana preferidos">
+                <label class="weekday-pill"><input type="checkbox" value="0">Dom</label>
+                <label class="weekday-pill"><input type="checkbox" value="1">Seg</label>
+                <label class="weekday-pill"><input type="checkbox" value="2">Ter</label>
+                <label class="weekday-pill"><input type="checkbox" value="3">Qua</label>
+                <label class="weekday-pill"><input type="checkbox" value="4">Qui</label>
+                <label class="weekday-pill"><input type="checkbox" value="5">Sex</label>
+                <label class="weekday-pill"><input type="checkbox" value="6">Sáb</label>
               </div>
+              <small class="hint">Desmarcado pesquisa qualquer dia.</small>
+            </div>
+          </div>
+        </details>
+
+        <details id="user-notifs-panel" class="more-filters-panel">
+          <summary>Resumos no Telegram <span id="user-notifs-count" class="filter-badge" hidden></span></summary>
+          <div class="more-filters-body">
+            <div class="notifs-grid">
               <div class="digest-wrap">
                 <div class="digest-inline">
                   <label class="digest-toggle"><input type="checkbox" name="dailyDigestEnabled"><span>Resumo diário no Telegram</span></label>
                   <input type="time" name="dailyDigestTime" class="digest-time" value="19:00" aria-label="Horário do resumo diário" hidden>
                 </div>
                 <small class="hint">1 mensagem por dia com o menor preço atual desta viagem.</small>
-                <label class="digest-toggle weekly-toggle"><input type="checkbox" name="weeklySummaryEnabled"><span>Relatório semanal (domingos)</span></label>
+              </div>
+              <div class="digest-wrap">
+                <label class="digest-toggle"><input type="checkbox" name="weeklySummaryEnabled"><span>Relatório semanal (domingos)</span></label>
                 <small class="hint">Comparativo da menor tarifa da semana contra a anterior, aos domingos às 19h.</small>
               </div>
             </div>

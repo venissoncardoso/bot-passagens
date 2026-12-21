@@ -21,6 +21,7 @@ const loggedHero = $('user-logged-hero');
 const userWorkspace = $('user-workspace');
 const landingExistingLink = $('landing-existing-link');
 const filtersCountBadge = $('user-filters-count');
+const notifsCountBadge = $('user-notifs-count');
 const existingBar = $('user-existing-bar');
 const botLink = $('user-bot-link');
 const tgBanner = $('user-tg-banner');
@@ -128,20 +129,49 @@ function fillWeekdays(list = []) {
     pill.classList.toggle('is-checked', checked);
   });
 }
+const SHIFT_WINDOWS = {
+  madrugada: ['00:00', '05:59'],
+  manha: ['06:00', '11:59'],
+  tarde: ['12:00', '17:59'],
+  noite: ['18:00', '23:59']
+};
+function shiftToWindow(shift) {
+  const pair = SHIFT_WINDOWS[shift];
+  return pair ? { start: pair[0], end: pair[1] } : { start: null, end: null };
+}
+function windowToShift(start, end) {
+  if (!start && !end) return '';
+  for (const [k, [s, e]] of Object.entries(SHIFT_WINDOWS)) {
+    if (start === s && end === e) return k;
+  }
+  const ref = start || end || '';
+  const hour = Number(String(ref).slice(0, 2));
+  if (!Number.isFinite(hour)) return '';
+  if (hour < 6) return 'madrugada';
+  if (hour < 12) return 'manha';
+  if (hour < 18) return 'tarde';
+  return 'noite';
+}
+
 function syncOptionalFiltersBadge() {
-  if (!filtersCountBadge) return;
-  let count = 0;
-  if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
-  if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
-  if (Number(field('travelClass')?.value) > 1) count++;
-  if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
-  if (field('tripType')?.value === 'round_trip' && (field('returnTimeStart')?.value || field('returnTimeEnd')?.value)) count++;
-  if (readAirlines().length) count++;
-  if (readWeekdays().length) count++;
-  if (field('dailyDigestEnabled')?.checked) count++;
-  if (field('weeklySummaryEnabled')?.checked) count++;
-  filtersCountBadge.hidden = count === 0;
-  filtersCountBadge.textContent = count === 1 ? '1 ativo' : `${count} ativos`;
+  if (filtersCountBadge) {
+    let count = 0;
+    if (Number(field('travelClass')?.value) > 1) count++;
+    if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
+    if (field('departureShift')?.value) count++;
+    if (field('tripType')?.value === 'round_trip' && field('returnShift')?.value) count++;
+    if (readAirlines().length) count++;
+    if (readWeekdays().length) count++;
+    filtersCountBadge.hidden = count === 0;
+    filtersCountBadge.textContent = count === 1 ? '1 ativo' : `${count} ativos`;
+  }
+  if (notifsCountBadge) {
+    let nCount = 0;
+    if (field('dailyDigestEnabled')?.checked) nCount++;
+    if (field('weeklySummaryEnabled')?.checked) nCount++;
+    notifsCountBadge.hidden = nCount === 0;
+    notifsCountBadge.textContent = nCount === 1 ? '1 ativo' : `${nCount} ativos`;
+  }
 }
 weekdaysBox?.addEventListener('change', event => {
   const pill = event.target?.closest?.('.weekday-pill');
@@ -182,7 +212,7 @@ function syncDigestUi() {
 }
 field('dailyDigestEnabled')?.addEventListener('change', syncDigestUi);
 field('weeklySummaryEnabled')?.addEventListener('change', syncOptionalFiltersBadge);
-for (const name of ['travelClass', 'flexDays', 'maxStops', 'maxDurationHours', 'departureTimeStart', 'departureTimeEnd', 'returnTimeStart', 'returnTimeEnd']) {
+for (const name of ['travelClass', 'maxDurationHours', 'departureShift', 'returnShift']) {
   field(name)?.addEventListener('change', syncOptionalFiltersBadge);
 }
 
@@ -252,14 +282,11 @@ function syncTripType() {
   if (endDateLabel) endDateLabel.textContent = isRoundTrip ? 'Data de volta' : 'Partida até';
   const flexWrap = $('user-flex-wrap');
   if (flexWrap) flexWrap.hidden = !isRoundTrip;
-  const retStartWrap = $('user-ret-start-wrap');
-  const retEndWrap = $('user-ret-end-wrap');
-  if (retStartWrap) retStartWrap.hidden = !isRoundTrip;
-  if (retEndWrap) retEndWrap.hidden = !isRoundTrip;
+  const retShiftWrap = $('user-ret-shift-wrap');
+  if (retShiftWrap) retShiftWrap.hidden = !isRoundTrip;
   if (!isRoundTrip) {
     setFlexDaysUi(0);
-    if (field('returnTimeStart')) field('returnTimeStart').value = '';
-    if (field('returnTimeEnd')) field('returnTimeEnd').value = '';
+    if (field('returnShift')) field('returnShift').value = '';
   }
   syncOptionalFiltersBadge();
   datePicker.sync();
@@ -405,7 +432,6 @@ async function loadRouteIntoForm(route) {
   field('endDate').value = route.endDate ?? '';
   field('adults').value = route.adults ?? 1;
   field('maxPrice').value = route.maxPrice ?? '';
-  field('maxStops').value = route.maxStops ?? '';
   if (field('maxDurationHours')) field('maxDurationHours').value = route.maxDurationHours ?? '';
   fillAirlines(route.airlines ?? []);
   fillWeekdays(route.departureWeekdays ?? []);
@@ -413,10 +439,8 @@ async function loadRouteIntoForm(route) {
   if (field('weeklySummaryEnabled')) field('weeklySummaryEnabled').checked = Boolean(route.weeklySummaryEnabled);
   if (field('dailyDigestTime')) field('dailyDigestTime').value = route.dailyDigestTime || '19:00';
   syncDigestUi();
-  field('departureTimeStart').value = route.departureTimeStart ?? '';
-  field('departureTimeEnd').value = route.departureTimeEnd ?? '';
-  if (field('returnTimeStart')) field('returnTimeStart').value = route.returnTimeStart ?? '';
-  if (field('returnTimeEnd')) field('returnTimeEnd').value = route.returnTimeEnd ?? '';
+  if (field('departureShift')) field('departureShift').value = windowToShift(route.departureTimeStart, route.departureTimeEnd);
+  if (field('returnShift')) field('returnShift').value = windowToShift(route.returnTimeStart, route.returnTimeEnd);
   syncTripType();
   datePicker.sync();
   syncOptionalFiltersBadge();
@@ -438,6 +462,8 @@ async function captureActiveRoute(strict = true) {
     airportValues = strict ? picker.values() : picker.draftValues();
   } catch (err) { if (strict) throw err; }
   const customName = field('routeName').value.trim();
+  const outWin = shiftToWindow(field('departureShift')?.value || '');
+  const retWin = field('tripType').value === 'round_trip' ? shiftToWindow(field('returnShift')?.value || '') : { start: null, end: null };
   const next = {
     ...current,
     ...airportValues,
@@ -451,16 +477,16 @@ async function captureActiveRoute(strict = true) {
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
-    maxStops: field('maxStops').value === '' ? null : Number(field('maxStops').value),
+    maxStops: null,
     maxDurationHours: field('maxDurationHours')?.value === '' || !field('maxDurationHours') ? null : Number(field('maxDurationHours').value),
     departureWeekdays: readWeekdays(),
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
     weeklySummaryEnabled: Boolean(field('weeklySummaryEnabled')?.checked),
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
-    departureTimeStart: field('departureTimeStart').value || null,
-    departureTimeEnd: field('departureTimeEnd').value || null,
-    returnTimeStart: field('tripType').value === 'round_trip' ? (field('returnTimeStart')?.value || null) : null,
-    returnTimeEnd: field('tripType').value === 'round_trip' ? (field('returnTimeEnd')?.value || null) : null,
+    departureTimeStart: outWin.start,
+    departureTimeEnd: outWin.end,
+    returnTimeStart: retWin.start,
+    returnTimeEnd: retWin.end,
     airlines: readAirlines()
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);

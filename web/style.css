@@ -1673,7 +1673,7 @@ input, select {
 #search-config .digest-toggle input, .trip-form-grid .digest-toggle input { width: 17px; height: 17px; min-height: 17px; margin: 0; flex: 0 0 auto; }
 #search-config .digest-time, .trip-form-grid .digest-time { width: 110px; min-height: 36px; padding: 5px 8px; font-size: .86rem; }
 .digest-time[hidden] { display: none; }
-.weekly-toggle { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.notifs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
 
 /* Actions & Semantic Feedback (Nielsen H1 / H9) */
 .control-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 2px; }
@@ -2146,7 +2146,7 @@ footer {
   .swap-airports-btn { width: 100%; height: 36px; min-height: 36px; }
   .trip-route-selected { grid-template-columns: 1fr; }
   .trip-selected-pane + .trip-selected-pane { border-left: 0; border-top: 1px solid var(--border); }
-  .route-meta, .trip-extra-row, .advanced-fields, .advanced-alerts, .advanced-quiet { grid-template-columns: 1fr; }
+  .route-meta, .trip-extra-row, .notifs-grid, .advanced-fields, .advanced-alerts, .advanced-quiet { grid-template-columns: 1fr; }
   .route-tab { max-width: none; }
 }
 @media (max-width: 640px) {
