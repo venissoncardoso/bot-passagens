@@ -134,7 +134,6 @@ function syncOptionalFiltersBadge() {
   if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
   if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
   if (Number(field('travelClass')?.value) > 1) count++;
-  if (field('tripType')?.value === 'round_trip' && Number(field('flexDays')?.value) > 0) count++;
   if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
   if (field('tripType')?.value === 'round_trip' && (field('returnTimeStart')?.value || field('returnTimeEnd')?.value)) count++;
   if (readAirlines().length) count++;
@@ -231,6 +230,22 @@ const datePicker = dateRangePicker({
   }
 });
 
+function setFlexDaysUi(val) {
+  const clean = [0, 1, 2, 3].includes(Number(val)) ? Number(val) : 0;
+  if (field('flexDays')) field('flexDays').value = String(clean);
+  $('user-flex-pills')?.querySelectorAll('.flex-pill').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.flex) === clean));
+  });
+}
+$('user-flex-pills')?.addEventListener('click', event => {
+  const btn = event.target?.closest?.('.flex-pill[data-flex]');
+  if (!btn) return;
+  const nextVal = Number(btn.dataset.flex) || 0;
+  setFlexDaysUi(nextVal);
+  if (routesDraft[activeRouteIndex]) routesDraft[activeRouteIndex].flexDays = nextVal;
+  setDirty(true);
+});
+
 function syncTripType() {
   const isRoundTrip = field('tripType').value === 'round_trip';
   if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
@@ -242,7 +257,7 @@ function syncTripType() {
   if (retStartWrap) retStartWrap.hidden = !isRoundTrip;
   if (retEndWrap) retEndWrap.hidden = !isRoundTrip;
   if (!isRoundTrip) {
-    if (field('flexDays')) field('flexDays').value = '0';
+    setFlexDaysUi(0);
     if (field('returnTimeStart')) field('returnTimeStart').value = '';
     if (field('returnTimeEnd')) field('returnTimeEnd').value = '';
   }
@@ -385,7 +400,7 @@ async function loadRouteIntoForm(route) {
   field('routeEnabled').checked = route.enabled !== false;
   field('tripType').value = route.tripType ?? 'one_way';
   if (field('travelClass')) field('travelClass').value = String(Number.isInteger(route.travelClass) && route.travelClass >= 1 && route.travelClass <= 4 ? route.travelClass : 1);
-  if (field('flexDays')) field('flexDays').value = String(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
+  setFlexDaysUi(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
   field('startDate').value = route.startDate ?? '';
   field('endDate').value = route.endDate ?? '';
   field('adults').value = route.adults ?? 1;

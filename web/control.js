@@ -155,7 +155,6 @@ function syncAdminFiltersBadge() {
   if (!adminFiltersCountBadge) return;
   let count = 0;
   if (Number(field('travelClass')?.value) > 1) count++;
-  if (field('tripType')?.value === 'round_trip' && Number(field('flexDays')?.value) > 0) count++;
   if (field('maxStops')?.value !== '' && field('maxStops')?.value != null) count++;
   if (field('maxDurationHours')?.value !== '' && field('maxDurationHours')?.value != null) count++;
   if (field('departureTimeStart')?.value || field('departureTimeEnd')?.value) count++;
@@ -247,6 +246,25 @@ function syncQuietHours() {
   }
 }
 field('quietHoursEnabled')?.addEventListener('change', syncQuietHours);
+function setAdminFlexDaysUi(val) {
+  const clean = [0, 1, 2, 3].includes(Number(val)) ? Number(val) : 0;
+  if (field('flexDays')) field('flexDays').value = String(clean);
+  document.getElementById('admin-flex-pills')?.querySelectorAll('.flex-pill').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.flex) === clean));
+  });
+}
+document.getElementById('admin-flex-pills')?.addEventListener('click', event => {
+  const btn = event.target?.closest?.('.flex-pill[data-flex]');
+  if (!btn) return;
+  const nextVal = Number(btn.dataset.flex) || 0;
+  setAdminFlexDaysUi(nextVal);
+  if (routesDraft[activeRouteIndex]) {
+    routesDraft[activeRouteIndex].flexDays = nextVal;
+    renderRouteTabs();
+  }
+  setAdminDirty(true);
+});
+
 function syncTripType() {
   const isRoundTrip = field('tripType').value === 'round_trip';
   if (startDateLabel) startDateLabel.textContent = isRoundTrip ? 'Data de ida' : 'Partida a partir de';
@@ -258,7 +276,7 @@ function syncTripType() {
   if (retStartWrap) retStartWrap.hidden = !isRoundTrip;
   if (retEndWrap) retEndWrap.hidden = !isRoundTrip;
   if (!isRoundTrip) {
-    if (field('flexDays')) field('flexDays').value = '0';
+    setAdminFlexDaysUi(0);
     if (field('returnTimeStart')) field('returnTimeStart').value = '';
     if (field('returnTimeEnd')) field('returnTimeEnd').value = '';
   }
@@ -412,7 +430,7 @@ async function loadRouteIntoForm(route) {
   syncAdminDigestUi();
   field('tripType').value = route.tripType ?? 'one_way';
   if (field('travelClass')) field('travelClass').value = String(Number.isInteger(route.travelClass) && route.travelClass >= 1 && route.travelClass <= 4 ? route.travelClass : 1);
-  if (field('flexDays')) field('flexDays').value = String(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
+  setAdminFlexDaysUi(route.tripType === 'round_trip' && Number.isInteger(route.flexDays) && route.flexDays > 0 ? route.flexDays : 0);
   syncTripType();
   field('adults').value = route.adults ?? 1;
   datePicker.sync();

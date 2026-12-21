@@ -197,6 +197,16 @@
             <label>Adultos<input type="number" name="adults" min="1" max="9" step="1" value="1" required></label>
             <label>Valor ideal (opcional)<span class="input-prefix-wrap"><span class="input-prefix" aria-hidden="true">R$</span><input type="number" name="maxPrice" min="1" placeholder="800"></span></label>
           </div>
+          <div id="user-flex-wrap" class="flex-days-row" hidden>
+            <span class="flex-days-label">Flexibilidade nas datas:</span>
+            <div class="flex-days-pills" id="user-flex-pills" role="group" aria-label="Flexibilidade nas datas de ida e volta">
+              <button type="button" class="flex-pill" data-flex="0" aria-pressed="true">Datas exatas</button>
+              <button type="button" class="flex-pill" data-flex="1" aria-pressed="false">± 1 dia</button>
+              <button type="button" class="flex-pill" data-flex="2" aria-pressed="false">± 2 dias</button>
+              <button type="button" class="flex-pill" data-flex="3" aria-pressed="false">± 3 dias</button>
+            </div>
+            <input type="hidden" name="flexDays" value="0">
+          </div>
         </div>
         <p class="hint field-note">Voos até o valor ideal ganham destaque aqui e no Telegram, sem ocultar os demais.</p>
 
@@ -205,7 +215,6 @@
           <div class="more-filters-body">
             <div class="trip-filters">
               <label>Classe<select name="travelClass"><option value="1">Econômica</option><option value="2">Econômica Premium</option><option value="3">Executiva</option><option value="4">Primeira</option></select></label>
-              <label id="user-flex-wrap" hidden>Flexibilidade (ida/volta)<select name="flexDays"><option value="0">Datas exatas</option><option value="1">± 1 dia</option><option value="2">± 2 dias</option><option value="3">± 3 dias</option></select></label>
               <label>Escalas<select name="maxStops"><option value="">Qualquer</option><option value="0">Somente voo direto</option><option value="1">Até 1 escala</option><option value="2">Até 2 escalas</option></select></label>
               <label>Duração máxima<select name="maxDurationHours"><option value="">Qualquer</option><option value="4">Até 4h</option><option value="6">Até 6h</option><option value="8">Até 8h</option><option value="12">Até 12h</option><option value="18">Até 18h</option></select></label>
               <label>Partida a partir das<input type="time" name="departureTimeStart"></label>
