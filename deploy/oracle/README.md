@@ -197,3 +197,30 @@ docker compose logs -f
 # Status do HTTPS público do Tailscale Funnel
 tailscale funnel status
 ```
+
+---
+
+## Opcional: domínio próprio gratuito com Cloudflare Tunnel (`cloudflared`)
+
+Quando quiser substituir a URL `.ts.net` por um domínio próprio (ex.: `radarpassagens.com.br`) mantendo HTTPS automático e sem abrir portas na VCN:
+
+1. No painel da **Cloudflare Zero Trust** (`Networks → Tunnels → Create a tunnel`), crie um túnel (ex.: `radar-passagens`) e aponte o *Public Hostname* do seu domínio para `http://127.0.0.1:3210`.
+2. Na instância Oracle, instale o `cloudflared` como serviço usando o token fornecido pela Cloudflare:
+   ```bash
+   curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+   echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+   sudo apt-get update && sudo apt-get install -y cloudflared
+   sudo cloudflared service install <SEU_TOKEN_DO_TUNEL>
+   ```
+3. Atualize `DASHBOARD_PUBLIC_URL=https://seu-dominio.com.br` no `~/bot-passagens/.env` e recrie o container (`docker compose up -d`). O servidor libera automaticamente o host configurado em `DASHBOARD_PUBLIC_URL` no modo dividido.
+
+---
+
+## Monitoramento externo de disponibilidade (Uptime)
+
+O servidor expõe dois endpoints leves sem credenciais para monitorar se a VM ou o túnel ficaram fora do ar (ex.: **UptimeRobot**, **Better Stack** ou **Healthchecks**):
+
+- `GET` / `HEAD` `https://<seu-endereco>/health` → retorna `200 OK` com `{"ok":true}`.
+- `GET` `https://<seu-endereco>/health?details=1` → retorna `200 OK` com `{"ok":true,"uptimeSeconds":...,"monitorActive":true,"phase":"waiting"}`.
+
+Configure uma checagem gratuita a cada 5 minutos apontando para `/health` com alerta por e-mail ou Telegram. Além disso, o próprio bot executa **rotação automática** de `data/history.jsonl` (até 5.000 cotações / 180 dias), `data/sent-alerts.jsonl` (500 / 180 dias) e `data/calendar.jsonl` (1.000 / 90 dias) ao final de cada ciclo para manter o disco sempre enxuto.

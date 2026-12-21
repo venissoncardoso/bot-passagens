@@ -1,13 +1,14 @@
 import { acquireLock } from './lock.js';
 import { readFile, mkdir, appendFile, writeFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { dates, today, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, flightLink, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, matchesLegFilters, offerMatchesRoute, filterSummary, resolveRoutes } from './core.js';
+import { dates, today, addDays, diffDays, validate, normalize, normalizeReturnLeg, message, flightLink, shouldAlert, isFutureDeparture, isQuietHours, matchesFilters, matchesLegFilters, inClockWindow, offerMatchesRoute, filterSummary, resolveRoutes } from './core.js';
 import { deliverAlert, cycleResult } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage } from './planner.js';
 import { evaluateAdminHealthAlerts } from './health-alerts.js';
 import { buildPriceStats, priceInsightFor } from './price-insights.js';
 import { evaluateDailyDigests } from './daily-digest.js';
+import { rotateDataLogs } from './log-rotation.js';
 
 const root = new URL('../', import.meta.url);
 const demo = process.argv.includes('--demo');
@@ -275,7 +276,8 @@ if (demo) {
                   const leg = normalizeReturnLeg(retRaw);
                   if (!leg) continue;
                   const retPrice = Number.isFinite(retRaw?.price) && retRaw.price > 0 ? retRaw.price : Infinity;
-                  parsedReturns.push({ price: retPrice, leg, fits: matchesLegFilters(leg, route) });
+                  const fits = matchesLegFilters(leg, route) && inClockWindow(leg.departure, route.returnTimeStart ?? null, route.returnTimeEnd ?? null);
+                  parsedReturns.push({ price: retPrice, leg, fits });
                 }
                 const matchingReturns = parsedReturns.filter(r => r.fits);
                 const candidatesRet = matchingReturns.length ? matchingReturns : parsedReturns;
@@ -291,11 +293,12 @@ if (demo) {
           }
           for (const { offer } of validOffers) {
             const checkedAt = new Date().toISOString();
-            await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt, environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), adults: route.adults, ...offer }) + '\n');
+            const tcField = (route.travelClass ?? 1) > 1 ? { travelClass: route.travelClass } : {};
+            await appendFile(new URL('data/history.jsonl', root), JSON.stringify({ checkedAt, environment: 'serpapi', routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), ...tcField, adults: route.adults, ...offer }) + '\n');
             if (!testAlert && !matchesFilters(offer, route)) continue;
             found++;
-            const priceInsight = priceInsightFor({ ...offer, checkedAt, adults: route.adults, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
-            const quoted = { ...offer, adults: route.adults, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
+            const priceInsight = priceInsightFor({ ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
+            const quoted = { ...offer, adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
             if (testAlert) {
               try {
                 await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted), route.telegramChatId ?? null);
@@ -306,9 +309,10 @@ if (demo) {
             }
             const routePrefix = hasCustomRoutes ? `r:${route.id}:` : '';
             const chatSuffix = route.telegramChatId ? `c${route.telegramChatId}:` : '';
+            const classSuffix = (route.travelClass ?? 1) > 1 ? `tc${route.travelClass}:` : '';
             const key = returnDate
-              ? `serpapi:link-v1:${routePrefix}${chatSuffix}rt:${returnDate}:a${route.adults}:${offer.key}`
-              : route.adults === 1 && !routePrefix && !chatSuffix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}${chatSuffix}a${route.adults}:${offer.key}`;
+              ? `serpapi:link-v1:${routePrefix}${chatSuffix}${classSuffix}rt:${returnDate}:a${route.adults}:${offer.key}`
+              : route.adults === 1 && !routePrefix && !chatSuffix && !classSuffix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}${chatSuffix}${classSuffix}a${route.adults}:${offer.key}`;
             const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
             const isFlashDrop = Boolean(priceInsight?.isFlashDrop);
             pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, isFlashDrop, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
@@ -425,6 +429,9 @@ if (demo) {
         }
       }
       if (!routeChatArg) await sendAdminHealthAlerts({ queryFailures: failures, found, routesList: configuredRoutes });
+      if (!testAlert && !routeChatArg) {
+        try { await rotateDataLogs(root); } catch {}
+      }
       const once = testAlert || process.argv.includes('--once');
       runtime.lastCycle = cycleResult({ startedAt, found, queryFailures: failures, alertFailures, alertsSent, interrupted: abort.signal.aborted });
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';

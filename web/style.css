@@ -1633,6 +1633,7 @@ input, select {
 #search-config .digest-toggle input, .trip-form-grid .digest-toggle input { width: 17px; height: 17px; min-height: 17px; margin: 0; flex: 0 0 auto; }
 #search-config .digest-time, .trip-form-grid .digest-time { width: 110px; min-height: 36px; padding: 5px 8px; font-size: .86rem; }
 .digest-time[hidden] { display: none; }
+.weekly-toggle { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 
 /* Actions & Semantic Feedback (Nielsen H1 / H9) */
 .control-actions { display: flex; gap: 10px; flex-wrap: wrap; padding-top: 2px; }

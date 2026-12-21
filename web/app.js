@@ -29,13 +29,15 @@ function sortRecords(records) {
   return [...records].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
 }
 const TFS_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-function encodeGoogleFlightsTfs(origin, destination, departureDate, returnDate, adults) {
+const CABIN_LABELS = { 2: 'Econômica Premium', 3: 'Executiva', 4: 'Primeira' };
+function encodeGoogleFlightsTfs(origin, destination, departureDate, returnDate, adults, travelClass = 1) {
   const from = String(origin ?? '').trim().toUpperCase();
   const to = String(destination ?? '').trim().toUpperCase();
   const dep = typeof departureDate === 'string' ? departureDate.slice(0, 10) : '';
   const ret = typeof returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(returnDate.slice(0, 10)) ? returnDate.slice(0, 10) : null;
   if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to) || !/^\d{4}-\d{2}-\d{2}$/.test(dep)) return null;
   const count = Number.isInteger(adults) && adults >= 1 && adults <= 9 ? adults : 1;
+  const cabin = Number.isInteger(travelClass) && travelClass >= 1 && travelClass <= 4 ? travelClass : 1;
   const vi = n => { const r = []; while (n > 0x7f) { r.push((n & 0x7f) | 0x80); n >>= 7; } r.push(n & 0x7f); return r; };
   const asc = s => { const r = []; for (let i = 0; i < s.length; i++) r.push(s.charCodeAt(i) & 0x7f); return r; };
   const vf = (f, v) => [...vi((f << 3) | 0), ...vi(v)];
@@ -44,7 +46,7 @@ function encodeGoogleFlightsTfs(origin, destination, departureDate, returnDate, 
   const leg = (date, o, d) => [...bf(2, asc(date)), ...bf(13, place(o)), ...bf(14, place(d))];
   const pax = [];
   for (let i = 0; i < count; i++) pax.push(...vf(8, 1));
-  const bytes = [...vf(1, 28), ...vf(2, 2), ...bf(3, leg(dep, from, to)), ...(ret ? bf(3, leg(ret, to, from)) : []), ...pax, ...vf(9, 1), ...vf(14, 1), ...vf(19, ret ? 1 : 2)];
+  const bytes = [...vf(1, 28), ...vf(2, 2), ...bf(3, leg(dep, from, to)), ...(ret ? bf(3, leg(ret, to, from)) : []), ...pax, ...vf(9, cabin), ...vf(14, 1), ...vf(19, ret ? 1 : 2)];
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
@@ -63,7 +65,7 @@ function flightSearchUrl(o) {
     } catch {}
   }
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : (data?.config?.adults ?? 1);
-  const tfs = encodeGoogleFlightsTfs(o.origin, o.destination, o.departure, o.returnDate, adults);
+  const tfs = encodeGoogleFlightsTfs(o.origin, o.destination, o.departure, o.returnDate, adults, o.travelClass ?? 1);
   const url = new URL('https://www.google.com/travel/flights');
   url.searchParams.set('hl', 'pt-BR');
   url.searchParams.set('gl', 'BR');
@@ -297,7 +299,18 @@ function render() {
       depSub.textContent = o.returnLeg?.departure ? `Volta ${brDateTime(o.returnLeg.departure)}` : `Volta ${brDate(o.returnDate)}`;
       depTd.append(depSub);
     }
-    cell(row, o.carrier || '—', 'Companhia');
+    const carrierTd = cell(row, '', 'Companhia');
+    const carrierMain = document.createElement('span');
+    carrierMain.className = 'cell-primary';
+    carrierMain.textContent = o.carrier || '—';
+    carrierTd.append(carrierMain);
+    const carrierNotes = [CABIN_LABELS[o.travelClass], o.baggageNote].filter(Boolean);
+    if (carrierNotes.length) {
+      const carrierSub = document.createElement('small');
+      carrierSub.className = 'cell-sub';
+      carrierSub.textContent = carrierNotes.join(' · ');
+      carrierTd.append(carrierSub);
+    }
     const stopsTd = cell(row, '', 'Escalas / Conexões');
     renderStopsCell(stopsTd, o);
     const priceTd = cell(row, '', 'Preço');

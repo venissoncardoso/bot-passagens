@@ -1,8 +1,9 @@
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, appendFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
-import { resolveRoutes, offerMatchesRoute, matchesFilters, isFutureDeparture } from './core.js';
+import { resolveRoutes, offerMatchesRoute, matchesFilters, isFutureDeparture, isQuietHours } from './core.js';
 import { shouldSendWeeklyBackup } from './weekly-backup.js';
+import { evaluateWeeklySummaries } from './weekly-summary.js';
 
 const USER_COMMANDS = [
   { command: 'start', description: 'Menu principal e configurar viagem' },
@@ -814,6 +815,56 @@ export function startTelegramBot({
     }
   };
 
+  const maybeSendWeeklySummaries = async (dataProvider) => {
+    if (!base || !dataProvider?.getSnapshot) return 0;
+    const statePath = new URL('data/weekly-summary-state.json', base);
+    const prevState = await readJsonSafe(statePath, {});
+    const snapshot = await dataProvider.getSnapshot();
+    const config = snapshot.config ?? {};
+    if (isQuietHours(config)) return 0;
+    const evaluated = evaluateWeeklySummaries({
+      routes: snapshot.routes ?? [],
+      records: snapshot.records ?? [],
+      timezone: config.timezone || 'America/Fortaleza',
+      prevState
+    });
+    if (!evaluated.summaries.length) return 0;
+    let sentCount = 0;
+    const deliveredState = { ...prevState };
+    for (const item of evaluated.summaries) {
+      const targetChat = item.chatId || String(adminChatId ?? '').trim();
+      if (!targetChat) continue;
+      try {
+        await telegramCall(cleanToken, 'sendMessage', { chat_id: targetChat, text: item.text, disable_web_page_preview: true }, fetchImpl);
+        sentCount++;
+        if (evaluated.nextState[item.routeId]) deliveredState[item.routeId] = evaluated.nextState[item.routeId];
+        try {
+          await appendFile(new URL('data/sent-alerts.jsonl', base), JSON.stringify({
+            sentAt: new Date().toISOString(),
+            kind: 'weekly_summary',
+            routeName: item.routeName || item.routeId,
+            origin: item.origin || '',
+            destination: item.destination || '',
+            departure: item.departure || '',
+            returnDate: item.returnDate ?? null,
+            price: item.price ?? null,
+            recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
+          }) + '\n');
+        } catch {}
+      } catch (err) {
+        logger.error('Bot Telegram: falha ao enviar relatório semanal:', err.message);
+      }
+    }
+    if (sentCount > 0) {
+      await mkdir(new URL('data/', base), { recursive: true });
+      const tmpPath = new URL(`data/weekly-summary-state.${process.pid}.tmp`, base);
+      await writeFile(tmpPath, JSON.stringify(deliveredState, null, 2));
+      await rename(tmpPath, statePath);
+      logger.log(`Relatório semanal enviado para ${sentCount} viagem(ns).`);
+    }
+    return sentCount;
+  };
+
   const loop = (async () => {
     const dataProvider = base ? await createBotDataProvider(base, controller) : null;
     await syncBotCommands({ token: cleanToken, adminChatId, fetchImpl, logger });
@@ -823,6 +874,7 @@ export function startTelegramBot({
       if (now - lastBackupCheckAt < 30 * 60000) return;
       lastBackupCheckAt = now;
       await maybeSendWeeklyBackup(dataProvider);
+      await maybeSendWeeklySummaries(dataProvider);
     };
     await checkWeeklyBackup();
     let offset = 0;

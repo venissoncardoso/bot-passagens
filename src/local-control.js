@@ -46,9 +46,13 @@ function cleanRouteFields(input) {
     maxDurationHours: input.maxDurationHours === undefined || input.maxDurationHours === '' ? null : input.maxDurationHours,
     departureWeekdays: Array.isArray(input.departureWeekdays) ? [...new Set(input.departureWeekdays.map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b) : [],
     dailyDigestEnabled: Boolean(input.dailyDigestEnabled),
+    weeklySummaryEnabled: Boolean(input.weeklySummaryEnabled),
     dailyDigestTime: input.dailyDigestTime === undefined || input.dailyDigestTime === null || String(input.dailyDigestTime).trim() === '' ? '19:00' : String(input.dailyDigestTime).trim(),
     departureTimeStart: input.departureTimeStart === undefined || input.departureTimeStart === '' ? null : input.departureTimeStart,
     departureTimeEnd: input.departureTimeEnd === undefined || input.departureTimeEnd === '' ? null : input.departureTimeEnd,
+    returnTimeStart: tripType === 'round_trip' && input.returnTimeStart !== undefined && input.returnTimeStart !== '' ? input.returnTimeStart : null,
+    returnTimeEnd: tripType === 'round_trip' && input.returnTimeEnd !== undefined && input.returnTimeEnd !== '' ? input.returnTimeEnd : null,
+    travelClass: input.travelClass === undefined || input.travelClass === '' || input.travelClass === null ? 1 : Number(input.travelClass),
     airlines: cleanAirlines(input.airlines),
     telegramChatId: input.telegramChatId === undefined || input.telegramChatId === null || String(input.telegramChatId).trim() === '' ? null : String(input.telegramChatId).trim()
   };
@@ -258,6 +262,7 @@ export function localControl(base, customLaunch, customTelegram) {
     destinations: [...(Array.isArray(r?.destinations) ? r.destinations : [])].sort(),
     tripType: r?.tripType ?? 'one_way',
     flexDays: Number.isInteger(r?.flexDays) ? r.flexDays : 0,
+    travelClass: Number.isInteger(r?.travelClass) ? r.travelClass : 1,
     roundTripDays: r?.roundTripDays ?? null,
     startDate: r?.startDate ?? '',
     endDate: r?.endDate ?? '',

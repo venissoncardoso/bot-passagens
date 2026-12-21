@@ -91,10 +91,12 @@ function validateRoute(r, fallbackTimezone) {
     if (!Array.isArray(r.departureWeekdays) || r.departureWeekdays.length > 7 || r.departureWeekdays.some(w => !Number.isInteger(w) || w < 0 || w > 6)) throw new Error('Filtro de dias da semana inválido.');
   }
   if (r.dailyDigestEnabled !== undefined && typeof r.dailyDigestEnabled !== 'boolean') throw new Error('Opção de resumo diário inválida.');
+  if (r.weeklySummaryEnabled !== undefined && typeof r.weeklySummaryEnabled !== 'boolean') throw new Error('Opção de relatório semanal inválida.');
   if (r.dailyDigestTime !== undefined && r.dailyDigestTime !== null && (typeof r.dailyDigestTime !== 'string' || !timePattern.test(r.dailyDigestTime))) throw new Error('Horário do resumo diário inválido.');
-  for (const key of ['departureTimeStart', 'departureTimeEnd']) {
+  for (const key of ['departureTimeStart', 'departureTimeEnd', 'returnTimeStart', 'returnTimeEnd']) {
     if (r[key] !== undefined && r[key] !== null && (typeof r[key] !== 'string' || !timePattern.test(r[key]))) throw new Error('Faixa de horário inválida.');
   }
+  if (r.travelClass !== undefined && r.travelClass !== null && (!Number.isInteger(r.travelClass) || r.travelClass < 1 || r.travelClass > 4)) throw new Error('Classe de cabine inválida; escolha entre 1 (Econômica) e 4 (Primeira).');
   if (r.airlines !== undefined && (!Array.isArray(r.airlines) || r.airlines.length > 10 || r.airlines.some(a => typeof a !== 'string' || !a.trim() || a.trim().length > 60))) throw new Error('Filtro de companhias inválido.');
   if (r.telegramChatId !== undefined && r.telegramChatId !== null && (typeof r.telegramChatId !== 'string' || !chatIdPattern.test(r.telegramChatId.trim()))) throw new Error('Chat ID do Telegram inválido; informe apenas números (ex.: 123456789).');
   const tripType = r.tripType ?? 'one_way';
@@ -133,9 +135,13 @@ export function resolveRoutes(c) {
         maxDurationHours: r.maxDurationHours === undefined ? null : r.maxDurationHours,
         departureWeekdays: Array.isArray(r.departureWeekdays) ? [...new Set(r.departureWeekdays)].sort((a, b) => a - b) : [],
         dailyDigestEnabled: Boolean(r.dailyDigestEnabled),
+        weeklySummaryEnabled: Boolean(r.weeklySummaryEnabled),
         dailyDigestTime: typeof r.dailyDigestTime === 'string' && timePattern.test(r.dailyDigestTime) ? r.dailyDigestTime : '19:00',
         departureTimeStart: r.departureTimeStart ?? null,
         departureTimeEnd: r.departureTimeEnd ?? null,
+        returnTimeStart: (r.tripType ?? 'one_way') === 'round_trip' ? (r.returnTimeStart ?? null) : null,
+        returnTimeEnd: (r.tripType ?? 'one_way') === 'round_trip' ? (r.returnTimeEnd ?? null) : null,
+        travelClass: Number.isInteger(r.travelClass) && r.travelClass >= 1 && r.travelClass <= 4 ? r.travelClass : 1,
         airlines: Array.isArray(r.airlines) ? [...r.airlines] : [],
         telegramChatId: typeof r.telegramChatId === 'string' && r.telegramChatId.trim() ? r.telegramChatId.trim() : null
       };
@@ -167,9 +173,13 @@ export function resolveRoutes(c) {
     maxDurationHours: c.maxDurationHours === undefined ? null : c.maxDurationHours,
     departureWeekdays: Array.isArray(c.departureWeekdays) ? [...new Set(c.departureWeekdays)].sort((a, b) => a - b) : [],
     dailyDigestEnabled: Boolean(c.dailyDigestEnabled),
+    weeklySummaryEnabled: Boolean(c.weeklySummaryEnabled),
     dailyDigestTime: typeof c.dailyDigestTime === 'string' && timePattern.test(c.dailyDigestTime) ? c.dailyDigestTime : '19:00',
     departureTimeStart: c.departureTimeStart ?? null,
     departureTimeEnd: c.departureTimeEnd ?? null,
+    returnTimeStart: (c.tripType ?? 'one_way') === 'round_trip' ? (c.returnTimeStart ?? null) : null,
+    returnTimeEnd: (c.tripType ?? 'one_way') === 'round_trip' ? (c.returnTimeEnd ?? null) : null,
+    travelClass: Number.isInteger(c.travelClass) && c.travelClass >= 1 && c.travelClass <= 4 ? c.travelClass : 1,
     airlines: Array.isArray(c.airlines) ? [...c.airlines] : [],
     telegramChatId: typeof c.telegramChatId === 'string' && c.telegramChatId.trim() ? c.telegramChatId.trim() : null
   }];
@@ -235,6 +245,7 @@ export function offerMatchesRoute(offer, route) {
   const offerTrip = offer.returnDate || offer.tripType === 'round_trip' ? 'round_trip' : 'one_way';
   if (offerTrip !== routeTrip) return false;
   if (Number.isInteger(route.adults) && (offer.adults ?? 1) !== route.adults) return false;
+  if ((route.travelClass ?? 1) !== (offer.travelClass ?? 1)) return false;
   const depDate = typeof offer.departure === 'string' ? offer.departure.slice(0, 10) : '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(depDate)) return false;
   if (routeTrip === 'round_trip' && !Number.isInteger(route.roundTripDays)) {
@@ -274,6 +285,18 @@ export function matchesLegFilters(leg, config = {}) {
   return true;
 }
 
+export function inClockWindow(isoDateTime, start, end) {
+  if (!start && !end) return true;
+  const time = typeof isoDateTime === 'string' ? isoDateTime.slice(11, 16) : '';
+  if (!timePattern.test(time)) return false;
+  if (start && end) {
+    return start <= end ? (time >= start && time <= end) : (time >= start || time <= end);
+  }
+  if (start && time < start) return false;
+  if (end && time > end) return false;
+  return true;
+}
+
 export function matchesFilters(offer, config = {}) {
   if (!matchesLegFilters(offer, config)) return false;
   if (offer.returnLeg && !matchesLegFilters(offer.returnLeg, config)) return false;
@@ -284,21 +307,16 @@ export function matchesFilters(offer, config = {}) {
       if (!config.departureWeekdays.includes(dow)) return false;
     }
   }
-  const start = config.departureTimeStart ?? null;
-  const end = config.departureTimeEnd ?? null;
-  if (start || end) {
-    const time = typeof offer.departure === 'string' ? offer.departure.slice(11, 16) : '';
-    if (!timePattern.test(time)) return false;
-    if (start && end) {
-      if (start <= end ? (time < start || time > end) : (time < start && time > end)) return false;
-    } else if (start && time < start) return false;
-    else if (end && time > end) return false;
-  }
+  if (!inClockWindow(offer.departure, config.departureTimeStart ?? null, config.departureTimeEnd ?? null)) return false;
+  if (offer.returnLeg?.departure && !inClockWindow(offer.returnLeg.departure, config.returnTimeStart ?? null, config.returnTimeEnd ?? null)) return false;
   return true;
 }
 
+export const TRAVEL_CLASS_LABELS = { 1: 'Econômica', 2: 'Econômica Premium', 3: 'Executiva', 4: 'Primeira' };
+
 export function filterSummary(config = {}) {
   const parts = [];
+  if (Number.isInteger(config.travelClass) && config.travelClass > 1 && TRAVEL_CLASS_LABELS[config.travelClass]) parts.push(TRAVEL_CLASS_LABELS[config.travelClass]);
   if ((config.tripType ?? 'one_way') === 'round_trip' && Number.isInteger(config.flexDays) && config.flexDays > 0) parts.push(`±${config.flexDays} ${config.flexDays === 1 ? 'dia' : 'dias'}`);
   if (config.maxStops === 0) parts.push('somente voo direto');
   else if (Number.isInteger(config.maxStops) && config.maxStops > 0) parts.push(`até ${config.maxStops} ${config.maxStops === 1 ? 'escala' : 'escalas'}`);
@@ -309,6 +327,9 @@ export function filterSummary(config = {}) {
   if (config.departureTimeStart && config.departureTimeEnd) parts.push(`saída ${config.departureTimeStart}–${config.departureTimeEnd}`);
   else if (config.departureTimeStart) parts.push(`saída a partir de ${config.departureTimeStart}`);
   else if (config.departureTimeEnd) parts.push(`saída até ${config.departureTimeEnd}`);
+  if (config.returnTimeStart && config.returnTimeEnd) parts.push(`volta ${config.returnTimeStart}–${config.returnTimeEnd}`);
+  else if (config.returnTimeStart) parts.push(`volta a partir de ${config.returnTimeStart}`);
+  else if (config.returnTimeEnd) parts.push(`volta até ${config.returnTimeEnd}`);
   if (Array.isArray(config.airlines) && config.airlines.length) parts.push(`companhias: ${config.airlines.join(', ')}`);
   return parts.join(' · ');
 }
@@ -341,13 +362,14 @@ function pbAscii(str) {
 function pbVarintField(num, val) { return [...pbVarint((num << 3) | 0), ...pbVarint(val)]; }
 function pbBytesField(num, payload) { return [...pbVarint((num << 3) | 2), ...pbVarint(payload.length), ...payload]; }
 
-export function encodeGoogleFlightsTfs({ origin, destination, departureDate, returnDate = null, adults = 1 } = {}) {
+export function encodeGoogleFlightsTfs({ origin, destination, departureDate, returnDate = null, adults = 1, travelClass = 1 } = {}) {
   const from = String(origin ?? '').trim().toUpperCase();
   const to = String(destination ?? '').trim().toUpperCase();
   const dep = typeof departureDate === 'string' ? departureDate.slice(0, 10) : '';
   const ret = typeof returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(returnDate.slice(0, 10)) ? returnDate.slice(0, 10) : null;
   if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to) || !/^\d{4}-\d{2}-\d{2}$/.test(dep)) return null;
   const count = Number.isInteger(adults) && adults >= 1 && adults <= 9 ? adults : 1;
+  const cabin = Number.isInteger(travelClass) && travelClass >= 1 && travelClass <= 4 ? travelClass : 1;
   const place = iata => [...pbVarintField(1, 1), ...pbBytesField(2, pbAscii(iata))];
   const leg = (date, o, d) => [...pbBytesField(2, pbAscii(date)), ...pbBytesField(13, place(o)), ...pbBytesField(14, place(d))];
   const passengers = [];
@@ -358,7 +380,7 @@ export function encodeGoogleFlightsTfs({ origin, destination, departureDate, ret
     ...pbBytesField(3, leg(dep, from, to)),
     ...(ret ? pbBytesField(3, leg(ret, to, from)) : []),
     ...passengers,
-    ...pbVarintField(9, 1),
+    ...pbVarintField(9, cabin),
     ...pbVarintField(14, 1),
     ...pbVarintField(19, ret ? 1 : 2)
   ];
@@ -384,7 +406,8 @@ export function flightLink(offer, adults = offer.adults ?? 1) {
     destination: offer?.destination,
     departureDate: offer?.departure,
     returnDate: offer?.returnDate ?? null,
-    adults
+    adults,
+    travelClass: offer?.travelClass ?? 1
   });
   const url = new URL('https://www.google.com/travel/flights');
   url.searchParams.set('hl', 'pt-BR');
@@ -488,6 +511,41 @@ export function normalizeReturnLeg(offer) {
   };
 }
 
+export function sanitizeBaggageNote(raw) {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 90);
+  return clean || null;
+}
+
+function translateBaggageItem(text) {
+  const s = String(text ?? '').trim();
+  const low = foldText(s);
+  if (!low) return '';
+  if (/no carry-on|sem bagagem de mao|nao inclui bagagem de mao/.test(low)) return 'Sem bagagem de mão';
+  if (/carry-on.*(fee|extra|paid)|bagagem de mao.*paga/.test(low)) return 'Bagagem de mão paga';
+  if (/carry-on|bagagem de mao/.test(low)) return 'Bagagem de mão incluída';
+  if (/no checked bag|sem bagagem despachada|nao inclui bagagem despachada/.test(low)) return 'Sem bagagem despachada';
+  if (/checked bag.*(fee|extra|paid)|bagagem despachada.*paga|bag fee/.test(low)) return 'Bagagem despachada paga';
+  if (/checked bag|free bag|bagagem despachada|mala despachada/.test(low)) return 'Bagagem despachada incluída';
+  if (/bagagem|bag|luggage|mala/.test(low)) return s.slice(0, 60);
+  return '';
+}
+
+export function extractBaggageNote(offer, segments = []) {
+  const pool = [
+    ...(Array.isArray(offer?.extensions) ? offer.extensions : []),
+    ...(Array.isArray(segments?.[0]?.extensions) ? segments[0].extensions : [])
+  ];
+  const found = [];
+  for (const item of pool) {
+    if (typeof item !== 'string') continue;
+    const translated = translateBaggageItem(item);
+    if (translated && !found.includes(translated)) found.push(translated);
+    if (found.length >= 2) break;
+  }
+  return found.length ? sanitizeBaggageNote(found.join(' · ')) : null;
+}
+
 export function normalize(offer) {
   const segments = offer.flights;
   const price = offer.price;
@@ -500,7 +558,8 @@ export function normalize(offer) {
   const durationMinutes = Number.isInteger(offer.total_duration) && offer.total_duration > 0
     ? offer.total_duration
     : (segDuration > 0 ? segDuration + layoverDuration : null);
-  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '), ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}) };
+  const baggageNote = extractBaggageNote(offer, segments);
+  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '), ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}), ...(baggageNote ? { baggageNote } : {}) };
 }
 
 export function shouldAlert(previous, price, minPriceDrop = 0) {
@@ -591,8 +650,12 @@ export function message(o) {
   const durationPart = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0
     ? ` | Duração: ${Math.floor(o.durationMinutes / 60)}h${String(o.durationMinutes % 60).padStart(2, '0')}`
     : '';
+  const classPart = Number.isInteger(o.travelClass) && o.travelClass > 1 && TRAVEL_CLASS_LABELS[o.travelClass]
+    ? ` | Classe: ${TRAVEL_CLASS_LABELS[o.travelClass]}`
+    : '';
+  const baggageLine = o.baggageNote ? `\nBagagem: ${o.baggageNote}` : '';
   const outboundLayovers = Array.isArray(o.layovers) && o.layovers.length
     ? `\n${o.layovers.every(l => l.kind === 'escala') ? (o.layovers.length === 1 ? 'Escala na ida' : 'Escalas na ida') : (o.layovers.length === 1 ? 'Conexão na ida' : 'Conexões na ida')}: ${o.layovers.map(formatLayoverItem).join(', ')}`
     : '';
-  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}${outboundLayovers}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
+  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}${classPart}${baggageLine}${outboundLayovers}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

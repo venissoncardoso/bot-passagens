@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
-import { resolveRoutes, resolveOrigins, sanitizeFlightUrl, sanitizeLayovers, sanitizeReturnLeg, offerMatchesRoute } from './core.js';
+import { resolveRoutes, resolveOrigins, sanitizeFlightUrl, sanitizeLayovers, sanitizeReturnLeg, sanitizeBaggageNote, offerMatchesRoute } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
@@ -36,7 +36,9 @@ export function publicOffer(o) {
   const searchUrl = sanitizeFlightUrl(o.searchUrl);
   const layovers = sanitizeLayovers(o.layovers);
   const returnLeg = sanitizeReturnLeg(o.returnLeg);
-  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}), ...(returnLeg ? { returnLeg } : {}), ...(searchUrl ? { searchUrl } : {}), adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
+  const baggageNote = sanitizeBaggageNote(o.baggageNote);
+  const travelClass = Number.isInteger(o.travelClass) && o.travelClass >= 2 && o.travelClass <= 4 ? o.travelClass : null;
+  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}), ...(returnLeg ? { returnLeg } : {}), ...(baggageNote ? { baggageNote } : {}), ...(travelClass ? { travelClass } : {}), ...(searchUrl ? { searchUrl } : {}), adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
 }
 export async function history(path) {
   const records = [];
@@ -207,9 +209,14 @@ export function dashboardServer({
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'");
-    const host = (req.headers.host ?? '').split(':')[0];
+    const host = (req.headers.host ?? '').split(':')[0].toLowerCase();
     const isLocalHost = host === '127.0.0.1' || host === 'localhost';
-    const hostAllowed = readOnly || isLocalHost || (lanEnabled && isPrivateLanHost(host)) || (tailscaleNoAuth && isTailscaleHost(host));
+    let customPublicHost = '';
+    if (publicUrl) {
+      try { customPublicHost = new URL(publicUrl).hostname.toLowerCase(); } catch {}
+    }
+    const isConfiguredPublicHost = Boolean((tailscaleNoAuth || splitMode) && customPublicHost && host === customPublicHost);
+    const hostAllowed = readOnly || isLocalHost || (lanEnabled && isPrivateLanHost(host)) || (tailscaleNoAuth && isTailscaleHost(host)) || isConfiguredPublicHost;
     if (!hostAllowed) { res.writeHead(403); res.end('Host inválido'); return; }
     try {
       const reqUrl = new URL(req.url, 'http://localhost');
@@ -238,7 +245,23 @@ export function dashboardServer({
         res.end(req.method === 'HEAD' ? undefined : body);
       };
 
-      if (path === '/health' && req.method === 'GET') { respond(200, { ok: true }); return; }
+      if (path === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+        if (reqUrl.searchParams.get('details') === '1') {
+          const lock = await json(new URL('data/monitor.lock', base), null).catch(() => ({}));
+          let monitorActive = false;
+          if (Number.isInteger(lock?.pid) && lock.pid > 0) { try { process.kill(lock.pid, 0); monitorActive = true; } catch {} }
+          const runtime = await json(new URL('data/runtime.json', base), null);
+          const payload = { ok: true, uptimeSeconds: Math.floor(process.uptime()), monitorActive, phase: monitorActive ? (runtime?.phase ?? 'running') : 'stopped' };
+          const body = Buffer.from(JSON.stringify(payload), 'utf8');
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(body.length) });
+          res.end(req.method === 'HEAD' ? undefined : body);
+          return;
+        }
+        const body = Buffer.from('{"ok":true}', 'utf8');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(body.length) });
+        res.end(req.method === 'HEAD' ? undefined : body);
+        return;
+      }
       if (authPass && !demonstration && !validBasicAuth(req.headers.authorization, authUser, authPass)) {
         res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Radar de Passagens", charset="UTF-8"' });
         res.end('Autenticação necessária.');
@@ -428,9 +451,13 @@ export function dashboardServer({
             maxDurationHours: r.maxDurationHours,
             departureWeekdays: r.departureWeekdays,
             dailyDigestEnabled: r.dailyDigestEnabled,
+            weeklySummaryEnabled: r.weeklySummaryEnabled,
             dailyDigestTime: r.dailyDigestTime,
             departureTimeStart: r.departureTimeStart,
             departureTimeEnd: r.departureTimeEnd,
+            returnTimeStart: r.returnTimeStart,
+            returnTimeEnd: r.returnTimeEnd,
+            travelClass: r.travelClass ?? 1,
             airlines: r.airlines
           }));
         const ownedById = new Map(userRoutes.map(r => [r.id, r]));
@@ -571,7 +598,7 @@ export function dashboardServer({
           const runtime = await json(new URL('data/runtime.json', base), null);
           const health = monitorStatus(runtime, processPresent);
           const origins = resolveOrigins(c);
-          const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, flexDays: r.flexDays ?? 0, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, airlines: r.airlines })) : [];
+          const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, flexDays: r.flexDays ?? 0, travelClass: r.travelClass ?? 1, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, weeklySummaryEnabled: r.weeklySummaryEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, returnTimeStart: r.returnTimeStart, returnTimeEnd: r.returnTimeEnd, airlines: r.airlines })) : [];
           data = { mode: 'live', config: { origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base)) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
