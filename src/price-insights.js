@@ -2,30 +2,34 @@ export function insightGroupKey(o) {
   if (!o) return '';
   const trip = o.returnDate || o.tripType === 'round_trip' ? 'rt' : 'ow';
   const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
-  const base = `${o.origin || ''}|${o.destination || ''}|${trip}|a${adults}`;
+  const base = `${o.origin || ''}|${o.destination || ''}|${trip}|a${adults}|c${o.travelClass ?? 1}`;
   return o.routeId ? `r:${o.routeId}|${base}` : base;
 }
 
-function observationDay(o, timeZone = null) {
+function dayFormatter(timeZone) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {})
+    });
+  } catch { return null; }
+}
+
+function observationDay(o, formatter) {
   const raw = typeof o?.checkedAt === 'string' ? o.checkedAt : '';
   if (!raw) return null;
   const ms = Date.parse(raw);
-  if (Number.isFinite(ms)) {
-    try {
-      const opts = { year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}) };
-      return new Intl.DateTimeFormat('en-CA', opts).format(new Date(ms));
-    } catch {}
-  }
+  if (formatter && Number.isFinite(ms)) return formatter.format(ms);
   const iso = raw.slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
 }
 
 export function buildPriceStats(records, { timeZone = null } = {}) {
   const groups = new Map();
+  const formatter = dayFormatter(timeZone);
   for (const o of (Array.isArray(records) ? records : [])) {
-    if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
+    if (!o || o.comparable === false || !Number.isFinite(o.price) || o.price <= 0) continue;
     const key = insightGroupKey(o);
-    const day = observationDay(o, timeZone);
+    const day = observationDay(o, formatter);
     if (!key || !day) continue;
     let g = groups.get(key);
     if (!g) {
@@ -66,10 +70,10 @@ export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, 
   if (strictLowerThanHistory) {
     const todayKey = typeof currentDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(currentDay)
       ? currentDay
-      : (observationDay(offer, timeZone) || new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}) }).format(new Date()));
+      : (observationDay(offer, dayFormatter(timeZone)) || new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}) }).format(new Date()));
     const priorLows = [];
     for (const [day, low] of g.dailyMin) {
-      if (day !== todayKey) priorLows.push(low);
+      if (day < todayKey) priorLows.push(low);
     }
     if (!priorLows.length) return null;
     const priorMin = Math.min(...priorLows);

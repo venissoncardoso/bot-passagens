@@ -1,9 +1,12 @@
+import { providerSettings } from './provider-settings.js';
+import { readHistoryRecords, restoreHistory } from './history.js';
+import { requestLimit } from './planner.js';
 import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { validate, dates, resolveRoutes } from './core.js';
+import { validate, dates, resolveRoutes, belongsToChat } from './core.js';
 import { acquireLock } from './lock.js';
 import { channels } from './services.js';
 import { expandDestinations } from '../web/airport-groups.js';
@@ -100,7 +103,10 @@ export function cleanConfig(input, { allowAllPaused = false } = {}) {
       timezone: input.timezone,
       intervalMinutes: input.intervalMinutes,
       maxDetailsPerCycle: input.maxDetailsPerCycle,
+      economyEnabled: input.economyEnabled === true,
       requestBudget: input.requestBudget,
+      flightProvider: input.flightProvider ?? 'serpapi',
+      searchApiBudget: input.searchApiBudget ?? 0,
       maxAlertsPerCycle,
       minPriceDrop,
       quietHoursEnabled,
@@ -121,7 +127,10 @@ export function cleanConfig(input, { allowAllPaused = false } = {}) {
     timezone: input.timezone,
     intervalMinutes: input.intervalMinutes,
     maxDetailsPerCycle: input.maxDetailsPerCycle,
+    economyEnabled: input.economyEnabled === true,
     requestBudget: input.requestBudget,
+    flightProvider: input.flightProvider ?? 'serpapi',
+    searchApiBudget: input.searchApiBudget ?? 0,
     maxAlertsPerCycle,
     minPriceDrop,
     quietHoursEnabled,
@@ -151,17 +160,17 @@ export async function readEnvValues(base, env = process.env) {
   return values;
 }
 
-export async function missingCredentials(base, env = process.env) {
-  const keys = ['SERPAPI_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
+export async function missingCredentials(base, env = process.env, config = {}) {
+  const keys = [providerSettings(config).key, 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
   const values = await readEnvValues(base, env);
   return keys.filter(key => !values[key]);
 }
 
 export function localControl(base, customLaunch, customTelegram) {
   const launch = customLaunch ?? ((config, args = ['--once']) => spawn(process.execPath, ['--env-file-if-exists=' + fileURLToPath(new URL('.env', base)), fileURLToPath(new URL('src/cli.js', base)), ...args], { cwd: fileURLToPath(base), windowsHide: true, stdio: args.includes('--once') ? 'ignore' : ['ignore', 'ignore', 'ignore', 'ipc'] }));
-  const verifyEnv = async () => {
+  const verifyEnv = async config => {
     if (customLaunch) return;
-    const missing = await missingCredentials(base);
+    const missing = await missingCredentials(base, process.env, config);
     if (missing.length) throw Error(`Configure ${missing.join(', ')} no arquivo .env antes de iniciar.`);
   };
   let job = null, userSearchJob = null, busy = false;
@@ -185,8 +194,8 @@ export function localControl(base, customLaunch, customTelegram) {
       }
     }
   };
-  const readUsage = async () => {
-    try { return JSON.parse(await readFile(new URL('data/usage.json', base), 'utf8')); }
+  const readUsage = async config => {
+    try { return JSON.parse(await readFile(new URL(providerSettings(config).usage, base), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return { requests: 0 }; throw error; }
   };
   const readExternalLock = async () => {
@@ -252,10 +261,6 @@ export function localControl(base, customLaunch, customTelegram) {
       }
     }
   };
-  const belongsToUser = (route, chatId, includeDefault) => {
-    const rChat = route?.telegramChatId ? String(route.telegramChatId).trim() : '';
-    return rChat === chatId || (includeDefault && !rChat);
-  };
   const routeSearchSignature = r => JSON.stringify({
     enabled: r?.enabled !== false,
     origins: [...(Array.isArray(r?.origins) && r.origins.length ? r.origins : (r?.origin ? [r.origin] : []))].sort(),
@@ -271,7 +276,7 @@ export function localControl(base, customLaunch, customTelegram) {
   return {
     async get() {
       const config = await read();
-      const usage = await readUsage();
+      const usage = await readUsage(config);
       const routes = resolveRoutes(config);
       const active = routes.filter(r => {
         if (!r.enabled) return false;
@@ -282,14 +287,17 @@ export function localControl(base, customLaunch, customTelegram) {
       const allSingleDay = active.length > 0 && active.every(r => {
         try { return dates(r).length === 1; } catch { return false; }
       });
-      const detailCount = calendarCalls === 0 ? 0 : (allSingleDay && calendarCalls <= details ? calendarCalls : Math.min(details, calendarCalls > 0 ? details : 0));
-      const hasRoundTrip = active.some(r => r.tripType === 'round_trip');
-      const returnCalls = hasRoundTrip ? detailCount * 2 : 0;
-      const maxCalls = calendarCalls === 0 ? 0 : (allSingleDay && calendarCalls <= details ? calendarCalls + returnCalls : calendarCalls + detailCount + returnCalls);
+      const direct = allSingleDay && calendarCalls <= details;
+      const confirmations = direct ? calendarCalls : details;
+      const roundTripPairs = active.filter(r => r.tripType === 'round_trip')
+        .reduce((sum, r) => sum + r.origins.length * r.destinations.length, 0);
+      const returns = roundTripPairs ? 3 * (direct ? roundTripPairs : confirmations) : 0;
+      // Estimativa antes de repetições por resposta vazia, como no painel.
+      const maxCalls = !calendarCalls ? 0 : (direct ? 0 : calendarCalls) + confirmations + returns;
       return {
         config, routes, job,
         monitor: await monitorSnapshot(),
-        usage: { requests: usage.requests ?? 0, budget: config.requestBudget ?? 240 },
+        usage: { requests: usage.requests ?? 0, budget: providerSettings(config).budget },
         maxCalls
       };
     },
@@ -316,11 +324,11 @@ export function localControl(base, customLaunch, customTelegram) {
       try {
         const current = await read();
         const existingRoutes = resolveRoutes(current);
-        const prevUserRoutes = existingRoutes.filter(r => belongsToUser(r, cleanChatId, includeDefault));
+        const prevUserRoutes = existingRoutes.filter(r => belongsToChat(r, cleanChatId, includeDefault));
         const prevById = new Map(prevUserRoutes.map(r => [r.id, r]));
         const prevSigById = new Map(prevUserRoutes.map(r => [r.id, routeSearchSignature(r)]));
         const ownedIds = new Set(prevUserRoutes.map(r => r.id));
-        const otherRoutes = existingRoutes.filter(r => !belongsToUser(r, cleanChatId, includeDefault));
+        const otherRoutes = existingRoutes.filter(r => !belongsToChat(r, cleanChatId, includeDefault));
         if (!userRoutes.length && !otherRoutes.length) throw Error('Mantenha pelo menos uma viagem configurada.');
         if (otherRoutes.length + userRoutes.length > 10) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
         const usedIds = new Set(otherRoutes.map(r => r.id.toLowerCase()));
@@ -344,7 +352,7 @@ export function localControl(base, customLaunch, customTelegram) {
         await mkdir(new URL('data/', base), { recursive: true });
         if (!monitorProc) release = await acquireLock(new URL('data/monitor.lock', base));
         await writeConfigAtomic(merged);
-        const savedRoutes = merged.routes.filter(r => belongsToUser(r, cleanChatId, includeDefault));
+        const savedRoutes = merged.routes.filter(r => belongsToChat(r, cleanChatId, includeDefault));
         const searchChanged = savedRoutes.some(r => r.enabled !== false && prevSigById.get(r.id) !== routeSearchSignature(r));
         return { routes: savedRoutes, searchChanged };
       } finally { if (release) await release(); busy = false; }
@@ -360,7 +368,7 @@ export function localControl(base, customLaunch, customTelegram) {
       const cleanChatId = String(chatId ?? '').trim();
       const current = await read();
       const existing = resolveRoutes(current);
-      const owned = existing.filter(r => belongsToUser(r, cleanChatId, includeDefault));
+      const owned = existing.filter(r => belongsToChat(r, cleanChatId, includeDefault));
       if (owned.length >= maxPerUser) throw Error(`Você já tem ${maxPerUser} viagens monitoradas. Edite ou remova uma no painel para adicionar outra.`);
       const nextRoute = { ...(routeInput ?? {}), id: '', enabled: true, telegramChatId: cleanChatId };
       const result = await this.saveUserRoutes(cleanChatId, [...owned, nextRoute], { includeDefault, maxPerUser });
@@ -371,12 +379,12 @@ export function localControl(base, customLaunch, customTelegram) {
       busy = true;
       let release;
       try {
-        await verifyEnv();
         const config = cleanConfig(await read());
+        await verifyEnv(config);
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
-        const usage = await readUsage();
-        if (usage.requests >= (config.requestBudget ?? 240)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
+        const usage = await readUsage(config);
+        if ((!config.economyEnabled || config.flightProvider === 'searchapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
         await release(); release = null;
         const child = launch(config, ['--once']);
         job = { state: 'running', startedAt: new Date().toISOString(), exitCode: null };
@@ -390,12 +398,12 @@ export function localControl(base, customLaunch, customTelegram) {
       busy = true;
       let release;
       try {
-        await verifyEnv();
         const config = cleanConfig(await read());
+        await verifyEnv(config);
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
-        const usage = await readUsage();
-        if (usage.requests >= (config.requestBudget ?? 240)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
+        const usage = await readUsage(config);
+        if ((!config.economyEnabled || config.flightProvider === 'searchapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
         await release(); release = null;
         const child = launch(config, resume ? ['--resume'] : []);
         monitorProc = child;
@@ -459,7 +467,7 @@ export function localControl(base, customLaunch, customTelegram) {
         release = await acquireLock(new URL('data/monitor.lock', base));
         const next = { requests: 0, resetAt: new Date().toISOString() };
         const tempPath = new URL('data/usage.tmp', base);
-        const usagePath = new URL('data/usage.json', base);
+        const usagePath = new URL(providerSettings(config).usage, base);
         const body = JSON.stringify(next, null, 2);
         for (let attempt = 0; attempt < 6; attempt++) {
           await writeFile(tempPath, body);
@@ -472,7 +480,7 @@ export function localControl(base, customLaunch, customTelegram) {
             throw error;
           }
         }
-        return { usage: { requests: 0, budget: config.requestBudget ?? 240 } };
+        return { usage: { requests: 0, budget: providerSettings(config).budget } };
       } finally { if (release) await release(); busy = false; }
     },
     async getUserSearchStatus(chatId, { isAdmin = false, cooldownMs = isAdmin ? 60 * 1000 : 12 * 3600 * 1000 } = {}) {
@@ -504,14 +512,17 @@ export function localControl(base, customLaunch, customTelegram) {
           err.status = 429;
           throw err;
         }
-        await verifyEnv();
         const config = cleanConfig(await read());
+        await verifyEnv(config);
         const routes = resolveRoutes(config);
-        const ownedActive = routes.filter(r => belongsToUser(r, cleanChatId, includeDefault) && r.enabled && dates(r).length > 0);
+        const ownedActive = routes.filter(r => belongsToChat(r, cleanChatId, includeDefault) && r.enabled && dates(r).length > 0);
         if (!ownedActive.length) throw Error('Configure e salve pelo menos uma viagem ativa com datas futuras antes de buscar.');
-        const usage = await readUsage();
-        const budget = config.requestBudget ?? 240;
-        if ((usage.requests ?? 0) >= Math.floor(budget * 0.85)) {
+        const usage = await readUsage(config);
+        const budget = providerSettings(config).budget;
+        const todayUtc = new Date().toISOString().slice(0, 10);
+        const needsSync = config.flightProvider === 'serpapi' && config.economyEnabled && (!usage.account || !usage.account.renewal ||
+          usage.account.renewal <= todayUtc || usage.syncFailed || usage.requests > usage.account.used);
+        if ((usage.requests ?? 0) >= requestLimit(budget, true) && !needsSync) {
           throw Error('Cota compartilhada próxima do limite; sua viagem será consultada no próximo ciclo automático.');
         }
         let args = ['--once', `--route-chat=${cleanChatId}`, ...(includeDefault ? ['--include-default'] : [])];
@@ -530,7 +541,16 @@ export function localControl(base, customLaunch, customTelegram) {
         const child = launch(config, args);
         userSearchJob = { state: 'running', chatId: cleanChatId, startedAt: new Date().toISOString(), finishedAt: null, exitCode: null };
         child.once('error', () => { userSearchJob = { ...userSearchJob, state: 'error', finishedAt: new Date().toISOString(), exitCode: null }; });
-        child.once('exit', code => { userSearchJob = { ...userSearchJob, state: code === 0 ? 'success' : 'error', finishedAt: new Date().toISOString(), exitCode: code }; });
+        child.once('exit', async code => {
+          if (code === 2) {
+            // Sem saldo para uma busca útil: não gastar o intervalo pessoal de 12 horas.
+            if (lastRun) limits[cleanChatId] = lastRun;
+            else delete limits[cleanChatId];
+            try { await writeUserLimits(limits); } catch { console.error('Falha ao liberar busca sem saldo.'); }
+          }
+          userSearchJob = { ...userSearchJob, state: code === 0 ? 'success' : code === 2 ? 'quota' : 'error',
+            finishedAt: new Date().toISOString(), exitCode: code };
+        });
         return { job: userSearchJob, nextAvailableAt: new Date(limits[cleanChatId] + cooldownMs).toISOString() };
       } finally { if (release) await release(); busy = false; }
     },
@@ -554,21 +574,14 @@ export function localControl(base, customLaunch, customTelegram) {
     },
     async exportBackup() {
       const config = await read();
-      const usage = await readUsage();
-      const historyLines = [];
-      try {
-        const raw = await readFile(new URL('data/history.jsonl', base), 'utf8');
-        for (const line of raw.split(/\r?\n/)) {
-          if (!line.trim()) continue;
-          try { historyLines.push(JSON.parse(line)); } catch {}
-        }
-      } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      const usage = await readUsage(config);
+      const historyLines = await readHistoryRecords(base);
       return {
         exportedAt: new Date().toISOString(),
         version: 1,
         config,
         usage,
-        history: historyLines.slice(-5000)
+        history: historyLines
       };
     },
     async restoreBackup(payload) {
@@ -583,13 +596,7 @@ export function localControl(base, customLaunch, customTelegram) {
         await writeConfigAtomic(validatedConfig);
         let restoredHistory = 0;
         if (Array.isArray(payload.history)) {
-          const validLines = [];
-          for (const item of payload.history.slice(-5000)) {
-            if (!item || !Number.isFinite(item.price) || item.price <= 0 || !/^[A-Z]{3}$/.test(item.origin) || !/^[A-Z]{3}$/.test(item.destination) || !Number.isFinite(Date.parse(item.checkedAt)) || !Number.isFinite(Date.parse(item.departure))) continue;
-            validLines.push(JSON.stringify(item));
-          }
-          await writeFile(new URL('data/history.jsonl', base), validLines.length ? validLines.join('\n') + '\n' : '');
-          restoredHistory = validLines.length;
+          restoredHistory = await restoreHistory(base, payload.history);
         }
         return { ok: true, routes: validatedConfig.routes?.length ?? 1, restoredHistory };
       } finally { if (release) await release(); busy = false; }

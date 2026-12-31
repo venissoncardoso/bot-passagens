@@ -1,3 +1,4 @@
+import { HISTORY_LIMIT } from './history.js';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 
 export async function compactJsonlFile(fileUrl, { maxLines = 5000, maxAgeDays = 180, dateField = 'checkedAt', now = new Date() } = {}) {
@@ -37,7 +38,7 @@ export async function compactJsonlFile(fileUrl, { maxLines = 5000, maxAgeDays = 
 export async function rotateDataLogs(base, { now = new Date() } = {}) {
   const results = {};
   const specs = [
-    ['history', 'data/history.jsonl', { maxLines: 5000, maxAgeDays: 180, dateField: 'checkedAt' }],
+    ['history', 'data/history.jsonl', { maxLines: HISTORY_LIMIT, maxAgeDays: 180, dateField: 'checkedAt' }],
     ['sentAlerts', 'data/sent-alerts.jsonl', { maxLines: 500, maxAgeDays: 180, dateField: 'sentAt' }],
     ['calendar', 'data/calendar.jsonl', { maxLines: 1000, maxAgeDays: 90, dateField: 'checkedAt' }]
   ];

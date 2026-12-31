@@ -15,5 +15,6 @@
   "airlines": [],
   "intervalMinutes": 720,
   "maxDetailsPerCycle": 3,
+  "economyEnabled": true,
   "requestBudget": 240
 }

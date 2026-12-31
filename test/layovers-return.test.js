@@ -136,7 +136,7 @@ test('ciclo ida e volta consulta volta automaticamente apenas para as 2 ofertas 
             return { ok: true, json: async () => ({
               search_metadata: { status: 'Success' },
               best_flights: [{
-                price: 895, total_duration: 170,
+                price: 910, total_duration: 170,
                 flights: [{ flight_number: 'LA 3101', airline: 'LATAM', duration: 170, departure_airport: { id: 'GRU', time: '${ret} 19:00' }, arrival_airport: { id: 'AJU', time: '${ret} 21:50' } }]
               }]
             }) };
@@ -186,8 +186,8 @@ test('ciclo ida e volta consulta volta automaticamente apenas para as 2 ofertas 
     assert.equal(usage.requests, 3);
 
     const items = (await readFile(join(dir, 'data', 'history.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l));
-    assert.equal(items.length, 3);
-    const cheap1 = items.find(i => i.price === 895);
+    assert.equal(items.length, 2);
+    const cheap1 = items.find(i => i.price === 910);
     const cheap2 = items.find(i => i.price === 940);
     const exp3 = items.find(i => i.price === 1500);
     assert.equal(cheap1.departure_token, undefined);
@@ -196,8 +196,56 @@ test('ciclo ida e volta consulta volta automaticamente apenas para as 2 ofertas 
     assert.equal(cheap1.returnLeg.durationMinutes, 170);
     assert.equal(cheap2.returnLeg.stops, 1);
     assert.deepEqual(cheap2.returnLeg.layovers, [{ airport: 'BSB', durationMinutes: 60, kind: 'conexao' }]);
-    assert.equal(exp3.returnLeg, undefined);
+    assert.equal(exp3, undefined);
   } finally {
     try { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
   }
+});
+
+test('terceira volta só é consultada se necessária e não consome o saldo de outra viagem', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-fallback-'));
+  try {
+    await copyTree(srcRoot, join(dir, 'src'));
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    const day = new Date(Date.now() + 86400000 * 4).toISOString().slice(0, 10);
+    const ret = new Date(Date.now() + 86400000 * 9).toISOString().slice(0, 10);
+    const config = { origin: 'AJU', destinations: ['GRU'], tripType: 'round_trip', startDate: day, endDate: ret,
+      timezone: 'America/Fortaleza', adults: 1, intervalMinutes: 720, requestBudget: 5,
+      returnTimeStart: '18:00', maxDetailsPerCycle: 3 };
+    const mock = `
+      globalThis.fetch = async input => {
+        const url = new URL(input);
+        if (url.hostname === 'api.telegram.org') return { ok: true, json: async () => ({ ok: true }) };
+        const p = url.searchParams;
+        const token = p.get('departure_token');
+        const dest = p.get('arrival_id');
+        const day = p.get(token ? 'return_date' : 'outbound_date');
+        const hour = token === '3' ? '19' : '10';
+        const best_flights = (token ? [Number(token)] : [1, 2, 3]).map(n => ({
+          departure_token: String(n), price: 700 + n, flights: [{ flight_number: 'G3 ' + n, airline: 'GOL',
+            departure_airport: { id: token ? dest : 'AJU', time: day + ' ' + hour + ':00' },
+            arrival_airport: { id: token ? 'AJU' : dest, time: day + ' 22:00' } }]
+        }));
+        return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights }) };
+      };`;
+    await writeFile(join(dir, 'mock.mjs'), mock);
+    const run = async settings => {
+      await writeFile(join(dir, 'config.json'), JSON.stringify(settings));
+      const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href,
+        join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, encoding: 'utf8', timeout: 15000,
+        env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' } });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
+    };
+    const first = await run(config);
+    assert.deepEqual(first.cycleCosts, [4]);
+    const history = join(dir, 'data', 'history.jsonl');
+    assert.equal(JSON.parse(await readFile(history, 'utf8')).price, 703);
+    const second = await run({ ...config, requestBudget: 8, routes: [
+      { ...config, id: 'rt', name: 'Volta', enabled: true },
+      { ...config, id: 'ow', name: 'Ida', enabled: true, destinations: ['SSA'], tripType: 'one_way', endDate: day, returnTimeStart: null }
+    ] });
+    assert.deepEqual(second.cycleCosts, [4, 4]);
+    assert.match(await readFile(history, 'utf8'), /"destination":"SSA"/);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

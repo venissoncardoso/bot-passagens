@@ -87,3 +87,13 @@ test('buildPriceCalendar agrupa por dia/mês, marca o menor dia e classifica fai
   assert.equal(cal.days.get('2027-01-10').tier, 'mid');
   assert.equal(cal.days.get('2027-01-05').tier, 'high');
 });
+
+test('indicadores excluem cotações incompatíveis e agrupam pela data local do monitor', () => {
+  const base = { origin: 'AJU', destination: 'GRU', price: 800, checkedAt: '2027-02-01T23:00:00Z' };
+  const stats = buildPriceStats([base, { ...base, checkedAt: '2027-02-02T01:00:00Z', price: 750 },
+    { ...base, checkedAt: '2027-01-31T18:00:00Z', price: 100, comparable: false }],
+    { timeZone: 'America/Sao_Paulo' });
+  const [group] = stats.values();
+  assert.equal(group.days, 1);
+  assert.equal(group.dailyMin.get('2027-02-01'), 750);
+});

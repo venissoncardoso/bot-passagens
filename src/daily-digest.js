@@ -1,4 +1,4 @@
-import { flightLink, today, dates, offerMatchesRoute, matchesFilters, isFutureDeparture } from './core.js';
+import { flightLink, today, dates, currentOffers } from './core.js';
 
 const brMoney = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
 const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
@@ -27,6 +27,8 @@ export function evaluateDailyDigests({
   const nextState = { ...(prevState && typeof prevState === 'object' ? prevState : {}) };
   const digests = [];
 
+  const quotes = currentOffers(records, routes, timezone, now);
+
   for (const route of (Array.isArray(routes) ? routes : [])) {
     if (!route || route.enabled === false || !route.dailyDigestEnabled) continue;
     const targetHm = typeof route.dailyDigestTime === 'string' && /^\d{2}:\d{2}$/.test(route.dailyDigestTime) ? route.dailyDigestTime : '19:00';
@@ -36,13 +38,7 @@ export function evaluateDailyDigests({
     const routeTz = route.timezone || timezone;
     if (route.startDate && route.endDate && dates({ ...route, timezone: routeTz }, now).length === 0) continue;
 
-    const matching = records.filter(o =>
-      o && o.routeId === route.id &&
-      Number.isFinite(o.price) && o.price > 0 &&
-      offerMatchesRoute(o, route) &&
-      matchesFilters(o, route) &&
-      (typeof o.departure === 'string' ? isFutureDeparture(o.departure, routeTz, now) : true)
-    );
+    const matching = quotes.filter(o => o.routeId === route.id);
     if (!matching.length) continue;
     let best = matching[0];
     for (const o of matching) {
@@ -55,7 +51,7 @@ export function evaluateDailyDigests({
     const targetNote = Number.isFinite(route.maxPrice) && route.maxPrice > 0
       ? (best.price <= route.maxPrice ? `\n🔥 Dentro do seu valor ideal (${brMoney(route.maxPrice)})!` : `\nValor ideal definido: ${brMoney(route.maxPrice)}`)
       : '';
-    const text = `🗓️ Resumo diário — ${route.name}\n\nMenor preço encontrado: ${brMoney(best.price)}${targetNote}\n✈️ ${best.origin} ${arrow} ${best.destination}\n📅 Saída: ${dep}${ret}\n🛫 ${best.carrier || 'Companhia'} · ${stops}\n\nVer no Google Flights:\n${flightLink(best, best.adults ?? route.adults ?? 1)}`;
+    const text = `🗓️ Resumo diário — ${route.name}\n\nMenor preço encontrado nas últimas 24h: ${brMoney(best.price)}${targetNote}\n✈️ ${best.origin} ${arrow} ${best.destination}\n📅 Saída: ${dep}${ret}\n🛫 ${best.carrier || 'Companhia'} · ${stops}\n\nVer no Google Flights:\n${flightLink(best, best.adults ?? route.adults ?? 1)}`;
     digests.push({
       routeId: route.id,
       routeName: route.name,

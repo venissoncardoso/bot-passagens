@@ -1,8 +1,19 @@
+import { providerSettings } from './provider-settings.js';
+import { foldText, sanitizeReturnLeg, TRAVEL_CLASS_LABELS } from './flight-data.js';
+export { TRAVEL_CLASS_LABELS, normalize, normalizeReturnLeg, sanitizeReturnLeg, sanitizeLayovers, sanitizeBaggageNote, extractBaggageNote } from './flight-data.js';
+export { encodeGoogleFlightsTfs, sanitizeFlightUrl, flightLink } from './flight-links.js';
+export { message } from './offer-message.js';
+
+export function belongsToChat(route, chatId, includeDefault = false) {
+  const owner = String(route?.telegramChatId ?? '').trim();
+  return owner ? owner === String(chatId ?? '').trim() : Boolean(includeDefault);
+}
+
 export function today(timezone, now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
-export function isFutureDeparture(departure, timezone, now = new Date()) {
+function localTimestamp(timezone, now) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone,
@@ -12,6 +23,15 @@ export function isFutureDeparture(departure, timezone, now = new Date()) {
     }).formatToParts(now).map(part => [part.type, part.value])
   );
   const current = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+  return current;
+}
+
+export function isFutureDeparture(departure, timezone, now = new Date()) {
+  return afterTimestamp(departure, localTimestamp(timezone, now));
+}
+
+function afterTimestamp(departure, current) {
+  if (typeof departure !== 'string') return false;
   const target = departure.length === 16 ? `${departure}:00` : departure;
   return target > current;
 }
@@ -59,7 +79,6 @@ export function dates(config, now = new Date()) {
   return result;
 }
 
-const foldText = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 const chatIdPattern = /^-?\d{5,20}$/;
 const routeIdPattern = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
@@ -148,6 +167,7 @@ export function resolveRoutes(c) {
     });
   }
   const origins = resolveOrigins(c);
+  if (!origins.length && !c.destinations?.length && !c.startDate && !c.endDate) return [];
   const origin = origins[0] ?? c.origin ?? '';
   const defaultName = origins.length || c.destinations?.length
     ? `${origins.join(', ') || '---'} ${(c.tripType ?? 'one_way') === 'round_trip' ? '⇄' : '→'} ${(c.destinations ?? []).join(', ') || '---'}`
@@ -202,6 +222,8 @@ export function isQuietHours(config, now = new Date()) {
 }
 
 export function validate(c) {
+  providerSettings(c);
+  if (c.economyEnabled !== undefined && typeof c.economyEnabled !== 'boolean') throw Error('Modo econômico inválido.');
   if (!Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; intervalo deve ser de pelo menos 1 minuto.');
   today(c.timezone);
   if (!Number.isInteger(c.maxDetailsPerCycle ?? 3) || (c.maxDetailsPerCycle ?? 3) < 1 || !Number.isInteger(c.requestBudget ?? 240) || (c.requestBudget ?? 240) < 1) throw new Error('Limites de consultas inválidos.');
@@ -270,6 +292,36 @@ export function offerMatchesRoute(offer, route) {
   return true;
 }
 
+export function confirmedTrip(o) {
+  if (!o.returnDate && o.tripType !== 'round_trip') return true;
+  const leg = sanitizeReturnLeg(o.returnLeg);
+  return Boolean(o.returnDate && leg?.departure && leg.arrival && leg.departure.slice(0, 10) === o.returnDate);
+}
+
+// Escolha a última observação antes de aplicar filtros. Uma alta de preço
+// ou mudança de horário não deve ressuscitar uma cotação anterior.
+export function currentOffers(records, routes, timezone = 'America/Sao_Paulo', now = new Date()) {
+  const byId = new Map(routes.map(r => [r.id, r]));
+  const latest = new Map();
+  for (const o of records) {
+    if (!o || !byId.has(o.routeId) || !Number.isFinite(o.price) || o.price <= 0) continue;
+    const checked = Date.parse(o.checkedAt);
+    const age = now.getTime() - checked;
+    if (!Number.isFinite(age) || age < 0 || age > 86400000) continue;
+    const key = JSON.stringify([o.routeId, o.key ?? [o.carrier, o.stops], o.origin, o.destination,
+      o.departure, o.returnDate, o.adults ?? 1, o.travelClass ?? 1]);
+    if (!latest.has(key) || checked >= latest.get(key).checked) latest.set(key, { checked, o });
+  }
+  const clocks = new Map();
+  return Array.from(latest.values(), entry => entry.o).filter(o => {
+    const route = byId.get(o.routeId);
+    const zone = route.timezone || timezone;
+    if (!clocks.has(zone)) clocks.set(zone, localTimestamp(zone, now));
+    return confirmedTrip(o) && offerMatchesRoute(o, route) && matchesFilters(o, route) &&
+      afterTimestamp(o.departure, clocks.get(zone));
+  });
+}
+
 export function matchesLegFilters(leg, config = {}) {
   if (!leg) return true;
   if (config.maxStops !== undefined && config.maxStops !== null) {
@@ -312,7 +364,6 @@ export function matchesFilters(offer, config = {}) {
   return true;
 }
 
-export const TRAVEL_CLASS_LABELS = { 1: 'Econômica', 2: 'Econômica Premium', 3: 'Executiva', 4: 'Primeira' };
 
 export function filterSummary(config = {}) {
   const parts = [];
@@ -334,328 +385,9 @@ export function filterSummary(config = {}) {
   return parts.join(' · ');
 }
 
-const B64URL_ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-function bytesToBase64Url(bytes) {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    const n = (a << 16) | (b << 8) | c;
-    out += B64URL_ALPHA[(n >> 18) & 63] + B64URL_ALPHA[(n >> 12) & 63];
-    if (i + 1 < bytes.length) out += B64URL_ALPHA[(n >> 6) & 63];
-    if (i + 2 < bytes.length) out += B64URL_ALPHA[n & 63];
-  }
-  return out;
-}
-function pbVarint(n) {
-  const out = [];
-  while (n > 0x7f) { out.push((n & 0x7f) | 0x80); n >>= 7; }
-  out.push(n & 0x7f);
-  return out;
-}
-function pbAscii(str) {
-  const out = [];
-  for (let i = 0; i < str.length; i++) out.push(str.charCodeAt(i) & 0x7f);
-  return out;
-}
-function pbVarintField(num, val) { return [...pbVarint((num << 3) | 0), ...pbVarint(val)]; }
-function pbBytesField(num, payload) { return [...pbVarint((num << 3) | 2), ...pbVarint(payload.length), ...payload]; }
-
-export function encodeGoogleFlightsTfs({ origin, destination, departureDate, returnDate = null, adults = 1, travelClass = 1 } = {}) {
-  const from = String(origin ?? '').trim().toUpperCase();
-  const to = String(destination ?? '').trim().toUpperCase();
-  const dep = typeof departureDate === 'string' ? departureDate.slice(0, 10) : '';
-  const ret = typeof returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(returnDate.slice(0, 10)) ? returnDate.slice(0, 10) : null;
-  if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to) || !/^\d{4}-\d{2}-\d{2}$/.test(dep)) return null;
-  const count = Number.isInteger(adults) && adults >= 1 && adults <= 9 ? adults : 1;
-  const cabin = Number.isInteger(travelClass) && travelClass >= 1 && travelClass <= 4 ? travelClass : 1;
-  const place = iata => [...pbVarintField(1, 1), ...pbBytesField(2, pbAscii(iata))];
-  const leg = (date, o, d) => [...pbBytesField(2, pbAscii(date)), ...pbBytesField(13, place(o)), ...pbBytesField(14, place(d))];
-  const passengers = [];
-  for (let i = 0; i < count; i++) passengers.push(...pbVarintField(8, 1));
-  const bytes = [
-    ...pbVarintField(1, 28),
-    ...pbVarintField(2, 2),
-    ...pbBytesField(3, leg(dep, from, to)),
-    ...(ret ? pbBytesField(3, leg(ret, to, from)) : []),
-    ...passengers,
-    ...pbVarintField(9, cabin),
-    ...pbVarintField(14, 1),
-    ...pbVarintField(19, ret ? 1 : 2)
-  ];
-  return bytesToBase64Url(bytes);
-}
-
-export function sanitizeFlightUrl(raw) {
-  if (typeof raw !== 'string' || !raw) return null;
-  try {
-    const url = new URL(raw);
-    if (url.protocol === 'https:' && url.hostname === 'www.google.com' && url.pathname === '/travel/flights' && url.searchParams.has('tfs') && !url.searchParams.has('api_key')) {
-      return url.href;
-    }
-  } catch {}
-  return null;
-}
-
-export function flightLink(offer, adults = offer.adults ?? 1) {
-  const safe = sanitizeFlightUrl(offer?.searchUrl);
-  if (safe) return safe;
-  const tfs = encodeGoogleFlightsTfs({
-    origin: offer?.origin,
-    destination: offer?.destination,
-    departureDate: offer?.departure,
-    returnDate: offer?.returnDate ?? null,
-    adults,
-    travelClass: offer?.travelClass ?? 1
-  });
-  const url = new URL('https://www.google.com/travel/flights');
-  url.searchParams.set('hl', 'pt-BR');
-  url.searchParams.set('gl', 'BR');
-  url.searchParams.set('curr', 'BRL');
-  if (tfs) url.searchParams.set('tfs', tfs);
-  return url.href;
-}
-
-function diffLocalMinutes(startTime, endTime) {
-  if (typeof startTime !== 'string' || typeof endTime !== 'string') return null;
-  const a = Date.parse(startTime.replace(' ', 'T') + ':00Z');
-  const b = Date.parse(endTime.replace(' ', 'T') + ':00Z');
-  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return null;
-  return Math.round((b - a) / 60000);
-}
-
-function extractLayovers(segments, rawLayovers) {
-  if (!Array.isArray(segments) || segments.length < 2) return [];
-  const out = [];
-  for (let i = 0; i < segments.length - 1; i++) {
-    const prev = segments[i], next = segments[i + 1];
-    const raw = Array.isArray(rawLayovers) ? rawLayovers[i] : null;
-    const rawId = typeof raw?.id === 'string' ? raw.id.trim().toUpperCase() : '';
-    const airport = /^[A-Z]{3}$/.test(rawId) ? rawId : prev.arrival_airport.id;
-    const toAirport = next.departure_airport.id !== prev.arrival_airport.id ? next.departure_airport.id : null;
-    const durationMinutes = Number.isInteger(raw?.duration) && raw.duration > 0
-      ? raw.duration
-      : diffLocalMinutes(prev.arrival_airport.time, next.departure_airport.time);
-    const overnight = Boolean(raw?.overnight) || next.departure_airport.time.slice(0, 10) > prev.arrival_airport.time.slice(0, 10);
-    const sameFlight = prev.flight_number.trim().toUpperCase() === next.flight_number.trim().toUpperCase() && !toAirport;
-    out.push({
-      airport,
-      ...(toAirport ? { toAirport } : {}),
-      ...(Number.isInteger(durationMinutes) && durationMinutes > 0 ? { durationMinutes } : {}),
-      kind: sameFlight ? 'escala' : 'conexao',
-      ...(overnight ? { overnight: true } : {})
-    });
-  }
-  return out;
-}
-
-export function sanitizeLayovers(list) {
-  if (!Array.isArray(list) || !list.length) return [];
-  const out = [];
-  for (const item of list.slice(0, 5)) {
-    if (!item || typeof item !== 'object') continue;
-    const airport = typeof item.airport === 'string' ? item.airport.trim().toUpperCase() : '';
-    if (!/^[A-Z]{3}$/.test(airport)) continue;
-    const toAirport = typeof item.toAirport === 'string' && /^[A-Z]{3}$/.test(item.toAirport.trim().toUpperCase()) ? item.toAirport.trim().toUpperCase() : null;
-    const durationMinutes = Number.isInteger(item.durationMinutes) && item.durationMinutes > 0 && item.durationMinutes <= 7200 ? item.durationMinutes : null;
-    const kind = item.kind === 'escala' ? 'escala' : 'conexao';
-    const overnight = item.overnight === true;
-    out.push({
-      airport,
-      ...(toAirport && toAirport !== airport ? { toAirport } : {}),
-      ...(durationMinutes ? { durationMinutes } : {}),
-      kind,
-      ...(overnight ? { overnight: true } : {})
-    });
-  }
-  return out;
-}
-
-export function sanitizeReturnLeg(leg) {
-  if (!leg || typeof leg !== 'object') return null;
-  if (!Number.isInteger(leg.stops) || leg.stops < 0 || leg.stops > 5) return null;
-  const departure = typeof leg.departure === 'string' && Number.isFinite(Date.parse(leg.departure)) ? leg.departure : null;
-  const arrival = typeof leg.arrival === 'string' && Number.isFinite(Date.parse(leg.arrival)) ? leg.arrival : null;
-  const durationMinutes = Number.isInteger(leg.durationMinutes) && leg.durationMinutes > 0 && leg.durationMinutes <= 7200 ? leg.durationMinutes : null;
-  const carrier = typeof leg.carrier === 'string' && leg.carrier.trim() ? leg.carrier.trim().slice(0, 80) : null;
-  const layovers = sanitizeLayovers(leg.layovers);
-  return {
-    ...(departure ? { departure } : {}),
-    ...(arrival ? { arrival } : {}),
-    stops: leg.stops,
-    ...(durationMinutes ? { durationMinutes } : {}),
-    ...(carrier ? { carrier } : {}),
-    ...(layovers.length ? { layovers } : {})
-  };
-}
-
-export function normalizeReturnLeg(offer) {
-  const segments = offer?.flights;
-  if (!Array.isArray(segments) || !segments.length) return null;
-  if (segments.some(s => !s.flight_number || !/^[A-Z]{3}$/.test(s.departure_airport?.id) || !/^[A-Z]{3}$/.test(s.arrival_airport?.id) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.departure_airport?.time) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.arrival_airport?.time))) return null;
-  const first = segments[0], last = segments.at(-1);
-  const layovers = extractLayovers(segments, offer.layovers);
-  const segDuration = segments.reduce((sum, s) => sum + (Number.isInteger(s.duration) && s.duration > 0 ? s.duration : 0), 0);
-  const layoverDuration = layovers.reduce((sum, l) => sum + (Number.isInteger(l.durationMinutes) ? l.durationMinutes : 0), 0);
-  const durationMinutes = Number.isInteger(offer.total_duration) && offer.total_duration > 0
-    ? offer.total_duration
-    : (segDuration > 0 ? segDuration + layoverDuration : null);
-  return {
-    departure: first.departure_airport.time.replace(' ', 'T'),
-    arrival: last.arrival_airport.time.replace(' ', 'T'),
-    stops: segments.length - 1,
-    carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '),
-    ...(durationMinutes ? { durationMinutes } : {}),
-    ...(layovers.length ? { layovers } : {})
-  };
-}
-
-export function sanitizeBaggageNote(raw) {
-  if (typeof raw !== 'string') return null;
-  const clean = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 90);
-  return clean || null;
-}
-
-function translateBaggageItem(text) {
-  const s = String(text ?? '').trim();
-  const low = foldText(s);
-  if (!low) return '';
-  if (/no carry-on|sem bagagem de mao|nao inclui bagagem de mao/.test(low)) return 'Sem bagagem de mão';
-  if (/carry-on.*(fee|extra|paid)|bagagem de mao.*paga/.test(low)) return 'Bagagem de mão paga';
-  if (/carry-on|bagagem de mao/.test(low)) return 'Bagagem de mão incluída';
-  if (/no checked bag|sem bagagem despachada|nao inclui bagagem despachada/.test(low)) return 'Sem bagagem despachada';
-  if (/checked bag.*(fee|extra|paid)|bagagem despachada.*paga|bag fee/.test(low)) return 'Bagagem despachada paga';
-  if (/checked bag|free bag|bagagem despachada|mala despachada/.test(low)) return 'Bagagem despachada incluída';
-  if (/bagagem|bag|luggage|mala/.test(low)) return s.slice(0, 60);
-  return '';
-}
-
-export function extractBaggageNote(offer, segments = []) {
-  const pool = [
-    ...(Array.isArray(offer?.extensions) ? offer.extensions : []),
-    ...(Array.isArray(segments?.[0]?.extensions) ? segments[0].extensions : [])
-  ];
-  const found = [];
-  for (const item of pool) {
-    if (typeof item !== 'string') continue;
-    const translated = translateBaggageItem(item);
-    if (translated && !found.includes(translated)) found.push(translated);
-    if (found.length >= 2) break;
-  }
-  return found.length ? sanitizeBaggageNote(found.join(' · ')) : null;
-}
-
-export function normalize(offer) {
-  const segments = offer.flights;
-  const price = offer.price;
-  if (!Array.isArray(segments) || !segments.length || typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return null;
-  if (segments.some(s => !s.flight_number || !/^[A-Z]{3}$/.test(s.departure_airport?.id) || !/^[A-Z]{3}$/.test(s.arrival_airport?.id) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.departure_airport?.time) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s.arrival_airport?.time))) return null;
-  const first = segments[0], last = segments.at(-1);
-  const layovers = extractLayovers(segments, offer.layovers);
-  const segDuration = segments.reduce((sum, s) => sum + (Number.isInteger(s.duration) && s.duration > 0 ? s.duration : 0), 0);
-  const layoverDuration = layovers.reduce((sum, l) => sum + (Number.isInteger(l.durationMinutes) ? l.durationMinutes : 0), 0);
-  const durationMinutes = Number.isInteger(offer.total_duration) && offer.total_duration > 0
-    ? offer.total_duration
-    : (segDuration > 0 ? segDuration + layoverDuration : null);
-  const baggageNote = extractBaggageNote(offer, segments);
-  return { searchUrl: offer.searchUrl, key: segments.map(s => s.flight_number + ':' + s.departure_airport.time + ':' + s.departure_airport.id + '-' + s.arrival_airport.id).join('|'), price, origin: first.departure_airport.id, destination: last.arrival_airport.id, departure: first.departure_airport.time.replace(' ', 'T'), arrival: last.arrival_airport.time.replace(' ', 'T'), stops: segments.length - 1, carrier: [...new Set(segments.map(s => s.airline || s.flight_number))].join(', '), ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}), ...(baggageNote ? { baggageNote } : {}) };
-}
-
 export function shouldAlert(previous, price, minPriceDrop = 0) {
   if (previous === undefined) return true;
   if (price >= previous) return false;
   const minDrop = Number.isFinite(minPriceDrop) && minPriceDrop > 0 ? minPriceDrop : 0;
   return previous - price >= minDrop - 1e-9;
-}
-
-const brMoney = n => 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : String(iso ?? ''));
-const brDateTime = iso => {
-  if (typeof iso !== 'string') return '';
-  const datePart = brDate(iso);
-  const timePart = iso.length >= 16 ? iso.slice(11, 16) : '';
-  return timePart ? `${datePart} ${timePart}` : datePart;
-};
-
-const fmtDur = mins => {
-  if (!Number.isInteger(mins) || mins <= 0) return '';
-  const h = Math.floor(mins / 60), m = mins % 60;
-  return h > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${m}min`;
-};
-function formatLayoverItem(l) {
-  const place = l.toAirport ? `${l.airport}→${l.toAirport}` : l.airport;
-  const dur = fmtDur(l.durationMinutes);
-  const parts = [place, dur ? `(${dur})` : ''].filter(Boolean).join(' ');
-  return l.overnight ? `${parts} · pernoite` : parts;
-}
-function formatLayoverSummary(stops, layovers, durationMinutes) {
-  const dur = fmtDur(durationMinutes);
-  if (stops === 0) return dur ? `Voo direto · ${dur}` : 'Voo direto';
-  const list = Array.isArray(layovers) ? layovers : [];
-  const allEscala = list.length > 0 && list.every(l => l.kind === 'escala');
-  const allConexao = list.length > 0 && list.every(l => l.kind === 'conexao');
-  const word = allEscala
-    ? (stops === 1 ? 'escala' : 'escalas')
-    : allConexao
-      ? (stops === 1 ? 'conexão' : 'conexões')
-      : (stops === 1 ? 'parada' : 'paradas');
-  const head = dur ? `${stops} ${word} · ${dur}` : `${stops} ${word}`;
-  if (!list.length) return head;
-  return `${head} — ${list.map(formatLayoverItem).join(', ')}`;
-}
-
-export function message(o) {
-  const adults = Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1;
-  const roundTrip = Boolean(o.returnDate);
-  const hasTarget = Number.isFinite(o.targetPrice) && o.targetPrice > 0;
-  const inTarget = hasTarget && o.price <= o.targetPrice;
-  const ins = o.priceInsight;
-  const isFlashDrop = Boolean(ins?.isFlashDrop || (Number.isFinite(ins?.discountPct) && ins.discountPct >= 20));
-  const targetBanner = inTarget
-    ? `🔥 ÓTIMO PREÇO (até ${brMoney(o.targetPrice)})!\n`
-    : isFlashDrop
-      ? `⚡ QUEDA RELÂMPAGO (-${ins.discountPct}% abaixo da média)!\n`
-      : '';
-  const routeHeader = o.routeName ? `📌 ${o.routeName}\n` : '';
-  const title = roundTrip
-    ? `Passagem ida e volta: ${o.origin} ⇄ ${o.destination}`
-    : `Passagem só de ida: ${o.origin} → ${o.destination}`;
-  const targetNote = hasTarget && !inTarget ? ` — acima do valor ideal de ${brMoney(o.targetPrice)}` : '';
-  const priceLine = (adults === 1
-    ? `${brMoney(o.price)} por adulto (total cotado)`
-    : `${brMoney(o.price)} para ${adults} adultos (total cotado; ~${brMoney(o.price / adults)} por adulto)`) + targetNote;
-  let insightLine = '';
-  const daysLabel = Number.isInteger(ins?.days) && ins.days >= 2 ? `nos ${ins.days} dias monitorados` : 'nos dias monitorados';
-  if (ins?.isHistoricalLow && ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
-    insightLine = `\n🏆 Menor preço ${daysLabel}! (📉 ${ins.discountPct}% abaixo da média diária de ${brMoney(ins.avgPrice)})`;
-  } else if (ins?.isHistoricalLow) {
-    insightLine = `\n🏆 Menor preço ${daysLabel}!`;
-  } else if (ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
-    insightLine = `\n📉 ${ins.discountPct}% abaixo da média diária observada (${brMoney(ins.avgPrice)})`;
-  }
-  let returnLine = '';
-  if (roundTrip) {
-    const rl = o.returnLeg;
-    if (rl && Number.isInteger(rl.stops)) {
-      const retTime = rl.departure ? `${brDateTime(rl.departure)}${rl.arrival ? ' → ' + String(rl.arrival).slice(11, 16) : ''}` : brDate(o.returnDate);
-      returnLine = `\nVolta: ${retTime} | ${formatLayoverSummary(rl.stops, rl.layovers, rl.durationMinutes)}`;
-    } else {
-      returnLine = `\nVolta: ${brDate(o.returnDate)}`;
-    }
-  }
-  const linkLabel = roundTrip
-    ? 'Consultar voos no Google Flights (ida e volta nas mesmas datas):'
-    : 'Consultar voos no Google Flights (mesma rota e data):';
-  const durationPart = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0
-    ? ` | Duração: ${Math.floor(o.durationMinutes / 60)}h${String(o.durationMinutes % 60).padStart(2, '0')}`
-    : '';
-  const classPart = Number.isInteger(o.travelClass) && o.travelClass > 1 && TRAVEL_CLASS_LABELS[o.travelClass]
-    ? ` | Classe: ${TRAVEL_CLASS_LABELS[o.travelClass]}`
-    : '';
-  const baggageLine = o.baggageNote ? `\nBagagem: ${o.baggageNote}` : '';
-  const outboundLayovers = Array.isArray(o.layovers) && o.layovers.length
-    ? `\n${o.layovers.every(l => l.kind === 'escala') ? (o.layovers.length === 1 ? 'Escala na ida' : 'Escalas na ida') : (o.layovers.length === 1 ? 'Conexão na ida' : 'Conexões na ida')}: ${o.layovers.map(formatLayoverItem).join(', ')}`
-    : '';
-  return `${targetBanner}${routeHeader}${title}\n${priceLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}${classPart}${baggageLine}${outboundLayovers}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

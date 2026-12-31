@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidates, prioritize, reserveUsage } from '../src/planner.js';
+import { candidates, prioritize, reserveUsage, estimatedCoverage, fitConfirmations } from '../src/planner.js';
 
 test('calendário seleciona datas válidas até 800 inclusive', () => {
   const result = candidates([{ outbound_date: '2026-12-01', price: 800 }, { outbound_date: '2026-12-02', price: 801 }, { outbound_date: '2026-11-01', price: 100 }, { outbound_date: '2026-12-01', price: '700' }, { outbound_date: '2026-12-01', price: 0 }], 'GRU', ['2026-12-01', '2026-12-02'], 800);
@@ -40,4 +40,26 @@ test('candidatos de ida e volta preservam return_date da API ou calculam pela du
     { day: '2026-12-02', returnDate: '2026-12-09', destination: 'GRU', price: 1100 }
   ]);
   assert.deepEqual(prioritize(result, 1), [{ day: '2026-12-02', returnDate: '2026-12-09', destination: 'GRU', price: 1100 }]);
+});
+
+test('descarta volta incompatível com a permanência configurada', () => {
+  const day = '2027-05-01';
+  for (const return_date of ['2027-05-10', '2027-04-30', 'inválida']) {
+    assert.deepEqual(candidates([{ outbound_date: day, return_date, price: 700 }], 'GRU', [day], Infinity, 7), []);
+  }
+});
+
+test('saldo prioriza confirmações completas e aproveita o restante para ida simples', () => {
+  const rt = { returnDate: '2027-05-08' };
+  const ow = { day: '2027-05-01' };
+  assert.deepEqual(fitConfirmations([rt, rt, ow], 3), [rt, ow]);
+  assert.deepEqual(fitConfirmations([rt, ow], 1), [ow]);
+  assert.deepEqual(fitConfirmations([rt], 1), []);
+});
+
+test('autonomia usa até sete ciclos, saldo e intervalo sem inventar dados', () => {
+  assert.equal(estimatedCoverage([], 240, 720), null);
+  assert.deepEqual(estimatedCoverage([50, 2, 4, 3, 3, 3, 3, 3], 30, 720),
+    { average: 3, cycles: 10, days: 5, samples: 7 });
+  assert.equal(estimatedCoverage([3], 2, 720).cycles, 0);
 });

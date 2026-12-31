@@ -21,7 +21,7 @@ export function evaluateAdminHealthAlerts({
   if (pct < 80) {
     lastQuotaLevel = 0;
   } else if (pct >= 95 && lastQuotaLevel < 95) {
-    alerts.push(`🚨 Alerta crítico (Admin): cota local atingiu ${pct}% (${requests}/${budget} tentativas). Confira seu saldo na SerpApi ou pause viagens no /admin.`);
+    alerts.push(`🚨 Alerta crítico (Admin): cota local atingiu ${pct}% (${requests}/${budget} tentativas). Confira seu saldo no provedor ativo ou pause viagens no /admin.`);
     lastQuotaLevel = 95;
   } else if (pct >= 80 && lastQuotaLevel < 80) {
     alerts.push(`⚠️ Atenção (Admin): cota local atingiu ${pct}% (${requests}/${budget} tentativas). Acompanhe o consumo pelo /admin.`);

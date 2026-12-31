@@ -54,6 +54,7 @@ async function setupEnv() {
   const depIso = `${start}T10:00:00`;
   await writeFile(join(dir, 'data', 'history.jsonl'), [
     JSON.stringify({ routeId: 'rota-admin', routeName: 'Viagem Admin', origin: 'GRU', destination: 'MCZ', price: 1100, departure: depIso, checkedAt: nowIso, carrier: 'GOL', stops: 0, adults: 1 }),
+    JSON.stringify({ routeId: 'u-8502-1', origin: 'AJU', destination: 'GRU', price: 650, departure: depIso, checkedAt: new Date(Date.now() - 3600000).toISOString(), carrier: 'LATAM', stops: 0, adults: 1 }),
     JSON.stringify({ routeId: 'u-8502-1', routeName: 'Viagem Soanny', origin: 'AJU', destination: 'GRU', price: 850, departure: depIso, checkedAt: nowIso, carrier: 'LATAM', stops: 0, adults: 1 }),
     JSON.stringify({ routeId: 'u-8999-1', routeName: 'Viagem Outro', origin: 'SSA', destination: 'GIG', price: 640, departure: depIso, checkedAt: nowIso, carrier: 'Azul', stops: 0, adults: 1 })
   ].join('\n') + '\n');
@@ -187,7 +188,10 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
     assert.equal(state.usage, undefined);
     assert.equal(state.routes.length, 1);
     assert.equal(state.routes[0].id, 'u-8502-1');
-    assert.equal(state.records.length, 1);
+    assert.equal(state.records.length, 2);
+    assert.deepEqual(state.records.filter(o => o.current).map(o => o.price), [850]);
+    assert.equal(state.records.find(o => o.current).ageBand, 'fresh');
+    assert.equal(state.records.find(o => !o.current).ageLabel, undefined);
     assert.equal(state.records[0].routeId, 'u-8502-1');
 
     // Usuário A salva uma segunda viagem tentando forjar telegramChatId e id do admin — servidor isola tudo

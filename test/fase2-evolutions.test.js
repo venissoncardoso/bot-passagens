@@ -95,7 +95,15 @@ test('datas flexíveis (±1 a ±3 dias) validam, expandem janela, filtram oferta
         if (url.searchParams.get('round_trip_days') !== '7') throw Error('round_trip_days esperado 7, recebido ' + url.searchParams.get('round_trip_days'));
         return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, prices: [{ outbound_date: '${shifted}', return_date: '${shiftedRet}', price: 890 }] }) };
       }
-      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ price: 890, flights: [{ flight_number: 'G3 9', airline: 'GOL', departure_airport: { id: 'AJU', time: '${shifted} 10:00' }, arrival_airport: { id: 'GRU', time: '${shifted} 12:45' } }] }] }) };
+      if (url.searchParams.has('departure_token')) {
+        const date = url.searchParams.get('return_date');
+        return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{
+          price: 890, flights: [{ flight_number: 'G3 99', airline: 'GOL',
+            departure_airport: { id: 'GRU', time: date + ' 10:00' },
+            arrival_airport: { id: 'AJU', time: date + ' 12:45' } }]
+        }] }) };
+      }
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ departure_token: 'ida', price: 890, flights: [{ flight_number: 'G3 9', airline: 'GOL', departure_airport: { id: 'AJU', time: '${shifted} 10:00' }, arrival_airport: { id: 'GRU', time: '${shifted} 12:45' } }] }] }) };
     };`;
     await writeFile(join(dir, 'mock.mjs'), mock);
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: '123' }, encoding: 'utf8', timeout: 15000 });

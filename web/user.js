@@ -398,24 +398,27 @@ async function captureActiveRoute(strict = true) {
     airportValues = strict ? picker.values() : picker.draftValues();
   } catch (err) { if (strict) throw err; }
   const customName = field('routeName').value.trim();
-  const outWin = shiftToWindow(field('departureShift')?.value || '');
-  const retWin = field('tripType').value === 'round_trip' ? shiftToWindow(field('returnShift')?.value || '') : { start: null, end: null };
+  // Preserve janelas personalizadas quando o turno não foi alterado.
+  const readWindow = (name, start, end) => {
+    const shift = field(name)?.value || '';
+    return shift === windowToShift(start, end) ? { start: start ?? null, end: end ?? null } : shiftToWindow(shift);
+  };
+  const outWin = readWindow('departureShift', current.departureTimeStart, current.departureTimeEnd);
+  const retWin = field('tripType').value === 'round_trip'
+    ? readWindow('returnShift', current.returnTimeStart, current.returnTimeEnd)
+    : { start: null, end: null };
   const next = {
     ...current,
     ...airportValues,
     customName,
     enabled: field('routeEnabled').checked,
     tripType: field('tripType').value,
-    roundTripDays: null,
     flexDays: field('tripType').value === 'round_trip' ? (Number(field('flexDays')?.value) || 0) : 0,
-    travelClass: 1,
     startDate: field('startDate').value,
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
     maxStops: field('maxStops')?.value === '' || !field('maxStops') ? null : Number(field('maxStops').value),
-    maxDurationHours: null,
-    departureWeekdays: [],
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
     weeklySummaryEnabled: Boolean(field('weeklySummaryEnabled')?.checked),
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
@@ -423,7 +426,6 @@ async function captureActiveRoute(strict = true) {
     departureTimeEnd: outWin.end,
     returnTimeStart: retWin.start,
     returnTimeEnd: retWin.end,
-    airlines: []
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
   routesDraft[activeRouteIndex] = next;
@@ -495,7 +497,7 @@ function dedupeRecords(records) {
   for (const o of records) {
     const key = `${o.routeId ?? ''}|${o.origin}|${o.destination}|${o.departure}|${o.returnDate ?? ''}|${o.carrier}|${o.stops ?? ''}|${o.adults ?? 1}`;
     const prev = unique.get(key);
-    if (!prev || o.price < prev.price || (o.price === prev.price && (detailScore(o) > detailScore(prev) || (detailScore(o) === detailScore(prev) && o.checkedAt > prev.checkedAt)))) unique.set(key, o);
+    if (!prev || o.checkedAt > prev.checkedAt || (o.checkedAt === prev.checkedAt && detailScore(o) > detailScore(prev))) unique.set(key, o);
   }
   return [...unique.values()];
 }
@@ -727,7 +729,8 @@ function renderPriceCalendar(records, targetPrice = null) {
 
 function renderOffers() {
   const routeFilter = $('u-route-filter')?.value || '';
-  const routeScoped = routeFilter ? offersData.filter(o => o.routeId === routeFilter) : offersData;
+  const historyRecords = routeFilter ? offersData.filter(o => o.routeId === routeFilter) : offersData;
+  const routeScoped = historyRecords.filter(o => o.current !== false);
   const records = selectedDateFilter ? routeScoped.filter(o => o.departure.slice(0, 10) === selectedDateFilter) : routeScoped;
   const chip = $('u-date-chip');
   if (chip) {
@@ -746,7 +749,7 @@ function renderOffers() {
   $('u-latest').textContent = latest ? new Date(latest).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 
   const deduped = Boolean($('u-dedupe')?.checked);
-  const allStats = buildPriceStats(offersData);
+  const allStats = buildPriceStats(offersData, { timeZone: session?.timezone ?? 'America/Sao_Paulo' });
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
     const distinctDepDays = new Set(records.map(o => typeof o.departure === 'string' ? o.departure.slice(0, 10) : '').filter(Boolean));
@@ -812,6 +815,13 @@ function renderOffers() {
     priceMain.className = 'cell-price-main';
     priceMain.textContent = o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price);
     priceTd.append(priceMain);
+    if (o.ageLabel) {
+      const age = document.createElement('small');
+      age.className = 'quote-age quote-age--' + o.ageBand;
+      age.textContent = o.ageLabel;
+      age.title = 'Cotação em ' + new Date(o.checkedAt).toLocaleString('pt-BR');
+      priceTd.append(age);
+    }
     const ins = priceInsightFor(o, allStats);
     if (target !== null) {
       const within = o.price <= target;
@@ -885,7 +895,8 @@ function renderOffers() {
   const calTargets = new Set(routeScoped.map(targetFor));
   const calTarget = calTargets.size === 1 && !calTargets.has(null) ? [...calTargets][0] : null;
   renderUserSummaryCard(records, allStats, targetFor);
-  drawChart(records, chartTarget);
+  globalThis.RadarReview?.render(records, historyRecords);
+  drawChart(selectedDateFilter ? historyRecords.filter(o => o.departure.slice(0, 10) === selectedDateFilter) : historyRecords, chartTarget);
   renderPriceCalendar(routeScoped, calTarget);
 }
 
@@ -903,7 +914,7 @@ function renderUserSummaryCard(records, allStats, targetFor) {
     empty.className = 'hint';
     empty.textContent = searchStatus.running
       ? 'Buscando ofertas para as datas configuradas… aguarde alguns segundos.'
-      : 'Ainda não há cotações salvas. Clique em "Buscar agora" ao lado ou aguarde o próximo ciclo automático.';
+      : 'Sem cotações atuais. Aguarde o próximo ciclo ou use a busca rápida.';
     bestBox.append(empty);
     sparkBox.hidden = true;
     topBox.hidden = true;
@@ -1295,7 +1306,7 @@ async function loadUserState(fillForm = true) {
     }
     stopPendingPoll();
     if (data.botUsername) knownBotUsername = data.botUsername;
-    session = { ...data.user, botUsername: knownBotUsername };
+    session = { ...data.user, timezone: data.timezone, botUsername: knownBotUsername };
     maxRoutes = data.maxRoutes ?? 3;
     offersData = Array.isArray(data.records) ? data.records : [];
     const prevRunning = searchStatus.running;
@@ -1306,10 +1317,12 @@ async function loadUserState(fillForm = true) {
       clearInterval(searchPollTimer);
       searchPollTimer = null;
       if (prevRunning) {
-        if (searchStatus.lastResult === 'error') {
+        if (searchStatus.lastResult === 'quota') {
+          setFeedback('Sem saldo disponível para esta consulta. A busca não consumiu seu intervalo de espera.', 'warn');
+        } else if (searchStatus.lastResult === 'error') {
           setFeedback('Não foi possível consultar os preços agora (instabilidade temporária do Google Voos). Tente novamente em 1 minuto.', 'error');
-        } else if (!offersData.length) {
-          setFeedback('Busca concluída, mas o Google Voos não retornou voos disponíveis para essas datas/aeroportos agora. Tente outras datas ou um grupo (ex.: SAO).', 'warn');
+        } else if (!offersData.some(o => o.current !== false)) {
+          setFeedback('Busca concluída sem ofertas atuais que atendam aos filtros. Tente outras datas ou um grupo (ex.: SAO).', 'warn');
         } else {
           setFeedback('Busca concluída. Confira as ofertas atualizadas no resumo ao lado e no seu Telegram.', 'success');
         }
@@ -1357,7 +1370,9 @@ async function loadUserState(fillForm = true) {
       : 'Escolha origem, destino e datas para receber alertas no Telegram quando surgir uma boa tarifa.';
 
     const hours = data.intervalMinutes ? (data.intervalMinutes >= 60 ? `${(data.intervalMinutes / 60).toFixed(data.intervalMinutes % 60 === 0 ? 0 : 1)}h` : `${data.intervalMinutes} min`) : '';
-    scheduleHint.textContent = data.monitorActive
+    scheduleHint.textContent = data.monitorActive && data.economyEnabled
+      ? 'Modo econômico ativo. As buscas variam de 6 a 72 horas conforme a proximidade da viagem e o saldo disponível.'
+      : data.monitorActive
       ? (data.nextRunAt
         ? `Monitoramento automático ativo (consultas a cada ${hours}). Próxima verificação prevista para ${new Date(data.nextRunAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.`
         : `Monitoramento automático ativo (consultas a cada ${hours}).`)

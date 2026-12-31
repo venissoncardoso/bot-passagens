@@ -12,8 +12,53 @@ O projeto resolve uma tarefa concreta: acompanhar preços em um intervalo de dat
 - Inteligência de preço (custo zero de API): selos `🏆 Menor preço histórico`, `📉 -X% da média`, banner **Melhor dia encontrado** e **Calendário visual de preços** clicável no painel.
 - Filtros de voo: escalas, **duração máxima**, **dias da semana preferidos**, faixa de horário de partida e destaque visual por **valor ideal**.
 - **Resumo diário opcional** no Telegram (`dailyDigestEnabled` / `dailyDigestTime`) e **alertas de saúde/cota para o Admin** (80%/95% da cota, falhas consecutivas e viagens expiradas).
-- **Busca inicial rápida** para novos usuários com trava de 1× a cada 12h e proteção global de 85% da cota.
+- **Busca inicial rápida** para novos usuários com trava de 1× a cada 12h e limite de 85% da cota verificado antes de cada chamada da busca rápida, inclusive novas tentativas.
 - **Modo Escuro**, botão **Copiar oferta** (pronto para WhatsApp/Telegram), atalhos rápidos no calendário, **Backup/Restauração** em 1 clique, **Limpar viagens expiradas**, histórico de alertas entregues e **PWA instalável** no celular.
+
+## Modo econômico da SerpAPI
+
+A configuração inicial inclui `"economyEnabled": true`. Em instalações anteriores sem esse campo, o comportamento anterior continua ativo. Para aderir, pare o monitor pelo painel administrativo, marque **Configurações avançadas do monitor → Modo econômico da SerpAPI**, salve e reinicie o monitor. Para voltar ao intervalo fixo, desmarque a opção.
+
+**Saldo.** Antes de buscar voos, o bot consulta a [Account API gratuita](https://serpapi.com/account-api) com a chave já configurada e concilia o contador local com o consumo da conta inteira. Mantém o teto local (240 por padrão), o saldo mensal do plano e o limite horário informado. Não soma créditos extras ao orçamento. O painel mostra um saldo estimado a partir da última sincronização e das tentativas posteriores. O consumo de outros programas só aparece na sincronização seguinte. Se a consulta falhar, o contador local continua valendo. A passagem de mês no calendário do computador não zera o consumo.
+
+**Distribuição.** Quando a próxima renovação é conhecida, o bot divide o saldo utilizável pelos dias restantes, arredonda para cima e carrega a sobra diária. A reserva diária vale para o monitor e as buscas rápidas, que também têm o teto de 85% e o intervalo pessoal. A busca geral manual e o teste de alerta podem adiantar consultas dos próximos dias, respeitando o teto mensal e o saldo disponível. Sem data de renovação, não há divisão diária. Se o saldo se esgotar, o monitor permanece em espera para verificar a renovação. Aguarde a sincronização antes de considerar um ajuste manual.
+
+**Agenda.** O monitor usa a primeira data de saída elegível para calcular a frequência de cada viagem.
+
+| Dias até a saída | Intervalo de referência |
+|---|---:|
+| Acima de 120 | 72 horas |
+| 61 a 120 | 48 horas |
+| 31 a 60 | 24 horas |
+| 16 a 30 | 12 horas |
+| Até 15 | 6 horas |
+
+A agenda fica em `data/schedule.json`. O monitor verifica as viagens no intervalo configurado, limitado a seis horas entre verificações. A cota e o rodízio podem adiar consultas. Alterações na viagem permitem nova verificação. Buscas manuais ignoram a agenda. Cotações com mais de 24 horas ficam no histórico e podem aparecer identificadas como desatualizadas, fora das recomendações.
+
+**Reutilização.** O monitor reúne pesquisas equivalentes no mesmo ciclo e aplica filtros e destinatários individualmente. O cache local mantém até 16 respostas válidas de até 1 MB cada por até uma hora na memória do processo. Não compartilha memória com buscas manuais em processos separados e é descartado ao reiniciar. A [SerpAPI também pode reaproveitar respostas idênticas](https://serpapi.com/google-flights-api). O painel conta chamadas evitadas localmente, não créditos garantidos. A sincronização não aumenta a franquia contratada.
+
+## Usar a SearchApi como alternativa
+
+O padrão continua sendo a SerpAPI. Apenas um provedor recebe as pesquisas em cada execução. A troca é manual e vale para todas as viagens, inclusive as de outros usuários do mesmo servidor.
+
+1. Consulte os créditos disponíveis na sua conta da [SearchApi](https://www.searchapi.io/pricing). Não presuma renovação mensal dos créditos de cadastro.
+2. Defina `SEARCHAPI_API_KEY` no arquivo local `.env` ou no ambiente do serviço. Use uma chave exclusiva desse provedor. Reinicie o painel para recarregar o ambiente. No Docker Compose, recrie o serviço após alterar o arquivo de ambiente.
+3. Com o monitor parado, abra **Configurações avançadas do monitor**, selecione **SearchApi · searchapi.io**, informe o limite de tentativas e salve. O limite começa em zero e precisa ser positivo para ativar o provedor.
+4. Execute `npm run doctor` no ambiente configurado. Ao iniciar o monitor, verifique o nome do provedor no painel. Para voltar, pare o monitor, selecione **SerpAPI**, salve e reinicie.
+
+Na configuração em arquivo, use `"flightProvider": "searchapi"` e `"searchApiBudget": 10` para autorizar até dez tentativas locais, por exemplo. O limite é cumulativo desde o último reset do provedor escolhido. Ele não adiciona créditos ao plano. Confira o saldo real antes de alterar o teto. Cada tentativa é reservada antes da chamada, incluindo erros. A SearchApi não tem sincronização, renovação ou distribuição diária automática nesta integração. O cache, o agrupamento, a agenda adaptativa e a proteção de 85% para buscas rápidas continuam disponíveis.
+
+O consumo fica em `data/usage-searchapi.json` para a SearchApi e em `data/usage.json` para a SerpAPI. Zerar o contador atua apenas no provedor ativo. A agenda e o histórico de alertas são compartilhados para evitar mensagens duplicadas. O histórico de preços identifica o provedor em `environment`. A integração usa o [calendário](https://www.searchapi.io/docs/google-flights-calendar-api) e a [busca de voos](https://www.searchapi.io/docs/google-flights-api) com preços em BRL.
+
+## Comparação de tarifas e desempenho
+
+No resumo de preços, escolha a viagem e as datas e toque em um par de aeroportos. A lista mostra o menor preço atual por par e a diferença em reais em relação ao mais barato. Só entram na comparação cotações da mesma viagem, datas de ida e volta, classe e quantidade de adultos. Os horários e escalas podem variar. Transporte terrestre e outras despesas ficam fora do cálculo.
+
+O gráfico interativo mostra os menores preços dos últimos 14 dias com observações anteriores à cotação selecionada e termina com o preço atual. Deslize o controle ou use as setas do teclado para consultar os valores. Os dias são agrupados pelo horário de São Paulo. Com pelo menos três dias anteriores, o painel indica **Boa oportunidade** quando o preço fica 10% ou mais abaixo da média desses mínimos. O indicador descreve o histórico e não prevê preços futuros.
+
+Quando uma oferta elegível cai pelo menos 10% em relação ao último alerta enviado para a mesma chave de voo, o Telegram destaca a diferença percentual e a economia em reais. Em viagens de ida e volta, a chave considera o voo de ida e a data de volta, mas o horário do retorno pode mudar. O destaque mantém o limite de mensagens, a queda mínima configurada e o horário de silêncio.
+
+O painel administrativo resume até sete ciclos gerais concluídos com consumo desde a atualização. Mostra ciclos sem erros, consultas, ofertas encontradas, alertas enviados, falhas de consulta e envio, e duração média. Buscas rápidas, testes e ciclos interrompidos ficam fora do resumo. A demonstração usa indicadores fictícios.
 
 ## Demonstração sem conta ou chave
 
@@ -39,7 +84,7 @@ https://www.google.com/travel/flights?...
 ## Executar com dados reais
 
 1. Copie .env.example para .env, sem sobrescrever um arquivo já configurado.
-2. Preencha SERPAPI_API_KEY, TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID.
+2. Preencha TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e a chave do provedor ativo (SERPAPI_API_KEY por padrão ou SEARCHAPI_API_KEY).
 3. Edite config.json com aeroportos, datas e preferências.
 4. Execute o diagnóstico e uma busca antes de iniciar o monitor.
 
@@ -77,7 +122,8 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | dailyDigestEnabled / dailyDigestTime | Opcional por viagem: envia 1 resumo diário no Telegram no horário escolhido (padrão `19:00`) com o menor preço acompanhado |
 | departureTimeStart / departureTimeEnd | Opcional: faixa de horário local de partida no formato HH:MM (aceita janelas noturnas, ex.: 22:00 até 06:00) |
 | telegramChatId | Opcional por viagem: Chat ID do Telegram que receberá os alertas daquela viagem específica (quando vazio, usa o `TELEGRAM_CHAT_ID` padrão do `.env`; também é preenchido automaticamente quando o usuário abre o link enviado pelo bot no `/start` com `DASHBOARD_PUBLIC_URL` configurada) |
-| intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos |
+| economyEnabled | Ativa sincronização, cache e agenda adaptativa. O modelo inicial usa `true` |
+| intervalMinutes | Intervalo entre ciclos, padrão local de 720 minutos. No modo econômico a agenda é verificada no máximo a cada seis horas |
 | maxDetailsPerCycle | Quantidade máxima de combinações confirmadas, padrão 3 |
 | requestBudget | Limite total de tentativas locais compartilhado entre todas as rotas, padrão 240 |
 | maxAlertsPerCycle | Opcional: máximo de mensagens enviadas no Telegram por ciclo (`1` a `50`, padrão `5`), priorizando ofertas até o valor ideal e os menores preços; as demais seguem salvas no histórico |
@@ -101,7 +147,7 @@ flowchart LR
   H --> D
 ```
 
-O calendário reduz chamadas em intervalos com vários dias, mas não garante cobertura completa. Quando todas as viagens ativas têm data única (por exemplo, ida e volta com datas fixas ou só de ida de 1 dia) e o total de pares `origens × destinos` não ultrapassa `maxDetailsPerCycle`, o monitor pula o calendário e faz a busca detalhada diretamente para economizar cota. A prioridade pelos menores preços pode deixar outras datas sem confirmação. O link abre uma pesquisa, não uma reserva nem uma garantia de obter aquela tarifa.
+O calendário reduz chamadas em intervalos com vários dias, mas não garante cobertura completa. Quando todas as viagens ativas têm data única (por exemplo, ida e volta com datas fixas ou só de ida de 1 dia) e o total de pares `origens × destinos` não ultrapassa `maxDetailsPerCycle`, o monitor pula o calendário e faz a busca detalhada diretamente para economizar cota. Quando há mais viagens que vagas para confirmação, o monitor prioriza as viagens ainda não atendidas e depois as que esperam há mais tempo. A ordem fica em `data/route-order.json`. Dentro de cada viagem, os menores preços têm prioridade. O link abre uma pesquisa, não uma reserva nem uma garantia de obter aquela tarifa.
 
 ## Comandos
 
@@ -129,7 +175,7 @@ Pare o monitor antes de testar o alerta. O modo test:alert não altera o estado 
 
 As gravações de estado usam arquivo temporário e renomeação. A trava é criada de forma exclusiva. Quando um PID anterior comprovadamente não existe, a trava pode ser recuperada automaticamente. Travas antigas vazias ou processos sem permissão de inspeção exigem verificação manual. Reutilização de PID pode exigir intervenção, de forma conservadora.
 
-O contador local não reinicia mensalmente e não inclui consultas anteriores à sua implantação ou feitas por outros programas. Tentativas com erro também contam. Confira a cota real no painel do provedor e ajuste o orçamento disponível. Nunca remova a trava enquanto houver um monitor ativo.
+Com o modo econômico desligado, o contador local não reinicia mensalmente e não inclui consultas anteriores à sua implantação ou feitas por outros programas. Tentativas com erro também contam até uma eventual sincronização. Confira a cota real no painel do provedor e ajuste o orçamento disponível. Nunca remova a trava enquanto houver um monitor ativo.
 
 ## Qualidade e decisões técnicas
 
@@ -139,7 +185,12 @@ O workflow GitHub Actions executa testes e demonstração em Linux e Windows com
 
 ## Limitações conhecidas
 
-- Preços cotados em BRL; em viagens de ida e volta, os detalhes do voo mostram o trecho de ida e a data de volta com o preço total cotado de ida e volta.
+- Em buscas normais de ida e volta, o monitor tenta confirmar o retorno das duas opções de ida mais baratas que atendem aos filtros e têm identificadores distintos. Se nenhuma oferecer volta válida, tenta uma terceira opção quando houver saldo. Só registra e alerta combinações com volta confirmada que atende aos filtros. O valor em reais é o total da combinação selecionada. O modo de teste de alerta não grava histórico.
+- Quando a cota fica baixa, o monitor reserva uma consulta por confirmação de ida e duas por confirmação de ida e volta. Consultas extras e repetições por resposta vazia só usam o saldo livre.
+- O painel administrativo estima quantos ciclos completos cabem no saldo local pela média dos últimos sete ciclos gerais com consumo, incluindo buscas gerais manuais. A estimativa em dias usa o intervalo configurado. Buscas rápidas e testes descontam do saldo sem entrar na média. O cálculo não prevê uso externo nem renovação da cota. Confira o saldo real na SerpAPI.
+- A idade ao lado do preço é calculada ao atualizar o painel. O ponto verde indica menos de uma hora, o azul indica de uma a menos de doze horas e o laranja indica de doze a 24 horas.
+- O painel, o comando `/ofertas` e o resumo diário usam a cotação mais recente de cada voo nas últimas 24 horas. Exigem partida futura, filtros compatíveis e volta confirmada em viagens de ida e volta. Os gráficos históricos preservam os preços anteriores. Sem cotações válidas, o bot não envia o resumo.
+- Buscas rápidas e ciclos automáticos usam a mesma trava em `data/cycle.lock`. Se houver sobreposição, a segunda consulta aguarda a primeira e relê o consumo da cota.
 - Preços dependem da cobertura e disponibilidade do provedor; bagagens podem ter custo adicional.
 - Há possibilidade de alerta duplicado se o processo cair entre envio e gravação.
 - Histórico em arquivos locais, sem rotação ou banco de dados.
@@ -185,7 +236,7 @@ Tanto a origem quanto o destino oferecem grupos explícitos: SAO (GRU, CGH, VCP)
 
 O projeto inclui `Dockerfile`, `.dockerignore` e `docker-compose.yml` baseados em `node:22-alpine` com hardening de container (`USER node`, filesystem raiz `read_only`, `cap_drop: ALL`, `no-new-privileges`, `init: true`, limite de memória/PIDs, rotação de logs e `HEALTHCHECK` em `/health`) e persistência local via volumes (`./config.json` e `./data`).
 
-1. Garanta que `.env` (com `SERPAPI_API_KEY`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`) e `config.json` existam na raiz do projeto.
+1. Garanta que `.env` (com a chave do provedor ativo, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`) e `config.json` existam na raiz do projeto.
 2. Suba o painel local (porta vinculada apenas em `127.0.0.1:3210` no host):
 
 ```sh
@@ -232,3 +283,32 @@ Quando `DASHBOARD_ADMIN_PASSWORD` e `DASHBOARD_PUBLIC_URL` estão configurados n
 ## Deploy 24/7 na Oracle Cloud (OCI + Tailscale Funnel)
 
 Para rodar o monitor e o painel 24 horas por dia no plano Always Free da Oracle Cloud (Ubuntu 24.04 LTS ARM, Docker, HTTPS via Tailscale Funnel e modo dividido `/` e `/admin`), siga o guia passo a passo e o script de instalação automática em [deploy/oracle/README.md](deploy/oracle/README.md) (com [deploy/oracle/setup-oci.sh](deploy/oracle/setup-oci.sh)).
+
+## Arquitetura e armazenamento
+
+O monitor (`src/cli.js`), o servidor (`src/dashboard.js`) e o bot (`src/telegram-bot.js`) coordenam os fluxos de trabalho. As regras compartilhadas ficam nos seguintes módulos.
+
+| Módulo em `src/` | Responsabilidade |
+|---|---|
+| `core.js` | Configuração, datas, filtros, seleção das cotações atuais e identificação das viagens de cada chat. Mantém as exportações anteriores. |
+| `flight-data.js`, `flight-links.js`, `offer-message.js` | Normalização de voos e bagagem, links de pesquisa e texto do alerta. |
+| `economy.js` | Saldo, agenda adaptativa, agrupamento de viagens e orçamento diário. |
+| `planner.js`, `return-search.js` | Priorização, orçamento e escolha de voos de retorno. |
+| `history.js` | Leitura, validação, gravação e restauração de cotações em JSONL. |
+| `dashboard-history.js` | Seleção dos campos públicos e indicadores de atualização. |
+| `telegram-api.js`, `telegram-data.js`, `telegram-messages.js` | Chamadas ao Telegram, acesso aos dados e formatação das respostas. |
+
+O histórico usa `data/history.jsonl`. O painel, o monitor, o Telegram e o backup leem até 5.000 cotações válidas mais recentes na ordem de gravação. Linhas truncadas ou inválidas são ignoradas. A compactação após ciclos gerais também limita a retenção a 180 dias. A restauração grava um arquivo temporário antes de substituir o histórico. A configuração e o histórico são gravados separadamente.
+
+### Avaliação de SQLite
+
+Para repetir a comparação local, execute `node scripts/benchmark-history.js` com Node 26. O script usa um diretório temporário, sem consultar a SerpAPI ou abrir os dados do monitor. Gera 5.000 cotações fictícias em 50 rotas, verifica se as duas leituras retornam os mesmos registros e mede a mediana de 11 leituras após aquecimento.
+
+| Consulta | JSONL | SQLite com índice por rota |
+|---|---:|---:|
+| Histórico completo | 8,03 ms | 6,49 ms |
+| Uma rota com 100 registros | 7,77 ms | 0,34 ms |
+
+Resultados de uma execução local no Windows com Node 26.15.1. O teste mede leitura, conversão do JSON e validação. Não mede concorrência, escrita, tempo de resposta do painel nem impacto das consultas síncronas sobre o servidor.
+
+**Decisão atual** — manter JSONL e o formato de backup existente. O índice trouxe ganho expressivo ao consultar uma única rota, mas a leitura completa foi rápida no volume testado. Reavaliar a migração se aumentarem a retenção ou a frequência das consultas por usuário. Antes da troca, medir a latência com acessos simultâneos, testar a importação e a restauração de um backup e verificar o isolamento das rotas entre chats.

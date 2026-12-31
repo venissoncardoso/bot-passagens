@@ -227,13 +227,21 @@ test('ciclo ida e volta exata faz busca direta sem gastar calendário, confirma 
       if (url.searchParams.get('engine') === 'google_flights_calendar') throw Error('Não deveria gastar calendário em data única direta');
       if (url.searchParams.get('type') !== '1') throw Error('type incorreto: ' + url.searchParams.get('type'));
       if (url.searchParams.get('return_date') !== '${ret}') throw Error('return_date incorreto: ' + url.searchParams.get('return_date'));
-      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ price: 2400, flights: [{ flight_number: 'G3 77', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] }] }) };
+      if (url.searchParams.has('departure_token')) {
+        const date = url.searchParams.get('return_date');
+        return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{
+          price: 2400, flights: [{ flight_number: 'G3 99', airline: 'GOL',
+            departure_airport: { id: 'GRU', time: date + ' 10:00' },
+            arrival_airport: { id: 'AJU', time: date + ' 12:45' } }]
+        }] }) };
+      }
+      return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{ departure_token: 'ida', price: 2400, flights: [{ flight_number: 'G3 77', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] }] }) };
     };`;
     await writeFile(join(dir, 'mock.mjs'), mock);
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href, join(dir, 'src', 'cli.js'), '--once'], { cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' }, encoding: 'utf8', timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);
     const usage = JSON.parse(await readFile(join(dir, 'data', 'usage.json'), 'utf8'));
-    assert.equal(usage.requests, 1);
+    assert.equal(usage.requests, 2);
     const historyItem = JSON.parse((await readFile(join(dir, 'data', 'history.jsonl'), 'utf8')).trim());
     assert.equal(historyItem.tripType, 'round_trip');
     assert.equal(historyItem.returnDate, ret);
@@ -278,9 +286,17 @@ test('ciclo multi-rota consulta apenas rotas ativas, ignora pausadas e isola ale
           : [{ outbound_date: '${day}', return_date: '${ret}', price: 1800 }];
         return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, prices }) };
       }
+      if (url.searchParams.has('departure_token')) {
+        const date = url.searchParams.get('return_date');
+        return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: [{
+          price: 1800, flights: [{ flight_number: 'G3 99', airline: 'GOL',
+            departure_airport: { id: 'GIG', time: date + ' 10:00' },
+            arrival_airport: { id: 'SSA', time: date + ' 12:45' } }]
+        }] }) };
+      }
       const best = dep === 'AJU'
         ? [{ price: 700, flights: [{ flight_number: 'G3 11', airline: 'GOL', departure_airport: { id: 'AJU', time: '${day} 10:00' }, arrival_airport: { id: 'GRU', time: '${day} 12:45' } }] }]
-        : [{ price: 1800, flights: [{ flight_number: 'LA 22', airline: 'LATAM', departure_airport: { id: 'SSA', time: '${day} 14:00' }, arrival_airport: { id: 'GIG', time: '${day} 16:15' } }] }];
+        : [{ departure_token: 'rio', price: 1800, flights: [{ flight_number: 'LA 22', airline: 'LATAM', departure_airport: { id: 'SSA', time: '${day} 14:00' }, arrival_airport: { id: 'GIG', time: '${day} 16:15' } }] }];
       return { ok: true, json: async () => ({ search_metadata: { status: 'Success' }, best_flights: best }) };
     };`;
     await writeFile(join(dir, 'mock.mjs'), mock);
@@ -359,6 +375,20 @@ test('interrompe novas consultas ao atingir requestBudget no meio do ciclo sem c
     const runtime = JSON.parse(await readFile(join(dir, 'data', 'runtime.json'), 'utf8'));
     assert.equal(runtime.lastCycle.queryFailures, 0);
     assert.equal(runtime.lastCycle.result, 'success');
+
+    // A busca rápida só pode usar uma das duas consultas, mesmo com dois destinos.
+    const configPath = join(dir, 'config.json');
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    await writeFile(configPath, JSON.stringify({ ...config, requestBudget: 240 }));
+    const usagePath = join(dir, 'data', 'usage.json');
+    await writeFile(usagePath, JSON.stringify({ requests: 203 }));
+    const quick = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'mock.mjs')).href,
+      join(dir, 'src', 'cli.js'), '--once', '--route-chat=123', '--include-default'], {
+      cwd: dir, env: { ...process.env, SERPAPI_API_KEY: 'fake', TELEGRAM_BOT_TOKEN: 'fake', TELEGRAM_CHAT_ID: 'fake' },
+      encoding: 'utf8', timeout: 15000
+    });
+    assert.equal(quick.status, 0, quick.stderr);
+    assert.equal(JSON.parse(await readFile(usagePath, 'utf8')).requests, 204);
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 

@@ -267,7 +267,7 @@ function estimateRouteCost(route, activeRoutes, details) {
   const activeCount = Math.max(1, activeRoutes.length);
   const confirmShare = singleDay ? pairs : Math.max(1, Math.ceil(details / activeCount));
   const baseCalls = singleDay ? pairs : (pairs + confirmShare);
-  const returnLookups = route.tripType === 'round_trip' ? Math.min(2, confirmShare) : 0;
+  const returnLookups = route.tripType === 'round_trip' ? 2 * confirmShare : 0;
   return baseCalls + returnLookups;
 }
 function updateCostEstimate() {
@@ -281,12 +281,13 @@ function updateCostEstimate() {
   const details = Number(field('maxDetailsPerCycle')?.value) || lastConfig?.maxDetailsPerCycle || 3;
   const allSingleDay = active.length > 0 && active.every(isRouteSingleDay);
   const hasRoundTrip = active.some(r => r.tripType === 'round_trip');
-  const returnExtra = hasRoundTrip ? ' (+ até 2 voltas)' : '';
-  if (allSingleDay && pairs <= details) {
-    document.getElementById('search-cost').textContent = `Até ${pairs} ${pairs === 1 ? 'tentativa' : 'tentativas'} por ciclo${returnExtra} (busca direta de data única, sem consulta de calendário). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
-  } else {
-    document.getElementById('search-cost').textContent = `Até ${pairs + details} tentativas por ciclo${returnExtra} (${pairs} calendários de origens × destinos ativos + até ${details} confirmações). Pode enviar alertas pelo Telegram. A cota real deve ser conferida no provedor.`;
-  }
+  const direct = allSingleDay && pairs <= details;
+  const confirmations = direct ? pairs : details;
+  const calendars = direct ? 0 : pairs;
+  const returns = hasRoundTrip ? 3 * (direct ? active.filter(r => r.tripType === 'round_trip').reduce((n, r) => n + routePairs(r), 0) : confirmations) : 0;
+  const breakdown = [direct ? 'sem calendário' : `${calendars} calendários`, `${confirmations} confirmações`];
+  if (returns) breakdown.push(`até ${returns} consultas de volta`);
+  document.getElementById('search-cost').textContent = `Até ${calendars + confirmations + returns} consultas por ciclo (${breakdown.join(', ')}), sem contar repetições por resposta vazia. Pode enviar alertas pelo Telegram.`;
 }
 function compactAirportList(list) {
   if (list.length <= 3) return list.join(', ');
@@ -412,24 +413,27 @@ async function captureActiveRoute(strict = true) {
   }
   const tripType = field('tripType').value;
   const customName = field('routeName').value.trim();
-  const outWin = adminShiftToWindow(field('departureShift')?.value || '');
-  const retWin = tripType === 'round_trip' ? adminShiftToWindow(field('returnShift')?.value || '') : { start: null, end: null };
+  // Preserve janelas personalizadas quando o turno não foi alterado.
+  const readWindow = (name, start, end) => {
+    const shift = field(name)?.value || '';
+    return shift === adminWindowToShift(start, end) ? { start: start ?? null, end: end ?? null } : adminShiftToWindow(shift);
+  };
+  const outWin = readWindow('departureShift', current.departureTimeStart, current.departureTimeEnd);
+  const retWin = tripType === 'round_trip'
+    ? readWindow('returnShift', current.returnTimeStart, current.returnTimeEnd)
+    : { start: null, end: null };
   const next = {
     ...current,
     ...airportValues,
     customName,
     enabled: field('routeEnabled').checked,
     tripType,
-    roundTripDays: null,
     flexDays: tripType === 'round_trip' ? (Number(field('flexDays')?.value) || 0) : 0,
-    travelClass: 1,
     startDate: field('startDate').value,
     endDate: field('endDate').value,
     adults: Number(field('adults').value) || 1,
     maxPrice: field('maxPrice').value === '' ? null : Number(field('maxPrice').value),
     maxStops: field('maxStops')?.value === '' || !field('maxStops') ? null : Number(field('maxStops').value),
-    maxDurationHours: null,
-    departureWeekdays: [],
     dailyDigestEnabled: Boolean(field('dailyDigestEnabled')?.checked),
     weeklySummaryEnabled: Boolean(field('weeklySummaryEnabled')?.checked),
     dailyDigestTime: field('dailyDigestTime')?.value || '19:00',
@@ -437,7 +441,6 @@ async function captureActiveRoute(strict = true) {
     departureTimeEnd: outWin.end,
     returnTimeStart: retWin.start,
     returnTimeEnd: retWin.end,
-    airlines: [],
     telegramChatId: field('telegramChatId') ? (field('telegramChatId').value.trim() || null) : (current.telegramChatId ?? null)
   };
   next.name = customName || autoTripTitle(next, activeRouteIndex);
@@ -548,7 +551,10 @@ async function getControl(fill = false) {
     if (logoutBtn) logoutBtn.hidden = false;
   }
   if (fill) {
-    routesDraft = (result.routes ?? []).map((r, index) => {
+    const drafts = result.routes?.length ? result.routes : [{
+      id: 'default', name: '', enabled: true, origins: [], destinations: [], tripType: 'one_way', adults: 1
+    }];
+    routesDraft = drafts.map((r, index) => {
       const normalized = {
         ...r,
         origins: [...(r.origins ?? (r.origin ? [r.origin] : []))],
@@ -601,6 +607,9 @@ async function getControl(fill = false) {
       }
     }
     if (activeRouteIndex >= routesDraft.length) activeRouteIndex = 0;
+    field('flightProvider').value = lastConfig.flightProvider ?? 'serpapi';
+    field('searchApiBudget').value = lastConfig.searchApiBudget ?? 0;
+    if (field('economyEnabled')) field('economyEnabled').checked = Boolean(lastConfig.economyEnabled);
     for (const name of globalFields) field(name).value = lastConfig[name] ?? '';
     if (field('maxAlertsPerCycle') && !field('maxAlertsPerCycle').value) field('maxAlertsPerCycle').value = '5';
     if (field('quietHoursEnabled')) {
@@ -733,6 +742,9 @@ controlForm.addEventListener('submit', async event => {
     });
     const config = {
       timezone: lastConfig.timezone,
+      flightProvider: field('flightProvider').value,
+      searchApiBudget: Number(field('searchApiBudget').value),
+      economyEnabled: Boolean(field('economyEnabled')?.checked),
       intervalMinutes: Number(field('intervalMinutes').value),
       maxDetailsPerCycle: Number(field('maxDetailsPerCycle').value),
       requestBudget: Number(field('requestBudget').value),
@@ -865,7 +877,7 @@ restoreBackupFile?.addEventListener('change', async () => {
   }
 });
 resetUsageButton?.addEventListener('click', async () => {
-  if (!confirm('Zerar o contador local de tentativas para 0? Isso NÃO altera sua cota real na SerpApi; use apenas ao iniciar um novo ciclo de cobrança ou após conferir seu saldo no provedor.')) return;
+  if (!confirm('Zerar o contador local de tentativas para 0? Isso NÃO altera sua cota real no provedor selecionado; use apenas ao iniciar um novo ciclo de cobrança ou após conferir seu saldo no provedor.')) return;
   disableAll();
   try {
     await mutate('/api/usage/reset', {});

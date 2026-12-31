@@ -90,3 +90,16 @@ test('ida e volta envia type=1, round_trip_days no calendário e return_date na 
   assert.equal(seen[1].outbound_date, '2026-12-01');
   assert.equal(seen[1].return_date, '2026-12-08');
 });
+
+test('volta diferencia uma lista vazia de erros HTTP 200 e formatos inválidos', async t => {
+  let response;
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => response }));
+  const api = provider({ SERPAPI_API_KEY: 'fake' });
+  const search = () => api.returnFlights({ origin: 'AJU', adults: 1 }, 'GRU', '2027-05-01', '2027-05-08', 'token');
+  response = { search_metadata: { status: 'Success' }, best_flights: [] };
+  assert.deepEqual(await search(), []);
+  response = { search_metadata: { status: 'Error' }, error: 'falha' };
+  await assert.rejects(search(), /SerpApi/);
+  response = { search_metadata: { status: 'Success' }, other_flights: {} };
+  await assert.rejects(search(), /inválida/);
+});

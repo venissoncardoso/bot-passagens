@@ -148,7 +148,7 @@ test('salva múltiplas rotas com orçamento compartilhado e exige pelo menos uma
    timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
    routes:[{id:'exata',name:'Exata',enabled:true,origin:'AJU',destinations:['GRU'],tripType:'round_trip',roundTripDays:null,startDate:f.config.startDate,endDate:new Date(Date.now()+6*86400000).toISOString().slice(0,10),adults:1,maxPrice:null}]
   });
-  assert.equal((await c.get()).maxCalls,3);
+  assert.equal((await c.get()).maxCalls,4);
   await assert.rejects(c.save({
    timezone:'America/Fortaleza',intervalMinutes:720,maxDetailsPerCycle:3,requestBudget:240,
    routes:[{id:'pausada',name:'Pausada',enabled:false,origin:'AJU',destinations:['GRU'],startDate:f.config.startDate,endDate:f.config.endDate,adults:1,maxPrice:null}]
@@ -229,4 +229,18 @@ test('monitor contínuo retoma automaticamente após reinício mas respeita para
   assert.equal(await c3.resumeMonitorIfWanted(),false);
   assert.equal(starts,2);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+
+test('primeiro cadastro parte do modelo vazio sem criar viagem padrão inválida', async t => {
+  const f = await fixture();
+  t.after(() => rm(f.dir, { recursive: true, force: true }));
+  await writeFile(join(f.dir, 'config.json'), JSON.stringify({
+    ...f.config, origin: '', origins: [], destinations: [], startDate: '', endDate: ''
+  }));
+  const c = localControl(f.base);
+  assert.deepEqual((await c.get()).routes, []);
+  await c.saveUserRoutes('123456', [f.config]);
+  const state = await c.get();
+  assert.equal(state.routes.length, 1);
+  assert.equal(state.routes[0].telegramChatId, '123456');
 });

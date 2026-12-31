@@ -35,7 +35,7 @@ function sampleDataProvider() {
         ],
         records: [
           { routeId: 'rota-admin', origin: 'GRU', destination: 'MCZ', price: 1400, departure: '2027-01-01T08:00:00', returnDate: '2027-01-14', carrier: 'GOL', stops: 0 },
-          { routeId: 'u-8502-1', origin: 'AJU', destination: 'GRU', price: 780, departure: '2027-02-05T10:30:00', returnDate: null, carrier: 'LATAM', stops: 0 },
+          { routeId: 'u-8502-1', origin: 'AJU', destination: 'GRU', checkedAt: new Date().toISOString(), price: 780, departure: '2027-02-05T10:30:00', returnDate: null, carrier: 'LATAM', stops: 0 },
           { routeId: 'u-9999-1', origin: 'SSA', destination: 'GIG', price: 450, departure: '2027-03-02T09:00:00', returnDate: null, carrier: 'Azul', stops: 0 }
         ]
       };

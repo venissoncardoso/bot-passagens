@@ -1,4 +1,4 @@
-import { dates, flightLink, offerMatchesRoute, matchesFilters, isFutureDeparture, TRAVEL_CLASS_LABELS } from './core.js';
+import { confirmedTrip, dates, flightLink, offerMatchesRoute, matchesFilters, isFutureDeparture, TRAVEL_CLASS_LABELS } from './core.js';
 
 const WEEKDAY_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const brMoney = n => 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -53,7 +53,7 @@ export function evaluateWeeklySummaries({
       if (!o || !Number.isFinite(o.price) || o.price <= 0) return false;
       if (o.routeId && o.routeId !== route.id) return false;
       if (!o.routeId && routes.length > 1) return false;
-      return offerMatchesRoute(o, route) && matchesFilters(o, route) && isFutureDeparture(o.departure, tz, now);
+      return confirmedTrip(o) && offerMatchesRoute(o, route) && matchesFilters(o, route) && isFutureDeparture(o.departure, tz, now);
     });
 
     const thisWeek = routeRecords.filter(o => {

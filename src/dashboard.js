@@ -1,11 +1,15 @@
+import { providerSettings } from './provider-settings.js';
+import { publicEconomy } from './economy.js';
+import { monitorPerformance } from './alerts.js';
+import { estimatedCoverage } from './planner.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { history } from './dashboard-history.js';
+export { history, publicOffer } from './dashboard-history.js';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
-import { resolveRoutes, resolveOrigins, sanitizeFlightUrl, sanitizeLayovers, sanitizeReturnLeg, sanitizeBaggageNote, offerMatchesRoute } from './core.js';
+import { resolveRoutes, resolveOrigins, belongsToChat } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
@@ -26,35 +30,6 @@ export function monitorStatus(runtime, processPresent) {
 async function json(path, fallback) {
   try { return JSON.parse(await readFile(path, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return fallback; throw e; }
 }
-export function publicOffer(o) {
-  if (!o || !Number.isFinite(o.price) || o.price <= 0 || !/^[A-Z]{3}$/.test(o.origin) || !/^[A-Z]{3}$/.test(o.destination) || !Number.isFinite(Date.parse(o.checkedAt)) || !Number.isFinite(Date.parse(o.departure))) return null;
-  const returnDate = typeof o.returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.returnDate) ? o.returnDate : null;
-  const tripType = returnDate || o.tripType === 'round_trip' ? 'round_trip' : 'one_way';
-  const routeId = typeof o.routeId === 'string' && o.routeId.trim() ? o.routeId.trim() : null;
-  const routeName = typeof o.routeName === 'string' && o.routeName.trim() ? o.routeName.trim() : null;
-  const durationMinutes = Number.isInteger(o.durationMinutes) && o.durationMinutes > 0 ? o.durationMinutes : null;
-  const searchUrl = sanitizeFlightUrl(o.searchUrl);
-  const layovers = sanitizeLayovers(o.layovers);
-  const returnLeg = sanitizeReturnLeg(o.returnLeg);
-  const baggageNote = sanitizeBaggageNote(o.baggageNote);
-  const travelClass = Number.isInteger(o.travelClass) && o.travelClass >= 2 && o.travelClass <= 4 ? o.travelClass : null;
-  return { price: o.price, origin: o.origin, destination: o.destination, departure: o.departure, checkedAt: o.checkedAt, carrier: String(o.carrier ?? ''), stops: Number.isInteger(o.stops) ? o.stops : null, ...(durationMinutes ? { durationMinutes } : {}), ...(layovers.length ? { layovers } : {}), ...(returnLeg ? { returnLeg } : {}), ...(baggageNote ? { baggageNote } : {}), ...(travelClass ? { travelClass } : {}), ...(searchUrl ? { searchUrl } : {}), adults: Number.isInteger(o.adults) && o.adults >= 1 ? o.adults : 1, tripType, returnDate, routeId, routeName };
-}
-export async function history(path) {
-  const records = [];
-  const input = createReadStream(path, { encoding: 'utf8' });
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  let skipped = 0, total = 0;
-  try {
-    for await (const line of lines) {
-      if (!line.trim()) continue;
-      try { const item = publicOffer(JSON.parse(line)); if (!item) { skipped++; continue; } records.push(item); total++; if (records.length > 5000) records.shift(); }
-      catch { skipped++; }
-    }
-  } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  finally { lines.close(); input.destroy(); }
-  return { records, skipped, truncated: total > 5000 };
-}
 async function sentAlertsLog(path, limit = 30) {
   const items = [];
   try {
@@ -73,10 +48,10 @@ function demo() {
   const records = [];
   for (let day = 0; day < 7; day++) for (const [i, destination] of ['GRU', 'CGH', 'VCP'].entries()) {
     const checkedAt = new Date(Date.now() - (6 - day) * 86400000).toISOString();
-    records.push({ origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
+    records.push({ current: day === 6, origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
   }
   const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
-  return { mode: 'demo', config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
+  return { mode: 'demo', economy: { saved: 18, remaining: 208, checkedAt: new Date().toISOString(), daily: { allowance: 8, spent: 3, date: new Date().toISOString().slice(0,10) } }, performance: { cycles: 7, successful: 7, requests: 42, offers: 21, alerts: 4, failures: 0, averageSeconds: 8 }, config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
 function isTailscaleHost(host) {
   if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/i.test(host)) return true;
@@ -430,7 +405,7 @@ export function dashboardServer({
         const allRoutes = resolveRoutes(c);
         const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
         const userRoutes = allRoutes
-          .filter(r => (r.telegramChatId ? String(r.telegramChatId).trim() === session.chatId : includeDefault))
+          .filter(r => belongsToChat(r, session.chatId, includeDefault))
           .map(r => ({
             id: r.id,
             name: r.name,
@@ -460,14 +435,14 @@ export function dashboardServer({
             travelClass: r.travelClass ?? 1,
             airlines: r.airlines
           }));
-        const ownedById = new Map(userRoutes.map(r => [r.id, r]));
-        const fullHistory = await history(new URL('data/history.jsonl', base));
-        const userRecords = fullHistory.records.filter(o => o.routeId && offerMatchesRoute(o, ownedById.get(o.routeId)));
+        const { records: userRecords } = await history(new URL('data/history.jsonl', base), userRoutes, c.timezone, { onlyOwned: true });
         const searchStatus = controller.getUserSearchStatus ? await controller.getUserSearchStatus(session.chatId, { isAdmin: includeDefault }) : { running: false, nextAvailableAt: null, lastResult: null };
         respond(200, {
           user: { chatId: session.chatId, name: session.name },
           routes: userRoutes,
           records: userRecords,
+          economyEnabled: Boolean(c.economyEnabled),
+          timezone: c.timezone,
           intervalMinutes: c.intervalMinutes ?? 720,
           monitorActive: processPresent,
           nextRunAt: health.nextRunAt,
@@ -591,15 +566,17 @@ export function dashboardServer({
         if (demonstration) data = demo();
         else {
           const c = await json(new URL('config.json', base), {});
-          const u = await json(new URL('data/usage.json', base), { requests: 0 });
+          const backend = providerSettings(c);
+          const u = await json(new URL(backend.usage, base), { requests: 0 });
           const lock = await json(new URL('data/monitor.lock', base), null).catch(() => ({}));
           let processPresent = false;
           if (Number.isInteger(lock?.pid) && lock.pid > 0) { try { process.kill(lock.pid, 0); processPresent = true; } catch {} }
-          const runtime = await json(new URL('data/runtime.json', base), null);
+          const savedRuntime = await json(new URL('data/runtime.json', base), null);
+          const runtime = (savedRuntime?.provider ?? 'serpapi') === backend.id ? savedRuntime : null;
           const health = monitorStatus(runtime, processPresent);
           const origins = resolveOrigins(c);
           const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, flexDays: r.flexDays ?? 0, travelClass: r.travelClass ?? 1, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, weeklySummaryEnabled: r.weeklySummaryEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, returnTimeStart: r.returnTimeStart, returnTimeEnd: r.returnTimeEnd, airlines: r.airlines })) : [];
-          data = { mode: 'live', config: { origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: c.requestBudget ?? 240 }, monitor: health.label, health, sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base)) };
+          data = { mode: 'live', provider: backend.label, economy: publicEconomy(u, c.economyEnabled), config: { timezone: c.timezone, origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: backend.budget, coverage: estimatedCoverage(runtime?.cycleCosts, (backend.budget) - u.requests, c.intervalMinutes) }, monitor: health.label, health, performance: monitorPerformance(runtime?.recentCycles), sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base), routes, c.timezone) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }
@@ -621,6 +598,7 @@ export function dashboardServer({
       }
 
       const files = {
+        '/fare-review.js': ['fare-review.js', 'text/javascript'],
         '/app.js': ['app.js', 'text/javascript'],
         '/control.js': ['control.js', 'text/javascript'],
         '/user.js': ['user.js', 'text/javascript'],

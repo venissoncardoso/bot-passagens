@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prioritize } from '../src/planner.js';
-import { matchesFilters, offerMatchesRoute, dates } from '../src/core.js';
+import { currentOffers, matchesFilters, offerMatchesRoute, dates } from '../src/core.js';
 import { buildPriceStats, priceInsightFor } from '../src/price-insights.js';
 import { evaluateDailyDigests } from '../src/daily-digest.js';
 import { signTelegramLink, verifyTelegramLink } from '../src/telegram-links.js';
@@ -72,6 +72,10 @@ test('daily-digest ignora rotas expiradas e ofertas fora dos filtros ou no passa
     { routeId: 'ok', origin: 'AJU', destination: 'GRU', price: 700, departure: '2027-01-10T10:00', stops: 1, adults: 1 }, // fora de maxStops=0
     { routeId: 'ok', origin: 'AJU', destination: 'GRU', price: 950, departure: '2027-01-12T10:00', stops: 0, adults: 1 }
   ];
+  for (const record of records) record.checkedAt = now.toISOString();
+  records.push({ ...records[2], price: 100, checkedAt: '2026-12-19T22:04:00Z', key: 'antigo' },
+    { ...records[2], price: 500, checkedAt: '2026-12-20T20:00:00Z' },
+    { ...records[2], price: 200, checkedAt: undefined });
   const res = evaluateDailyDigests({ routes, records, timezone: 'America/Fortaleza', prevState: {}, now });
   assert.equal(res.digests.length, 1);
   assert.equal(res.digests[0].routeId, 'ok');
@@ -84,4 +88,26 @@ test('signTelegramLink sempre inclui expiração e verifyTelegramLink rejeita to
   const parsed = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString('utf8'));
   assert.ok(Number.isInteger(parsed.e));
   assert.ok(verifyTelegramLink(secret, token));
+});
+
+test('rotas não atendidas ganham prioridade mesmo com preços estáveis', () => {
+  const items = [1, 2, 3, 4].map(price => ({ routeId: String(price), price, day: '2027-01-01', destination: 'GRU' }));
+  const first = prioritize(items, 3).map(i => i.routeId);
+  assert.deepEqual(prioritize(items, 3, first).map(i => i.routeId), ['4', '1', '2']);
+  assert.deepEqual(prioritize(items, 2, ['3', '4', '1', '2']).map(i => i.routeId), ['3', '4']);
+});
+
+test('recomendações usam o preço mais recente e exigem confirmação da volta', () => {
+  const now = new Date('2027-04-01T12:00Z');
+  const route = { id: 'r', tripType: 'round_trip', roundTripDays: 7, returnTimeStart: '18:00' };
+  const offer = { routeId: 'r', key: 'voo', price: 650, departure: '2027-05-01T10:00',
+    returnDate: '2027-05-08', checkedAt: '2027-03-31T12:00Z',
+    returnLeg: { departure: '2027-05-08T19:00', arrival: '2027-05-08T21:00', stops: 0 } };
+  const latest = { ...offer, price: 890, checkedAt: '2027-04-01T11:00Z' };
+  const select = records => currentOffers(records, [route], 'America/Fortaleza', now);
+  assert.deepEqual(select([latest, offer]), [latest]);
+  assert.deepEqual(select([{ ...offer, checkedAt: '2027-03-31T11:59Z' }]), []);
+  assert.deepEqual(select([{ ...offer, returnLeg: undefined }]), []);
+  assert.deepEqual(select([{ ...offer, returnLeg: { ...offer.returnLeg, departure: '2027-05-09T19:00' } }]), []);
+  assert.deepEqual(select([offer, { ...latest, returnLeg: { ...offer.returnLeg, departure: '2027-05-08T15:00' } }]), []);
 });

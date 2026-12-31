@@ -35,18 +35,21 @@ test('painel filtra por escalas e horário e destaca ofertas pelo preço-alvo se
   };
   const get = id => { if(!elements.has(id))elements.set(id,element(id)); return elements.get(id); };
   const records = [
-    { origin:'AJU', destination:'GRU', price:700, departure:'2026-12-01T08:30:00', checkedAt:'2026-11-27T10:00:00Z', carrier:'GOL', stops:0 },
+    { origin:'AJU', destination:'GRU', price:700, ageLabel:'Há 12 min', ageBand:'fresh', departure:'2026-12-01T08:30:00', checkedAt:'2026-11-27T10:00:00Z', carrier:'GOL', stops:0 },
     { origin:'AJU', destination:'CGH', price:820, departure:'2026-12-01T23:15:00', checkedAt:'2026-11-27T10:05:00Z', carrier:'LATAM', stops:1 },
     { origin:'AJU', destination:'VCP', price:640, departure:'2026-12-01T04:20:00', checkedAt:'2026-11-27T10:10:00Z', carrier:'Azul Linhas Aéreas', stops:2 }
   ];
   const context = vm.createContext({
     document:{ getElementById: id => id === 'cycle-health' ? null : get(id), createElement:element, createElementNS:(_,tag)=>element(tag) },
     Intl, Date, URL, AbortSignal, Option:function(){},
-    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH','VCP'], endDate:'2026-12-08', intervalMinutes:720, maxPrice:700, maxStops:0 }, usage:{ requests:1, budget:240 } }) })
+    fetch:async()=>({ ok:true, json:async()=>({ monitor:'Parado', records, config:{ origin:'AJU', destinations:['GRU','CGH','VCP'], endDate:'2026-12-08', intervalMinutes:720, maxPrice:700, maxStops:0 }, usage:{ requests:1, budget:240, coverage:{ days:5, cycles:10, average:23.9, samples:7 } } }) })
   });
   vm.runInContext(await readFile(new URL('../web/app.js',import.meta.url),'utf8'), context);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(get('count').textContent, 3);
+  assert.match(get('coverage').textContent, /5 dias · 10 ciclos/);
+  const ages = get('rows').children.flatMap(row => row.children.flatMap(td => td.children)).filter(el => el?.className === 'quote-age quote-age--fresh');
+  assert.equal(ages[0].textContent, 'Há 12 min');
   assert.match(get('route').textContent, /Destaque até R\$\s*700,00 · Direto/);
   assert.match(get('table-count').textContent, /3 REGISTROS · 2 EM DESTAQUE · 1 ACIMA/);
   assert.deepEqual(get('rows').children.map(r => r.className), ['offer-target', 'offer-above', 'offer-target']);
@@ -194,4 +197,27 @@ test('painel exibe estado inicial limpo quando ainda não há aeroportos configu
   assert.equal(get('tab-table').attrs['aria-selected'], 'true');
   assert.equal(get('panel-table').hidden, false);
   assert.equal(get('tab-table').focused, true);
+});
+
+test('editar o nome nos dois painéis preserva filtros avançados e horários personalizados', async () => {
+  for (const file of ['control', 'user']) {
+    const source = await readFile(new URL('../web/' + file + '.js', import.meta.url), 'utf8');
+    const capture = source.slice(source.indexOf('async function captureActiveRoute'), source.indexOf('async function switchRoute'));
+    const routesDraft = [{ origin: 'AJU', destinations: ['GRU'], travelClass: 3, maxDurationHours: 6,
+      departureWeekdays: [1, 4], airlines: ['GOL'], roundTripDays: 7, departureTimeStart: '07:20', departureTimeEnd: '10:30' }];
+    const fields = { routeName: 'Novo nome', tripType: 'round_trip', departureShift: 'manha', adults: '1' };
+    const context = vm.createContext({ routesDraft, activeRouteIndex: 0,
+      pickerReady: { values: () => ({}) }, field: name => ({ value: fields[name] ?? '', checked: true }),
+      windowToShift: start => start ? 'manha' : '', adminWindowToShift: start => start ? 'manha' : '' });
+    await vm.runInContext(capture + '\n captureActiveRoute()', context);
+    const route = routesDraft[0];
+    assert.equal(route.name, 'Novo nome');
+    assert.equal(route.travelClass, 3);
+    assert.equal(route.maxDurationHours, 6);
+    assert.deepEqual(route.departureWeekdays, [1, 4]);
+    assert.deepEqual(route.airlines, ['GOL']);
+    assert.equal(route.roundTripDays, 7);
+    assert.equal(route.departureTimeStart, '07:20');
+    assert.equal(route.departureTimeEnd, '10:30');
+  }
 });

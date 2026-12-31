@@ -57,6 +57,7 @@ test('resumo diário dispara uma única vez no horário configurado com a melhor
     { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 1200, departure: '2027-01-10T08:00:00', carrier: 'GOL', stops: 0, adults: 1 },
     { routeId: 'r1', origin: 'GRU', destination: 'MCZ', price: 980, departure: '2027-01-14T09:00:00', carrier: 'LATAM', stops: 0, adults: 1 }
   ];
+  for (const record of records) record.checkedAt = '2026-12-20T21:00:00Z';
   // 18:30 em Fortaleza (21:30 UTC): ainda antes das 19:00
   const early = evaluateDailyDigests({ routes, records, timezone: 'America/Fortaleza', prevState: {}, now: new Date('2026-12-20T21:30:00Z') });
   assert.equal(early.digests.length, 0);

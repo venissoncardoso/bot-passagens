@@ -18,7 +18,7 @@ function dedupeRecords(records) {
   for (const o of records) {
     const key = `${o.routeId ?? ''}|${o.origin}|${o.destination}|${o.departure}|${o.returnDate ?? ''}|${o.carrier}|${o.stops ?? ''}|${o.adults ?? 1}`;
     const prev = unique.get(key);
-    if (!prev || o.price < prev.price || (o.price === prev.price && (detailScore(o) > detailScore(prev) || (detailScore(o) === detailScore(prev) && o.checkedAt > prev.checkedAt)))) unique.set(key, o);
+    if (!prev || o.checkedAt > prev.checkedAt || (o.checkedAt === prev.checkedAt && detailScore(o) > detailScore(prev))) unique.set(key, o);
   }
   return [...unique.values()];
 }
@@ -105,22 +105,23 @@ function describeFilters(c) {
 function insightKey(o) {
   const trip = o?.returnDate || o?.tripType === 'round_trip' ? 'rt' : 'ow';
   const adults = Number.isInteger(o?.adults) && o.adults >= 1 ? o.adults : 1;
-  const base = `${o?.origin || ''}|${o?.destination || ''}|${trip}|a${adults}`;
+  const base = `${o?.origin || ''}|${o?.destination || ''}|${trip}|a${adults}|c${o.travelClass ?? 1}`;
   return o?.routeId ? `r:${o.routeId}|${base}` : base;
 }
-function localCheckedDay(iso) {
+function localCheckedDay(iso, formatter) {
   if (typeof iso !== 'string' || !iso) return null;
   const ms = Date.parse(iso);
   if (Number.isFinite(ms)) {
-    try { return new Date(ms).toLocaleDateString('sv-SE'); } catch {}
+    try { return formatter.format(ms); } catch {}
   }
   return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : null;
 }
 function buildStats(records) {
+  const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: data.config.timezone || 'America/Sao_Paulo' });
   const map = new Map();
   for (const o of records) {
-    if (!o || !Number.isFinite(o.price) || o.price <= 0) continue;
-    const day = localCheckedDay(o.checkedAt);
+    if (!o || o.comparable === false || !Number.isFinite(o.price) || o.price <= 0) continue;
+    const day = localCheckedDay(o.checkedAt, formatter);
     if (!day) continue;
     const k = insightKey(o);
     let g = map.get(k);
@@ -222,13 +223,14 @@ function render() {
   }
   const fallbackTarget = Number.isFinite(data.config.maxPrice) && data.config.maxPrice > 0 ? data.config.maxPrice : null;
   const targetFor = o => overrideTarget ?? (routeTargets.has(o.routeId) ? routeTargets.get(o.routeId) : fallbackTarget);
-  const calendarRecords = data.records.filter(o =>
+  const historyRecords = data.records.filter(o =>
     (!routeFilter || o.routeId === routeFilter) &&
     (!originFilter || o.origin === originFilter) &&
     (!$('destination').value || o.destination === $('destination').value) &&
     (maxStops === '' || (Number.isInteger(o.stops) && o.stops <= Number(maxStops))) &&
     inTimeWindow(o.departure, timeStart, timeEnd)
   );
+  const calendarRecords = historyRecords.filter(o => o.current !== false);
   const depFilter = $('departure').value;
   const dateChip = $('admin-date-chip');
   if (dateChip) {
@@ -318,6 +320,13 @@ function render() {
     priceMain.className = 'cell-price-main';
     priceMain.textContent = o.adults > 1 ? `${money(o.price)} (${o.adults} ad.)` : money(o.price);
     priceTd.append(priceMain);
+    if (o.ageLabel) {
+      const age = document.createElement('small');
+      age.className = 'quote-age quote-age--' + o.ageBand;
+      age.textContent = o.ageLabel;
+      age.title = 'Cotação em ' + new Date(o.checkedAt).toLocaleString('pt-BR');
+      priceTd.append(age);
+    }
     const ins = insightFor(o, allStats);
     if (target !== null) {
       const within = o.price <= target;
@@ -405,7 +414,8 @@ function render() {
   const calTargets = new Set(calendarRecords.map(targetFor));
   const calTarget = overrideTarget ?? (calTargets.size === 1 && !calTargets.has(null) ? [...calTargets][0] : null);
   renderSummaryCard(records, allStats, targetFor);
-  draw(records, chartTarget);
+  globalThis.RadarReview?.render(records, historyRecords);
+  draw(depFilter ? historyRecords.filter(o => o.departure.slice(0, 10) === depFilter) : historyRecords, chartTarget);
   renderAdminPriceCalendar(calendarRecords, calTarget);
 }
 function renderSummaryCard(records, allStats, targetFor) {
@@ -420,7 +430,7 @@ function renderSummaryCard(records, allStats, targetFor) {
   if (!uniqueByPrice.length) {
     const empty = document.createElement('p');
     empty.className = 'hint';
-    empty.textContent = 'Nenhuma cotação salva ainda. Configure sua viagem ao lado e clique em "Buscar agora" para ver o resumo aqui.';
+    empty.textContent = 'Nenhuma cotação atual para os filtros selecionados.';
     bestBox.append(empty);
     sparkBox.hidden = true;
     topBox.hidden = true;
@@ -466,8 +476,9 @@ function renderSummaryCard(records, allStats, targetFor) {
   bestBox.append(badge, topRow, metaEl, linkEl);
 
   const daily = new Map();
+  const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: data.config.timezone || 'America/Sao_Paulo' });
   for (const o of records) {
-    const day = localCheckedDay(o.checkedAt);
+    const day = localCheckedDay(o.checkedAt, formatter);
     if (!day) continue;
     daily.set(day, Math.min(daily.get(day) ?? Infinity, o.price));
   }
@@ -752,7 +763,7 @@ async function load() {
     const rootOrigins = Array.isArray(data.config.origins) && data.config.origins.length ? data.config.origins : (data.config.origin ? [data.config.origin] : []);
     if (configuredRoutes.length > 1) {
       const active = configuredRoutes.filter(r => r.enabled !== false);
-      $('route').textContent = `${active.length} de ${configuredRoutes.length} viagens ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | A cada ${fmtInterval(data.config.intervalMinutes)}`;
+      $('route').textContent = `${active.length} de ${configuredRoutes.length} viagens ativas (${active.map(r => r.name).join(' · ') || 'nenhuma ativa'}) | ${data.economy ? 'Frequência adaptativa de 6 a 72 h' : 'A cada ' + fmtInterval(data.config.intervalMinutes)}`;
     } else if (!rootOrigins.length && !configuredRoutes.length) {
       $('route').textContent = 'Nenhuma viagem configurada — selecione origem, destinos e datas abaixo.';
     } else {
@@ -765,9 +776,22 @@ async function load() {
       const dateSummary = isRoundTrip && !data.config.roundTripDays && data.config.startDate
         ? `Ida ${brDate(data.config.startDate)} · Volta ${brDate(data.config.endDate)}`
         : `Até ${brDate(data.config.endDate)}`;
-      $('route').textContent=`${rootOrigins.join(' · ')} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | ${dateSummary} | A cada ${fmtInterval(data.config.intervalMinutes)}${activeFilters ? ' | ' + activeFilters : ''}`;
+      $('route').textContent=`${rootOrigins.join(' · ')} ${isRoundTrip ? '⇄' : '→'} ${(data.config.destinations??[]).join(' · ')} | ${tripLabel} | ${adults} ${adults === 1 ? 'adulto' : 'adultos'} | ${dateSummary} | ${data.economy ? 'Frequência adaptativa de 6 a 72 h' : 'A cada ' + fmtInterval(data.config.intervalMinutes)}${activeFilters ? ' | ' + activeFilters : ''}`;
     }
+    if ($('active-provider')) $('active-provider').textContent = 'Uso · ' + (data.provider ?? 'SerpAPI');
     $('budget').textContent=`${data.usage.requests} / ${data.usage.budget}`;
+    globalThis.RadarReview?.performance(data.performance);
+    globalThis.RadarReview?.economy(data.economy, data.provider, data.usage);
+    const coverage = data.usage.coverage;
+    const hint = $('coverage');
+    if (hint) {
+      const days = coverage?.days.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+      hint.textContent = data.usage.requests >= data.usage.budget ? 'Cota local esgotada'
+        : data.economy ? 'Frequência adaptativa' : !coverage ? 'Estimativa após o primeiro ciclo'
+        : coverage.cycles === 0 ? 'Saldo abaixo de um ciclo médio'
+        : `${coverage.days < 0.1 ? '< 0,1' : '≈ ' + days} ${days === '1' ? 'dia' : 'dias'} · ${coverage.cycles} ciclo${coverage.cycles === 1 ? '' : 's'}`;
+      hint.title = coverage && !data.economy ? `Média de ${coverage.average.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} consultas nos últimos ${coverage.samples} ciclos gerais. Buscas rápidas reduzem o saldo.` : '';
+    }
     const routeMap = new Map();
     for (const r of routesList) routeMap.set(r.id, r.name + (r.enabled === false ? ' (pausada)' : ''));
     for (const o of data.records) if (o.routeId && !routeMap.has(o.routeId)) routeMap.set(o.routeId, o.routeName || o.routeId);
