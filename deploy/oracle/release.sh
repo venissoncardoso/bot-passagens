@@ -17,9 +17,9 @@ docker tag "$old" bot-passagens:rollback
 git archive HEAD | docker build -q -t "bot-passagens:$tag" -
 candidate=$(docker image inspect -f '{{.Id}}' "bot-passagens:$tag")
 [[ -n $candidate ]]
-docker run --rm --network none --read-only "bot-passagens:$tag" node -e +  'if ("v"+require("./package.json").version !== process.argv[1]) process.exit(1)' "$tag"
+docker run --rm --network none --read-only "bot-passagens:$tag" node -e 'if ("v"+require("./package.json").version !== process.argv[1]) process.exit(1)' "$tag"
 # Verificação prévia com a versão em execução, sem iniciar outro monitor.
-docker exec "$current" node --input-type=module -e +  'import {inspectAndBackup} from "./src/recovery-backup.js"; await inspectAndBackup(new URL("file:///app/"))'
+docker exec "$current" node --input-type=module -e 'import {inspectAndBackup} from "./src/recovery-backup.js"; await inspectAndBackup(new URL("file:///app/"))'
 deploy() {
   docker tag "$1" bot-passagens:local || return 1
   docker compose up -d --no-build --force-recreate --wait --wait-timeout 100 dashboard || return 1

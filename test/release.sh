@@ -20,8 +20,9 @@ docker() {
     'inspect -f') cat "$HOME/image" ;;
     'image inspect') echo candidate ;;
     'tag '*) if [[ $3 == bot-passagens:local ]]; then echo "$2" > "$HOME/image"; fi ;;
-    'exec '*) [[ $scenario != backup_failure ]] ;;
-    'build -q'|'run --rm') return 0 ;;
+    'exec '*) [[ $5 == -e && $6 == 'import '* && $# == 6 && $scenario != backup_failure ]] ;;
+    'run --rm') [[ $8 == -e && $9 == 'if ('* && $# == 10 ]] ;;
+    'build -q') return 0 ;;
     *) return 99 ;;
   esac
 }
