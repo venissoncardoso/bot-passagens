@@ -1,4 +1,5 @@
 import { flightPowersBalance } from './flightpowers-quota.js';
+import { consumptionReport, readConsumption } from './consumption.js';
 import { quotaOverview } from './quotas.js';
 import { providerSettings } from './provider-settings.js';
 import { readHistoryRecords, restoreHistory } from './history.js';
@@ -306,10 +307,14 @@ export function localControl(base, customLaunch, customTelegram) {
         try { selectedProvider = JSON.parse(await readFile(new URL('data/runtime.json', base), 'utf8')).selectedProvider; }
         catch { /* Ainda não há ciclo registrado. */ }
       }
+      const quotas = await quotaOverview(config, await readEnvValues(base), candidate =>
+        candidate.flightProvider === providerSettings(config).id ? usage : readUsage(candidate, true));
+      let consumption = null;
+      try {
+        consumption = consumptionReport(await readConsumption(base), quotas, routes, config.timezone);
+      } catch { /* Um histórico inválido não deve impedir a administração do monitor. */ }
       return {
-        config, routes, job, selectedProvider,
-        quotas: await quotaOverview(config, await readEnvValues(base), candidate =>
-          candidate.flightProvider === providerSettings(config).id ? usage : readUsage(candidate, true)),
+        config, routes, job, selectedProvider, quotas, consumption,
         monitor: await monitorSnapshot(),
         usage: { requests: usage.requests ?? 0, budget: providerSettings(config).budget },
         maxCalls

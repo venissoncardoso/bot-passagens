@@ -131,6 +131,11 @@ test('nenhum resultado é um ciclo válido sem uso de reserva',async t=>{
 test('falhas nos dois primeiros provedores usam uma única tentativa da SearchApi',async t=>{
   const box=await sandbox(t);
   box.run('third');
+  const stats = JSON.parse(await box.read('data/consumption.json'));
+  assert.deepEqual(stats.map(s => [s.provider,s.requests,s.failures,s.offers]), [
+    ['serpapi',1,1,0], ['flightpowers',1,1,0], ['searchapi',1,0,1]
+  ]);
+  assert.ok(stats.every(s => Object.values(s.routes).reduce((a,b)=>a+b,0) === 1));
   assert.equal(JSON.parse(await box.read('data/usage-searchapi.json')).requests,1);
   assert.equal(JSON.parse(await box.read('data/usage-flightpowers.json')).requests,1);
   assert.equal(JSON.parse(await box.read('data/runtime.json')).selectedProvider,'searchapi');

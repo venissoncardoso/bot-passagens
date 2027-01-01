@@ -603,6 +603,7 @@ export function dashboardServer({
       const files = {
         '/fare-review.js': ['fare-review.js', 'text/javascript'],
         '/app.js': ['app.js', 'text/javascript'],
+        '/consumption.js': ['consumption.js', 'text/javascript'],
         '/control.js': ['control.js', 'text/javascript'],
         '/user.js': ['user.js', 'text/javascript'],
         '/admin-login.js': ['admin-login.js', 'text/javascript'],

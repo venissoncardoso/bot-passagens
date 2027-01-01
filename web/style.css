@@ -2321,3 +2321,18 @@ footer {
   .chart-mode-tabs, .summary-card-actions { flex-wrap: wrap; }
   .summary-quick-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 }
+
+#usage-insights { color: var(--text-secondary); font-size: .9rem; line-height: 1.5; }
+#usage-insights h3 { margin: 0; color: var(--text-strong); font-size: 1.05rem; }
+#usage-insights p { margin: .35rem 0; }
+.usage-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,215px),1fr)); margin: 14px 0; }
+.usage-card { padding: 14px; border-radius: 12px; background: var(--surface-subtle); border: 1px solid var(--border); }
+.usage-balance { font-weight: 650; color: var(--text-strong); }
+.usage-warning { color: var(--warn-text); font-weight: 650; }
+.usage-safe { color: var(--accent-text); font-weight: 650; }
+.usage-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.usage-options button[aria-pressed="true"] { background: var(--primary); color: #fff; }
+.usage-trips { padding: 0; margin: .6rem 0; }
+.usage-trips li { display: grid; grid-template-columns: 1fr 1fr 4rem; align-items: center; gap: .7rem; margin: 6px 0; overflow-wrap: anywhere; }
+.usage-trips progress { width: 100%; height: .65rem; accent-color: var(--accent); }
+.usage-trips b { text-align: right; font-variant-numeric: tabular-nums; }

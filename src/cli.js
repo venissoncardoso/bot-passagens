@@ -1,4 +1,5 @@
 import { flightPowersBalance } from './flightpowers-quota.js';
+import { cycleMeter, mergeConsumption, readConsumption } from './consumption.js';
 import { chooseProvider, failureDelay, itineraryKey } from './provider-routing.js';
 import { providerSettings } from './provider-settings.js';
 import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey } from './economy.js';
@@ -91,7 +92,8 @@ if (demo) {
     let ceiling;
     const limit = () => ceiling;
     const saveUsage = value => writeJsonAtomic(new URL(`data/usage.${pidTag}.tmp`, root), usagePath, value);
-    const saved = (count = 1) => { usage.saved = (usage.saved ?? 0) + count; };
+    let meter;
+    const saved = (count = 1) => { meter.reuse(count); usage.saved = (usage.saved ?? 0) + count; };
     let reserved = 0;
     const remaining = () => limit() - usage.requests;
     let bundled = backend.id === 'flightpowers';
@@ -100,11 +102,13 @@ if (demo) {
       if (!adapters.has(backend.id)) adapters.set(backend.id, makeAdapter());
       return adapters.get(backend.id);
     };
-    const makeAdapter = () => provider(process.env, () => reserveUsage(usage, limit(), value => {
+    const makeAdapter = () => provider(process.env, () => reserveUsage(usage, limit(), async value => {
       if (config.economyEnabled && usage.daily) usage.daily.spent++;
-      return saveUsage(value);
+      await saveUsage(value);
+      meter.reserve();
     }), {
-      getLimit: limit, onUsage: state => {
+      getLimit: limit, onUsage: (state, reservedNow) => {
+        if (reservedNow) meter.reserve();
         usage = state;
         ceiling = Math.min(ceiling, state.requests + flightPowersBalance(state).available);
       },
@@ -339,6 +343,7 @@ if (demo) {
         break;
       }
       const priorPriceStats = await loadHistoryStats(configuredRoutes, config.timezone);
+      meter = cycleMeter();
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
@@ -390,6 +395,7 @@ if (demo) {
                   reserved = Math.max(reserved, isRoundTrip ? 2 : 1);
                   if (remaining() <= reserved) break;
                 }
+                meter.assign(members ?? [route]);
                 const prices = await search.calendar(route, destination, days[0], days.at(-1), origin);
                 if (members?.length > 1) saved(members.length - 1);
                 for (const owner of members ?? [route]) await appendFile(new URL('data/calendar.jsonl', root), JSON.stringify({ checkedAt: new Date().toISOString(), routeId: owner.id, routeName: owner.name, origin, destination, tripType: route.tripType, ...(isRoundTrip ? { roundTripDays: effectiveRoundTripDays } : {}), prices }) + '\n');
@@ -412,6 +418,7 @@ if (demo) {
         try {
           let offers;
           try {
+            meter.assign(members ?? [route]);
             offers = await search(route, destination, day, returnDate ?? null, searchOrigin);
           } finally {
             if (returnDate && !testAlert && !bundled) reserved--;
@@ -430,11 +437,15 @@ if (demo) {
               await confirmReturns(validOffers, { route, origin: searchOrigin, destination, returnDate }, {
                 lookup: async token => {
                   if (sharedReturns.has(token)) {
+                    const shared = sharedReturns.get(token);
+                    shared.owners.push(route);
                     saved();
-                    return sharedReturns.get(token);
+                    return shared.result;
                   }
+                  const owners = [route];
+                  meter.assign(owners);
                   const result = await search.returnFlights(route, destination, day, returnDate, token, searchOrigin);
-                  sharedReturns.set(token, result);
+                  sharedReturns.set(token, { result, owners });
                   return result;
                 },
                 canSearch: token => !abort.signal.aborted && (sharedReturns.has(token) || remaining() > reserved),
@@ -452,6 +463,7 @@ if (demo) {
               const tcField = (route.travelClass ?? 1) > 1 ? { travelClass: route.travelClass } : {};
               if (!testAlert) await appendQuote(root, { checkedAt, environment: backend.id, routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), ...tcField, adults: route.adults, ...offer });
               if (!testAlert && !matchesFilters(offer, route)) continue;
+              meter.offer(JSON.stringify([offer.key, offer.returnLeg?.departure, route.adults, route.travelClass]));
               found++;
               const priceInsight = priceInsightFor({ ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
               const quoted = { ...offer, adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
@@ -569,7 +581,15 @@ if (demo) {
         routing.until = { ...routing.until, [backend.id]: Date.now() + retryDelay };
         await saveRouting(routing);
       }
+      const sample = meter.result(failures);
       const spent = usage.requests - baseline;
+      if (!testAlert && (sample.requests || sample.saved)) {
+        try {
+          const history = await readConsumption(root);
+          const updated = mergeConsumption(history, today(config.timezone, new Date(startedAt)), backend.id, sample);
+          await writeJsonAtomic(new URL(`data/consumption.${pidTag}.tmp`, root), new URL('data/consumption.json', root), updated);
+        } catch { console.warn('Falha ao registrar o consumo do ciclo. Os contadores de cota continuam independentes.'); }
+      }
       if (economy) {
         if (!bundled) await saveUsage(usage);
         if (!once && !abort.signal.aborted) {

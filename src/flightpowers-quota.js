@@ -41,17 +41,17 @@ export async function withFlightPowersQuota(dir, now, send, { onUsage = () => {}
     let state;
     try { state = JSON.parse(await readFile(path, 'utf8')); }
     catch (e) { if (e.code !== 'ENOENT') throw e; state = { requests: 0 }; }
-    const save = async () => {
+    const save = async (reservedNow = false) => {
       await writeFile(temp, JSON.stringify(state));
       await rename(temp, path);
-      onUsage(state);
+      onUsage(state, reservedNow);
     };
     const balance = flightPowersBalance(state, now);
     if (!balance.available || state.requests >= limit) throw Error('Contador bloqueado ou limite da FlightPowers atingido.');
     state.requests++;
     if (balance.provider !== null) state.remote.remaining--;
     else delete state.remote;
-    await save();
+    await save(true);
     const response = await send();
     const remote = snapshot(response.headers, now);
     if (remote) state.remote = remote;

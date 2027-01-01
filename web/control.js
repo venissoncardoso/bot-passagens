@@ -1,3 +1,4 @@
+import { renderConsumption } from './consumption.js';
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker } from './date-range-picker.js';
 const controlForm = document.getElementById('search-config');
@@ -542,6 +543,7 @@ async function getControl(fill = false) {
     return;
   }
   localToken = result.token; lastConfig = result.config;
+  renderConsumption(document.getElementById('usage-insights'), result.consumption);
   const quotas = document.getElementById('provider-quotas');
   if (quotas && result.quotas) {
     quotas.replaceChildren(...result.quotas.map(q => {
