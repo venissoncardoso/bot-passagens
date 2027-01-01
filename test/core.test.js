@@ -177,7 +177,7 @@ test('valida múltiplas rotas, rejeita IDs duplicados e inclui nome da rota na m
   assert.equal(resolved[0].timezone, 'America/Fortaleza');
   assert.equal(resolved[1].enabled, false);
   assert.equal(resolveRoutes({ ...multi, routes: [{ ...multi.routes[1], roundTripDays: undefined }] })[0].roundTripDays, null);
-  assert.throws(() => validate({ ...multi, routes: [] }), /1 e 10 rotas/);
+  assert.throws(() => validate({ ...multi, routes: [] }), /1 e 20 rotas/);
   assert.throws(() => validate({ ...multi, routes: [multi.routes[0], { ...multi.routes[1], startDate: '2026-02-30' }] }), /Feriado RJ: Data inválida/);
   assert.throws(() => validate({ ...multi, routes: [multi.routes[0], { ...multi.routes[1], id: 'SP-FERIAS' }] }), /duplicados/);
   const text = message({ origin: 'AJU', destination: 'GRU', departure: '2026-12-01T10:00', arrival: '2026-12-01T12:45', price: 750, carrier: 'GOL', stops: 0, routeName: 'Férias SP' });

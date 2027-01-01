@@ -10,7 +10,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { validate, dates, resolveRoutes, belongsToChat } from './core.js';
+import { validate, dates, resolveRoutes, belongsToChat, MAX_USERS, MAX_ROUTES_PER_USER, MAX_ROUTES_PER_ADMIN, MAX_TOTAL_ROUTES } from './core.js';
 import { acquireLock } from './lock.js';
 import { channels } from './services.js';
 import { expandDestinations } from '../web/airport-groups.js';
@@ -170,7 +170,7 @@ export function cleanConfig(input, { allowAllPaused = false } = {}) {
     ? Boolean(input.quietHoursEnabled)
     : Boolean(quietHoursStart && quietHoursEnd);
   if (input.routes !== undefined) {
-    if (!Array.isArray(input.routes) || !input.routes.length || input.routes.length > 10) throw Error('Configure entre 1 e 10 rotas.');
+    if (!Array.isArray(input.routes) || !input.routes.length || input.routes.length > MAX_TOTAL_ROUTES) throw Error(`Configure entre 1 e ${MAX_TOTAL_ROUTES} rotas.`);
     const routes = input.routes.map((r, index) => {
       const fields = cleanRouteFields(r ?? {});
       return {
@@ -437,13 +437,17 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         return { config };
       } finally { if (release) await release(); busy = false; }
     },
-    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3, idempotencyKey = null } = {}) {
+    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, adminChatId = '', maxPerUser = includeDefault ? MAX_ROUTES_PER_ADMIN : MAX_ROUTES_PER_USER, idempotencyKey = null } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       if (!/^-?\d{5,20}$/.test(cleanChatId)) throw Error('Sessão do Telegram inválida.');
       const idempotentId = idempotencyKey === null ? '' : idempotentUserRouteId(cleanChatId, idempotencyKey);
       if (idempotencyKey !== null && !idempotentId) throw Error('Chave de ativação inválida.');
       if (!Array.isArray(userRoutes)) throw Error('Lista de viagens inválida.');
-      if (userRoutes.length > maxPerUser) throw Error(`Você pode acompanhar até ${maxPerUser} viagens simultaneamente.`);
+      if (userRoutes.length > maxPerUser) {
+        throw Error(maxPerUser === 1
+          ? 'Cada usuário pode acompanhar 1 viagem por vez. Edite sua viagem atual ou fale com o administrador.'
+          : `Você pode acompanhar até ${maxPerUser} viagens simultaneamente.`);
+      }
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running') throw Error('Há uma operação em andamento. Aguarde alguns segundos e tente novamente.');
       busy = true;
       let release;
@@ -458,7 +462,20 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         const ownedIds = new Set(prevUserRoutes.map(r => r.id));
         const otherRoutes = existingRoutes.filter(r => !belongsToChat(r, cleanChatId, includeDefault));
         if (!userRoutes.length && !otherRoutes.length) throw Error('Mantenha pelo menos uma viagem configurada.');
-        if (otherRoutes.length + userRoutes.length > 10) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
+        if (otherRoutes.length + userRoutes.length > MAX_TOTAL_ROUTES) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
+        if (userRoutes.length && !prevUserRoutes.length) {
+          const cleanAdmin = String(adminChatId ?? '').trim();
+          const ownerKey = r => {
+            const owner = String(r?.telegramChatId ?? '').trim();
+            if (!owner || (cleanAdmin && owner === cleanAdmin)) return '__admin__';
+            return owner;
+          };
+          const activeOwners = new Set(otherRoutes.map(ownerKey));
+          const selfKey = includeDefault || (cleanAdmin && cleanChatId === cleanAdmin) ? '__admin__' : cleanChatId;
+          if (!activeOwners.has(selfKey) && activeOwners.size >= MAX_USERS) {
+            throw Error(`Limite de ${MAX_USERS} usuários simultâneos atingido. Fale com o administrador.`);
+          }
+        }
         const usedIds = new Set(otherRoutes.map(r => r.id.toLowerCase()));
         if (idempotentId && usedIds.has(idempotentId.toLowerCase())) throw Error('Identificador de ativação já está em uso.');
         const suffix = cleanChatId.replace(/^-/, '').slice(-4) || 'usr';
@@ -491,7 +508,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
       const { id: _id, telegramChatId: _tg, ...sanitized } = cleaned.routes[0];
       return sanitized;
     },
-    async addUserRoute(chatId, routeInput, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3, idempotencyKey = null } = {}) {
+    async addUserRoute(chatId, routeInput, { includeDefault = false, adminChatId = '', maxPerUser = includeDefault ? MAX_ROUTES_PER_ADMIN : MAX_ROUTES_PER_USER, idempotencyKey = null } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       const idempotentId = idempotencyKey === null ? '' : idempotentUserRouteId(cleanChatId, idempotencyKey);
       if (idempotencyKey !== null && !idempotentId) throw Error('Chave de ativação inválida.');
@@ -502,9 +519,13 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         const alreadyAdded = owned.find(route => route.id === idempotentId);
         if (alreadyAdded) return alreadyAdded;
       }
-      if (owned.length >= maxPerUser) throw Error(`Você já tem ${maxPerUser} viagens monitoradas. Edite ou remova uma no painel para adicionar outra.`);
+      if (owned.length >= maxPerUser) {
+        throw Error(maxPerUser === 1
+          ? 'Você já tem 1 viagem monitorada. Edite sua viagem atual no painel para alterá-la.'
+          : `Você já tem ${maxPerUser} viagens monitoradas. Edite ou remova uma no painel para adicionar outra.`);
+      }
       const nextRoute = { ...(routeInput ?? {}), id: idempotentId, enabled: true, telegramChatId: cleanChatId };
-      const result = await this.saveUserRoutes(cleanChatId, [...owned, nextRoute], { includeDefault, maxPerUser, idempotencyKey });
+      const result = await this.saveUserRoutes(cleanChatId, [...owned, nextRoute], { includeDefault, adminChatId, maxPerUser, idempotencyKey });
       return result.routes.at(-1) ?? null;
     },
     async search() {

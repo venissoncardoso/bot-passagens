@@ -132,7 +132,7 @@ export async function handleTelegramUpdate(update, {
     }
     try {
       const saved = dataProvider?.addUserRoute
-        ? await dataProvider.addUserRoute(chatId, pending.route, { includeDefault: isAdmin, idempotencyKey: code })
+        ? await dataProvider.addUserRoute(chatId, pending.route, { includeDefault: isAdmin, adminChatId, idempotencyKey: code })
         : pending.route;
       await pendingTrips.confirm(code, { chatId, name: fullName, savedRoute: saved });
       const r = saved || pending.route;

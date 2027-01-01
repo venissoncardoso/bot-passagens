@@ -10,7 +10,7 @@ Este guia coloca o **Radar de Passagens** rodando **24/7 na Oracle Cloud (OCI)**
 - **Portas públicas abertas na OCI (Security List / VCN):** apenas **SSH (22)** restrito ao **seu IP** (`<SEU_IP>/32`). **Nenhuma** porta `80`, `443` ou `3210` precisa ser aberta no firewall da Oracle nem no `iptables` do Ubuntu.
 - **Bind local + Tailscale Funnel:** o container expõe a porta apenas em `127.0.0.1:3210`, e o **Tailscale Funnel** entrega HTTPS válido (`https://<maquina>.<tailnet>.ts.net`) apontando para `127.0.0.1:3210`.
 - **Modo dividido (`/` e `/admin`):**
-  - **`/`:** versão pública limpa para usuários configurarem suas viagens e vincularem o Telegram em 1 toque (até 3 viagens isoladas por usuário, sem acesso administrativo).
+  - **`/`:** versão pública limpa para usuários configurarem sua viagem e vincularem o Telegram em 1 toque (até 10 usuários simultâneos com 1 viagem por usuário comum; múltiplas viagens simultâneas apenas para o administrador).
   - **`/admin`:** suíte completa de administrador protegida por `DASHBOARD_ADMIN_PASSWORD` (cookie `HttpOnly` + `Secure` de 30 dias, proteção contra força bruta) e botão exclusivo **🛠️ Abrir Painel Admin** no `/start` do seu Telegram (`TELEGRAM_CHAT_ID`).
 - **Retomada automática e backups:** o container reinicia automaticamente (`restart: unless-stopped`), o monitor retoma respeitando o tempo restante do intervalo (`data/monitor-state.json`), e o bot envia **backup semanal automático** no chat do administrador (além do comando `/backup` sob demanda).
 

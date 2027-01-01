@@ -4,6 +4,11 @@ export { TRAVEL_CLASS_LABELS, normalize, normalizeReturnLeg, sanitizeReturnLeg, 
 export { encodeGoogleFlightsTfs, sanitizeFlightUrl, flightLink } from './flight-links.js';
 export { message } from './offer-message.js';
 
+export const MAX_USERS = 10;
+export const MAX_ROUTES_PER_USER = 1;
+export const MAX_ROUTES_PER_ADMIN = 10;
+export const MAX_TOTAL_ROUTES = 20;
+
 export function belongsToChat(route, chatId, includeDefault = false) {
   const owner = String(route?.telegramChatId ?? '').trim();
   return owner ? owner === String(chatId ?? '').trim() : Boolean(includeDefault);
@@ -252,7 +257,7 @@ export function validate(c) {
   if (c.quietHoursEnabled === true && (!qs || !qe)) throw new Error('Informe início e fim do horário de silêncio para ativá-lo.');
   if (c.quietHoursEnabled !== false && Boolean(qs) !== Boolean(qe)) throw new Error('Informe início e fim do horário de silêncio ou deixe ambos em branco.');
   if (c.routes !== undefined) {
-    if (!Array.isArray(c.routes) || !c.routes.length || c.routes.length > 10) throw new Error('Configure entre 1 e 10 rotas.');
+    if (!Array.isArray(c.routes) || !c.routes.length || c.routes.length > MAX_TOTAL_ROUTES) throw new Error(`Configure entre 1 e ${MAX_TOTAL_ROUTES} rotas.`);
     const ids = new Set();
     for (const [index, route] of c.routes.entries()) {
       try {

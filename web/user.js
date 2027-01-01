@@ -131,7 +131,7 @@ let knownBotUsername = '';
 let pendingPollTimer = null;
 let routesDraft = [];
 let activeRouteIndex = 0;
-let maxRoutes = 3;
+let maxRoutes = 1;
 let offersData = [];
 let chartMode = 'checked';
 let currentPage = 1;
@@ -1408,7 +1408,7 @@ function syncModeUi() {
     el.hidden = linked || !tgStartUrl;
     if (tgStartUrl) el.href = tgStartUrl;
   }
-  if (addRouteBtn) addRouteBtn.hidden = !linked;
+  if (addRouteBtn) addRouteBtn.hidden = !linked || maxRoutes <= 1;
   if (quickSearchBtn) quickSearchBtn.hidden = !linked;
   if (testTgBtn) testTgBtn.hidden = !linked;
   if (linkedOffers) linkedOffers.hidden = !linked;
@@ -1480,7 +1480,7 @@ async function loadUserState(fillForm = true) {
     stopPendingPoll();
     if (data.botUsername) knownBotUsername = data.botUsername;
     session = { ...data.user, timezone: data.timezone, botUsername: knownBotUsername };
-    maxRoutes = data.maxRoutes ?? 3;
+    maxRoutes = data.maxRoutes ?? 1;
     offersData = Array.isArray(data.records) ? data.records : [];
     if (data.preferences) {
       ensureToolsPanel(session.chatId, { isDemo: false }).hydrate(data.preferences);
@@ -1906,7 +1906,9 @@ async function bootstrap() {
       await loadRouteIntoForm(prefill);
       setFeedback('Nova rota pré-preenchida adicionada. Confira as datas e clique em "Salvar e buscar ofertas".', 'info');
     } else {
-      setFeedback(`Você já está no limite de ${maxRoutes} viagens. Remova uma viagem para adicionar a rota do link.`, 'warn');
+      setFeedback(maxRoutes === 1
+        ? 'Você já tem 1 viagem monitorada. Edite sua viagem atual para trocá-la.'
+        : `Você já está no limite de ${maxRoutes} viagens. Remova uma viagem para adicionar a rota do link.`, 'warn');
     }
   }
 }

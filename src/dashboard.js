@@ -11,7 +11,7 @@ export { history, publicOffer } from './dashboard-history.js';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
-import { resolveRoutes, resolveOrigins, belongsToChat } from './core.js';
+import { resolveRoutes, resolveOrigins, belongsToChat, MAX_ROUTES_PER_USER, MAX_ROUTES_PER_ADMIN } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
@@ -460,7 +460,7 @@ export function dashboardServer({
           intervalMinutes: c.intervalMinutes ?? 720,
           monitorActive: processPresent,
           nextRunAt: health.nextRunAt,
-          maxRoutes: 3,
+          maxRoutes: includeDefault ? MAX_ROUTES_PER_ADMIN : MAX_ROUTES_PER_USER,
           searchStatus,
           ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {})
         });
@@ -490,7 +490,7 @@ export function dashboardServer({
         let input; try { input = JSON.parse(rawBody); } catch { respond(400, { error: 'Configuração inválida.' }); return; }
         const includeDefault = Boolean(secrets.resolvedAdminChatId && session.chatId === secrets.resolvedAdminChatId);
         try {
-          const result = await controller.saveUserRoutes(session.chatId, input?.routes, { includeDefault });
+          const result = await controller.saveUserRoutes(session.chatId, input?.routes, { includeDefault, adminChatId: secrets.resolvedAdminChatId });
           let searchStarted = false;
           let nextAvailableAt = null;
           let searchMessage = null;

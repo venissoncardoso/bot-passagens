@@ -186,6 +186,7 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
     assert.equal(stateRes.status, 200);
     const state = await stateRes.json();
     assert.equal(state.usage, undefined);
+    assert.equal(state.maxRoutes, 1);
     assert.equal(state.routes.length, 1);
     assert.equal(state.routes[0].id, 'u-8502-1');
     assert.equal(state.records.length, 2);
@@ -194,20 +195,33 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
     assert.equal(state.records.find(o => !o.current).ageLabel, undefined);
     assert.equal(state.records[0].routeId, 'u-8502-1');
 
-    // Usuário A salva uma segunda viagem tentando forjar telegramChatId e id do admin — servidor isola tudo
+    // Usuário comum NÃO pode configurar mais de 1 viagem simultânea
+    const multiRes = await fetch(`${ctx.origin}/api/user/routes`, {
+      method: 'POST',
+      headers: { Origin: ctx.origin, 'Content-Type': 'application/json', Cookie: userCookie },
+      body: JSON.stringify({
+        routes: [
+          { id: 'u-8502-1', name: 'Soanny SP', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 1, maxPrice: 800 },
+          { id: 'u-8502-2', name: 'Soanny Rio', enabled: true, origins: ['AJU'], destinations: ['GIG'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 2, maxPrice: 1100 }
+        ]
+      })
+    });
+    assert.equal(multiRes.status, 409);
+    assert.match((await multiRes.json()).error, /1 viagem por vez/);
+
+    // Usuário comum edita sua 1 viagem tentando forjar telegramChatId e id do admin — servidor isola tudo
     const saveRes = await fetch(`${ctx.origin}/api/user/routes`, {
       method: 'POST',
       headers: { Origin: ctx.origin, 'Content-Type': 'application/json', Cookie: userCookie },
       body: JSON.stringify({
         routes: [
-          { id: 'u-8502-1', name: 'Soanny SP', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 1, maxPrice: 800, telegramChatId: USER_B_CHAT },
-          { id: 'rota-admin', name: 'Soanny Rio', enabled: true, origins: ['AJU'], destinations: ['GIG'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 2, maxPrice: 1100, telegramChatId: ADMIN_CHAT }
+          { id: 'rota-admin', name: 'Soanny Rio', enabled: true, origins: ['AJU'], destinations: ['GIG'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 2, maxPrice: 1100, telegramChatId: USER_B_CHAT }
         ]
       })
     });
     const saved = await saveRes.json();
     assert.equal(saveRes.status, 200, saved.error);
-    assert.equal(saved.routes.length, 2);
+    assert.equal(saved.routes.length, 1);
     assert.ok(saved.routes.every(r => r.telegramChatId === USER_A_CHAT));
     assert.ok(saved.routes.every(r => r.id !== 'rota-admin'), 'usuário não pode sequestrar ID do admin');
 
@@ -219,9 +233,51 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
     });
     const adminCookie = cookiePair(okLogin);
     const allCtrl = await (await fetch(`${ctx.origin}/api/control`, { headers: { Cookie: adminCookie } })).json();
-    assert.equal(allCtrl.routes.length, 4);
+    assert.equal(allCtrl.routes.length, 3);
     assert.ok(allCtrl.routes.some(r => r.id === 'rota-admin' && r.name === 'Viagem Admin'));
     assert.ok(allCtrl.routes.some(r => r.id === 'u-8999-1' && r.telegramChatId === USER_B_CHAT));
+
+    // Admin no painel de usuário tem maxRoutes=10 e pode configurar mais de uma viagem simultânea
+    const adminTgToken = signTelegramLink(BOT_TOKEN, { chatId: ADMIN_CHAT, name: 'Admin' });
+    const adminTgCookie = cookiePair(await fetch(`${ctx.origin}/api/telegram/session?tg=${encodeURIComponent(adminTgToken)}`));
+    const adminState = await (await fetch(`${ctx.origin}/api/user/state`, { headers: { Cookie: adminTgCookie } })).json();
+    assert.equal(adminState.maxRoutes, 10);
+    const adminMultiRes = await fetch(`${ctx.origin}/api/user/routes`, {
+      method: 'POST',
+      headers: { Origin: ctx.origin, 'Content-Type': 'application/json', Cookie: adminTgCookie },
+      body: JSON.stringify({
+        routes: [
+          { id: 'rota-admin', name: 'Viagem Admin 1', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 1, maxPrice: 900 },
+          { id: 'rota-admin-2', name: 'Viagem Admin 2', enabled: true, origins: ['AJU'], destinations: ['REC'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 1, maxPrice: 500 }
+        ]
+      })
+    });
+    assert.equal(adminMultiRes.status, 200);
+    assert.equal((await adminMultiRes.json()).routes.length, 2);
+
+    // Aceita até 10 usuários simultâneos (Admin + 9 usuários comuns = 11 rotas) e bloqueia o 11º usuário
+    for (let idx = 4; idx <= 10; idx++) {
+      const chatId = String(7000000 + idx);
+      const c = cookiePair(await fetch(`${ctx.origin}/api/telegram/session?tg=${encodeURIComponent(signTelegramLink(BOT_TOKEN, { chatId, name: `U${idx}` }))}`));
+      const r = await fetch(`${ctx.origin}/api/user/routes`, {
+        method: 'POST',
+        headers: { Origin: ctx.origin, 'Content-Type': 'application/json', Cookie: c },
+        body: JSON.stringify({
+          routes: [{ name: `Viagem U${idx}`, enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 1 }]
+        })
+      });
+      assert.equal(r.status, 200, `usuário ${idx} deveria ser aceito`);
+    }
+    const extraCookie = cookiePair(await fetch(`${ctx.origin}/api/telegram/session?tg=${encodeURIComponent(signTelegramLink(BOT_TOKEN, { chatId: '7000011', name: 'U11' }))}`));
+    const eleventh = await fetch(`${ctx.origin}/api/user/routes`, {
+      method: 'POST',
+      headers: { Origin: ctx.origin, 'Content-Type': 'application/json', Cookie: extraCookie },
+      body: JSON.stringify({
+        routes: [{ name: 'Viagem U11', enabled: true, origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', startDate: ctx.start, endDate: ctx.end, adults: 1 }]
+      })
+    });
+    assert.equal(eleventh.status, 409);
+    assert.match((await eleventh.json()).error, /10 usuários simultâneos/);
 
     // Teste de Telegram do usuário envia SOMENTE para o chatId autenticado (ignora tentativa de spoof)
     const testTg = await fetch(`${ctx.origin}/api/user/telegram/test`, {
