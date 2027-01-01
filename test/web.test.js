@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import vm from 'node:vm';
+import { dashboardServer } from '../src/dashboard.js';
 
 test('atualização mostra carregamento, confirma leitura e restaura botão após erro', async () => {
   const elements = new Map();
@@ -219,5 +220,41 @@ test('editar o nome nos dois painéis preserva filtros avançados e horários pe
     assert.equal(route.roundTripDays, 7);
     assert.equal(route.departureTimeStart, '07:20');
     assert.equal(route.departureTimeEnd, '10:30');
+  }
+});
+
+test('todos os scripts referenciados em web/*.html e importados em web/*.js são servidos com HTTP 200', async () => {
+  const webDir = new URL('../web/', import.meta.url);
+  const files = await readdir(webDir);
+  const assetPaths = new Set();
+  for (const name of files) {
+    if (name.endsWith('.html')) {
+      const html = await readFile(new URL(name, webDir), 'utf8');
+      for (const match of html.matchAll(/<script[^>]+src="([^"]+)"/g)) {
+        if (match[1].startsWith('/')) assetPaths.add(match[1]);
+      }
+    }
+    if (name.endsWith('.js')) {
+      const js = await readFile(new URL(name, webDir), 'utf8');
+      for (const match of js.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+        const target = match[1];
+        if (target.startsWith('./')) assetPaths.add('/' + target.slice(2));
+        else if (target.startsWith('../src/')) assetPaths.add('/src/' + target.slice(7));
+      }
+    }
+  }
+  assert.ok(assetPaths.has('/tab-navigation.js'));
+  assert.ok(assetPaths.has('/monitor-readiness.js'));
+  const server = dashboardServer({ demonstration: true });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    for (const assetPath of assetPaths) {
+      const res = await fetch(`http://127.0.0.1:${port}${assetPath}`);
+      assert.equal(res.status, 200, `Asset ausente no servidor: ${assetPath}`);
+      assert.match(res.headers.get('content-type') || '', /javascript/i, `Content-Type inválido para ${assetPath}`);
+    }
+  } finally {
+    server.close();
   }
 });

@@ -641,6 +641,8 @@ export function dashboardServer({
         '/airport-search.js': ['airport-search.js', 'text/javascript'],
         '/airport-groups.js': ['airport-groups.js', 'text/javascript'],
         '/date-range-picker.js': ['date-range-picker.js', 'text/javascript'],
+        '/tab-navigation.js': ['tab-navigation.js', 'text/javascript'],
+        '/monitor-readiness.js': ['monitor-readiness.js', 'text/javascript'],
         '/theme.js': ['theme.js', 'text/javascript'],
         '/sw.js': ['sw.js', 'text/javascript'],
         '/manifest.json': ['manifest.json', 'application/manifest+json'],
