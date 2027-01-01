@@ -41,7 +41,7 @@ function check(name, text) {
 }
 
 export async function unpackBackup(path) {
-  const raw = await decompress(await readFile(path), { maxOutputLength: maxBytes });
+  const raw = await decompress(Buffer.isBuffer(path) ? path : await readFile(path), { maxOutputLength: maxBytes });
   const { version, entries, checksum } = JSON.parse(raw);
   if (version !== 1 || !entries?.['config.json'] || digest(entries) !== checksum) throw Error('Backup corrompido.');
   for (const [name,text] of Object.entries(entries)) check(name,text);

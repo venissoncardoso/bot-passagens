@@ -1,4 +1,7 @@
 .env
+*.radar
+*.json.gz
+*.key
 data/
 node_modules/
 

@@ -9,7 +9,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    if: vars.RADAR_PUBLIC_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -19,6 +18,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import { setTimeout as wait } from 'node:timers/promises';
+          if (!process.env.RADAR_PUBLIC_URL) throw Error('Configure a variável RADAR_PUBLIC_URL no repositório.');
           const url = new URL(process.env.RADAR_PUBLIC_URL);
           if (url.protocol !== 'https:' || url.username || url.password) throw Error('Informe uma origem HTTPS sem credenciais.');
           for (const path of ['/health', '/ready']) {

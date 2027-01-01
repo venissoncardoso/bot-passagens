@@ -41,7 +41,7 @@ A agenda fica em `data/schedule.json`. O monitor verifica as viagens no interval
 
 ## Saúde operacional e recuperação
 
-Em configurações avançadas, consulte o estado do monitor, os incidentes e as últimas verificações de backup. A [documentação da Fase 11](docs/fase-11.md) explica os limites de reinício, o endpoint `/ready`, a verificação externa opcional e o teste de restauração.
+Em configurações avançadas, consulte o estado do monitor, os incidentes e o último teste diário de restauração. Veja a [supervisão do monitor](docs/fase-11.md) e o [guia de WebDAV, recuperação e reversão](docs/fase-13d.md).
 
 ## Consumo e previsão de cotas
 

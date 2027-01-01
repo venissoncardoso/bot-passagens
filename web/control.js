@@ -545,7 +545,7 @@ async function getControl(fill = false) {
   localToken = result.token; lastConfig = result.config;
   const ops = document.getElementById('operations');
   if (ops && result.operations) {
-    const {ok,label,backup,events,integrityError,checkedAt} = result.operations;
+    const {ok,label,backup,events,integrityError,checkedAt,drill,drillError} = result.operations;
     const when = iso => new Date(iso).toLocaleString('pt-BR');
     const heading = document.createElement('strong');
     heading.textContent = 'Saúde operacional · ' + label;
@@ -555,6 +555,9 @@ async function getControl(fill = false) {
     detail.textContent = (checkedAt ? 'Verificação em ' + when(checkedAt) : 'Iniciando supervisão') +
       (integrityError ? ' · Falha de integridade ou backup' : '') +
       (backup ? ' · Backup verificado em ' + when(backup.checkedAt) + ' · Cópias locais: ' + backup.count : ' · Aguardando backup');
+    if (drill) detail.textContent += ' · Última restauração de teste em ' + when(drill.checkedAt) +
+      ' · ' + drill.count + ' arquivos · ' + (drill.remote ? 'WebDAV verificado' : 'Somente local');
+    if (drillError) detail.textContent += ' · Falha no teste de restauração ou na cópia externa';
     const list = document.createElement('details');
     list.open = Boolean(ops.querySelector('details')?.open);
     const summary = document.createElement('summary');

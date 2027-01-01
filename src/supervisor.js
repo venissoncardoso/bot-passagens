@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { inspectAndBackup } from './recovery-backup.js';
+import { recoveryDrill } from './webdav-backup.js';
 
 const minute = 60000;
 const labels = {
@@ -7,7 +8,8 @@ const labels = {
   external:'Monitor externo', missing:'Monitor interrompido', silent:'Monitor sem resposta',
   delayed:'Agenda atrasada', stalled:'Ciclo sem progresso', limited:'Limite de reinícios atingido',
   integrity:'Falha na verificação de dados ou backup', verified:'Dados e backup verificados',
-  retry:'Tentativa de recuperação', failed:'Falha ao reiniciar', unavailable:'Supervisão indisponível'
+  retry:'Tentativa de recuperação', failed:'Falha ao reiniciar', unavailable:'Supervisão indisponível',
+  drillFailed:'Falha na cópia externa ou no teste de restauração', drillOk:'Teste de restauração recuperado'
 };
 const problems = new Set(['missing','silent','delayed','stalled']);
 
@@ -21,14 +23,15 @@ export function monitorCondition(info, now) {
   return 'healthy';
 }
 
-export function supervisor(base, controller, {notify, inspect = inspectAndBackup, clock = Date.now} = {}) {
+export function supervisor(base, controller, {notify, inspect = inspectAndBackup, clock = Date.now, env = {}, drill = recoveryDrill} = {}) {
   const file = new URL('data/operations.json',base);
   const tmp = new URL('data/operations.'+process.pid+'.tmp',base);
   let state, previous, checking = false, stopped = false, timer, lastCheck = 0, failed = false;
   const status = () => {
     const offline = failed || !lastCheck || clock() - lastCheck > 3 * minute;
     const code = offline ? 'unavailable' : state.monitor;
-    return { ok:!offline && !problems.has(code) && code !== 'limited' && !state.integrityError,
+    return { ok:!offline && !problems.has(code) && code !== 'limited' && !state.integrityError && !state.drillError,
+      drill:state?.drill ?? null, drillError:Boolean(state?.drillError),
       label:labels[code], checkedAt:lastCheck ? new Date(lastCheck).toISOString() : null,
       backup:state?.backup ?? null, integrityError:Boolean(state?.integrityError),
       events:(state?.events ?? []).map(e=>({at:e.at,label:labels[e.code]})) };
@@ -84,6 +87,21 @@ export function supervisor(base, controller, {notify, inspect = inspectAndBackup
             state.integrityError = true;
             state.nextInspection = now + 5 * minute;
           }
+        }
+      }
+      const day = at.slice(0,10);
+      if (!stopped && state.backup?.day === day && !state.integrityError &&
+          (state.drill?.day !== day || state.drill.remote !== (env.BACKUP_WEBDAV_ENABLED === 'true') || state.drillError) &&
+          !(state.nextDrill > now)) {
+        try {
+          state.drill = { ...await drill(base,day,env), checkedAt:at };
+          if (state.drillError) record('drillOk');
+          state.drillError = false;
+          delete state.nextDrill;
+        } catch {
+          if (!state.drillError) record('drillFailed');
+          state.drillError = true;
+          state.nextDrill = now + 15 * minute;
         }
       }
       if (notices.length) state.pending = 'Radar · ' + notices.join(' · ');

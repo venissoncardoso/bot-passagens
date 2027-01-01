@@ -19,6 +19,7 @@ import { evaluateDailyDigests } from './daily-digest.js';
 import { rotateDataLogs } from './log-rotation.js';
 
 const root = new URL('../', import.meta.url);
+if (process.platform !== 'win32') process.umask(0o077);
 const demo = process.argv.includes('--demo');
 const testAlert = process.argv.includes('--test-alert');
 const noLock = process.argv.includes('--no-lock');

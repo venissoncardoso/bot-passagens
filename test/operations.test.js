@@ -8,10 +8,90 @@ import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import { monitorCondition, supervisor } from '../src/supervisor.js';
 import { inspectAndBackup, restoreCopy, unpackBackup } from '../src/recovery-backup.js';
+import { recoveryDrill, openArchive } from '../src/webdav-backup.js';
+import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { localControl } from '../src/local-control.js';
 import { dashboardServer } from '../src/dashboard.js';
 
 const start = Date.parse('2027-01-01T15:00:00Z');
+
+const settings = () => ({BACKUP_WEBDAV_ENABLED:'true',BACKUP_WEBDAV_URL:'https://example.invalid/radar',
+  BACKUP_WEBDAV_USER:'mock',BACKUP_WEBDAV_PASSWORD:'mock-pass',BACKUP_KEY_HEX:randomBytes(32).toString('hex')});
+
+test('WebDAV recebe apenas pacote autenticado, confirma leitura e aceita repetição idempotente',async t=>{
+  const base=await fixture(t);
+  const {day}=await inspectAndBackup(base,new Date(start));
+  const env=settings();
+  let stored;
+  const request=async(url,options)=>{
+    assert.equal(url.href,'https://example.invalid/radar/radar-2027-01-01.radar');
+    assert.equal(options.redirect,'error');
+    if(options.method==='PUT'){
+      assert.equal(options.headers['If-None-Match'],'*');
+      if(stored) return new Response(null,{status:412});
+      stored=options.body;
+      return new Response(null,{status:201});
+    }
+    assert.equal(options.method,'GET');
+    return new Response(stored);
+  };
+  for(let i=0;i<2;i++) assert.deepEqual(await recoveryDrill(base,day,env,request),{day,remote:true,count:2});
+  const local=await readFile(new URL('data/backups/radar-'+day+'.json.gz',base));
+  assert.ok(!stored.includes(local));
+  assert.deepEqual(openArchive(stored,env.BACKUP_KEY_HEX),local);
+  const archive = new URL('backup.radar',base);
+  await writeFile(archive,stored);
+  const copy = new URL('recovered/',base);
+  execFileSync(process.execPath,['src/verify-backup.js',fileURLToPath(archive),fileURLToPath(copy)],
+    {env:{...process.env,BACKUP_KEY_HEX:env.BACKUP_KEY_HEX}});
+  assert.equal(await readFile(new URL('data/usage.json',copy),'utf8'),'{"requests":12}');
+  assert.throws(()=>openArchive(stored,settings().BACKUP_KEY_HEX));
+  stored[stored.length-1]^=1;
+  await assert.rejects(recoveryDrill(base,day,env,request));
+});
+
+test('WebDAV desativado ou mal configurado não transmite dados',async t=>{
+  const base=await fixture(t);
+  const {day}=await inspectAndBackup(base,new Date(start));
+  let calls=0;
+  const request=async()=>{calls++; throw Error('offline');};
+  assert.equal((await recoveryDrill(base,day,{},request)).remote,false);
+  for(const delta of [{BACKUP_WEBDAV_URL:'http://example.invalid'},{BACKUP_KEY_HEX:'curta'},{BACKUP_WEBDAV_PASSWORD:''}]){
+    await assert.rejects(recoveryDrill(base,day,{...settings(),...delta},request));
+  }
+  assert.equal(calls,0);
+});
+
+test('supervisão sinaliza falha de restauração, tenta em 15 minutos e repete no dia seguinte',async t=>{
+  const base=await fixture(t);
+  let now=start,calls=0;
+  const messages=[];
+  const ops=supervisor(base,{supervision:async()=>({wanted:false})},{env:settings(),clock:()=>now,
+    notify:async text=>messages.push(text),drill:async(_,day)=>{
+      if(++calls===1) throw Error('não divulgar detalhes');
+      return {day,remote:true,count:2};
+    }});
+  await ops.tick();
+  assert.equal(ops.status().ok,false);
+  assert.equal(ops.status().drillError,true);
+  now+=14*60000;
+  await ops.tick();
+  assert.equal(calls,1);
+  now+=60000;
+  await ops.tick();
+  assert.equal(ops.status().ok,true);
+  assert.equal(ops.status().drill.remote,true);
+  assert.equal(messages.length,2);
+  assert.doesNotMatch(messages.join(' '),/divulgar|mock-pass/);
+  now+=3600000;
+  await ops.tick();
+  assert.equal(calls,2);
+  now+=86400000;
+  await ops.tick();
+  assert.equal(calls,3);
+});
 const minute=60000;
 async function fixture(t) {
   const root=await mkdtemp(join(tmpdir(),'radar-ops-'));
