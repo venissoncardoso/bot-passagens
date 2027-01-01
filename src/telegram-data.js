@@ -2,6 +2,7 @@ import { reportedProvider } from './provider-settings.js';
 import { readFile } from 'node:fs/promises';
 import { belongsToChat, currentOffers, resolveRoutes } from './core.js';
 import { readHistoryRecords } from './history.js';
+import { readUserPrefs } from './user-prefs.js';
 
 export async function readJsonSafe(url, fallback) {
   try { return JSON.parse(await readFile(url, 'utf8')); }
@@ -114,6 +115,11 @@ export async function createBotDataProvider(base, controller = null) {
     async checkUserRoutesNow(chatId, opts = {}) {
       if (!controller?.searchUserRoutes) throw new Error('Verificação imediata indisponível no momento.');
       return controller.searchUserRoutes(chatId, opts);
+    },
+    async getUserPrefs(chatId) {
+      if (!base) return { favorites: [], read: {}, updatedAt: null };
+      try { return await readUserPrefs(base, chatId); }
+      catch { return { favorites: [], read: {}, updatedAt: null }; }
     }
   };
 }

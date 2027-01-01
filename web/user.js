@@ -93,6 +93,29 @@ $('user-explore-presets')?.addEventListener('click', async event => {
 let session = null;
 let toolsOwner, toolsPanel;
 let preferenceTimer;
+async function saveRemotePreferences(patch) {
+  const res = await fetch('/api/user/preferences', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Falha ao sincronizar preferências.');
+  return data.preferences ?? null;
+}
+function ensureToolsPanel(chatId, { isDemo = false } = {}) {
+  if (!toolsPanel || toolsOwner !== chatId) {
+    toolsOwner = chatId;
+    toolsPanel = offerTools(
+      toolsOwner,
+      () => window.localStorage,
+      () => { if (toolsOwner === session?.chatId && toolsOwner != null) renderOffers(); },
+      window.navigator?.locks,
+      isDemo ? null : saveRemotePreferences
+    );
+  }
+  return toolsPanel;
+}
 window.addEventListener('storage',event=>{
   if (!toolsPanel || (event.key !== null && event.key !== toolsPanel.key)) return;
   // Não substituir o botão da outra aba no meio de um clique.
@@ -872,10 +895,7 @@ function renderOffers() {
     return adviceCache.get(o);
   };
   renderMarket(records,adviceFor,routeFilter ? buildPriceStats(historyRecords,{timeZone:zone,byDate:true}) : dateStats);
-  if (!toolsPanel || toolsOwner !== session?.chatId) {
-    toolsOwner = session?.chatId;
-    toolsPanel = offerTools(toolsOwner,()=>window.localStorage,()=>{ if (toolsOwner === session?.chatId && toolsOwner != null) renderOffers(); },window.navigator?.locks);
-  }
+  ensureToolsPanel(session?.chatId, { isDemo: demoPreview });
   toolsPanel.render($('u-offer-tools'),records,{adviceFor,targetFor,money,dateTime:brDateTime,link:flightSearchUrl,
     history:selectedDateFilter ? historyRecords.filter(o=>o.departure.slice(0,10)===selectedDateFilter) : historyRecords});
   const allStats = buildPriceStats(offersData, { timeZone: zone });
@@ -1462,6 +1482,9 @@ async function loadUserState(fillForm = true) {
     session = { ...data.user, timezone: data.timezone, botUsername: knownBotUsername };
     maxRoutes = data.maxRoutes ?? 3;
     offersData = Array.isArray(data.records) ? data.records : [];
+    if (data.preferences) {
+      ensureToolsPanel(session.chatId, { isDemo: false }).hydrate(data.preferences);
+    }
     const prevRunning = searchStatus.running;
     searchStatus = data.searchStatus ?? { running: false, nextAvailableAt: null };
     if (searchStatus.running && !searchPollTimer) {

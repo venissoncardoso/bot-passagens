@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { offerTools } from '../web/offer-tools.js';
+import { offerTools, flightId } from '../web/offer-tools.js';
 
 const offer = {origin:'AJU',destination:'GRU',departure:'2027-03-05T07:15',price:888,
   checkedAt:'2027-01-01',current:true,url:'private-link'};
@@ -115,4 +115,50 @@ test('501 avisos persistem por 30 dias e o formato anterior permanece legível',
   delete saved.readAt;
   db.set(key,JSON.stringify(saved));
   assert.equal(unread(),0);
+});
+
+test('sincronização remota migra dados locais uma única vez e evita favorito zumbi após remoção em outro dispositivo',async()=>{
+  const db = new Map();
+  const storage = () => ({ getItem: k => db.get(k), setItem: (k, v) => db.set(k, v) });
+  const other = { ...offer, carrier: 'Outra' };
+
+  // Simula favorito pré-existente da v2.7.2 no localStorage (sem flag synced)
+  const localOnly = offerTools('a', storage);
+  localOnly.toggle(offer, 'favorites');
+
+  const serverFavs = new Set([flightId(other)]);
+  const patches = [];
+  const remote = async patch => {
+    patches.push(patch);
+    if (patch.merge?.favorites) for (const id of patch.merge.favorites) serverFavs.add(id);
+    if (patch.addFavorites) for (const id of patch.addFavorites) serverFavs.add(id);
+    if (patch.removeFavorites) for (const id of patch.removeFavorites) serverFavs.delete(id);
+    return { favorites: [...serverFavs], read: {} };
+  };
+
+  // Primeira carga migra local -> servidor e recebe união dos dois dispositivos
+  const synced = offerTools('a', storage, null, null, remote);
+  await synced.hydrate({ favorites: [...serverFavs], read: {} });
+  assert.equal(patches.length, 1);
+  assert.ok(patches[0].merge);
+  assert.equal(snapshot(synced, [offer, other]).favorites.length, 2);
+
+  // Outro dispositivo remove "offer" no servidor
+  serverFavs.delete(flightId(offer));
+
+  // Nova carga neste navegador já sincronizado adota o servidor sem ressuscitar "offer"
+  const reloaded = offerTools('a', storage, null, null, remote);
+  await reloaded.hydrate({ favorites: [...serverFavs], read: {} });
+  assert.equal(patches.length, 1);
+  assert.deepEqual(snapshot(reloaded, [offer, other]).favorites, [other]);
+
+  // Ações rápidas enfileiram patches granulares em ordem
+  await Promise.all([
+    reloaded.toggle(offer, 'favorites'),
+    reloaded.toggle(offer, 'favorites')
+  ]);
+  assert.equal(patches.length, 3);
+  assert.deepEqual(patches[1], { addFavorites: [flightId(offer)] });
+  assert.deepEqual(patches[2], { removeFavorites: [flightId(offer)] });
+  assert.deepEqual(snapshot(reloaded, [offer, other]).favorites, [other]);
 });

@@ -3,6 +3,7 @@ import { consumptionReport, readConsumption } from './consumption.js';
 import { quotaOverview } from './quotas.js';
 import { providerSettings } from './provider-settings.js';
 import { prepareHistoryRestore, readHistoryRecords } from './history.js';
+import { USER_PREFS_FILE, readAllUserPrefs, sanitizeUserPrefsStore } from './user-prefs.js';
 import { requestLimit } from './planner.js';
 import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
@@ -768,13 +769,15 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         usageByProvider[id] = usage;
       }
       const historyLines = await readHistoryRecords(base);
+      const userPrefs = await readAllUserPrefs(base);
       return {
         exportedAt: new Date().toISOString(),
         version: 2,
         config,
         usage: usageByProvider[providerSettings(config, { overview: true }).id],
         usageByProvider,
-        history: historyLines
+        history: historyLines,
+        ...(Object.keys(userPrefs).length ? { userPrefs } : {})
       };
     },
     async restoreBackup(payload) {
@@ -804,6 +807,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
           }
         }
         if (payload.history !== undefined && !Array.isArray(payload.history)) throw Error('Histórico inválido no backup.');
+        const validatedUserPrefs = payload.userPrefs !== undefined ? sanitizeUserPrefsStore(payload.userPrefs) : null;
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
         let restoredHistory = 0;
@@ -815,6 +819,12 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
           const history = prepareHistoryRestore(payload.history);
           restoredHistory = history.records.length;
           writes.push({ target: new URL('data/history.jsonl', base), contents: Buffer.from(history.contents) });
+        }
+        if (validatedUserPrefs !== null) {
+          writes.push({
+            target: new URL(USER_PREFS_FILE, base),
+            contents: Buffer.from(JSON.stringify(validatedUserPrefs, null, 2) + '\n')
+          });
         }
         for (const [id, usage] of Object.entries(usageByProvider)) {
           const target = new URL(providerSettings({ ...validatedConfig, flightProvider: id }, { overview: true }).usage, base);

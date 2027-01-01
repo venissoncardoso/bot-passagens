@@ -4,7 +4,7 @@ import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
 import { belongsToChat, isQuietHours } from './core.js';
 import { telegramCall, telegramSendDocument, syncBotCommands } from './telegram-api.js';
 import { readJsonSafe, createBotDataProvider } from './telegram-data.js';
-import { brMoney, brDate, welcomeMessage, buildMainKeyboard, formatUserTripsReply, formatUserOffersReply, formatHelpReply, formatAdminStatusReply, formatAdminAllTripsReply } from './telegram-messages.js';
+import { brMoney, brDate, welcomeMessage, buildMainKeyboard, formatUserTripsReply, formatUserOffersReply, formatUserFavoritesReply, formatHelpReply, formatAdminStatusReply, formatAdminAllTripsReply } from './telegram-messages.js';
 import { shouldSendWeeklyBackup } from './weekly-backup.js';
 import { evaluateWeeklySummaries } from './weekly-summary.js';
 
@@ -351,6 +351,16 @@ export async function handleTelegramUpdate(update, {
     const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
     const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin));
     const { text, keyboard } = formatUserOffersReply(owned, snapshot.records ?? [], url, snapshot.config?.timezone);
+    return sendReply(text, keyboard);
+  }
+
+  if (action === 'user:favorites' || cmd === 'favoritos') {
+    const snapshot = dataProvider ? await dataProvider.getSnapshot() : { routes: [], records: [] };
+    const owned = snapshot.routes.filter(r => belongsToChat(r, chatId, isAdmin));
+    const prefs = dataProvider?.getUserPrefs
+      ? await dataProvider.getUserPrefs(chatId)
+      : (snapshot.userPrefs?.[chatId] ?? { favorites: [] });
+    const { text, keyboard } = formatUserFavoritesReply(owned, snapshot.records ?? [], prefs?.favorites ?? [], url, snapshot.config?.timezone);
     return sendReply(text, keyboard);
   }
 

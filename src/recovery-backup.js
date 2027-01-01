@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { acquireLock } from './lock.js';
 import { validate, resolveRoutes } from './core.js';
+import { validateUserPrefsStore } from './user-prefs.js';
 
 const compress = promisify(gzip), decompress = promisify(gunzip);
 const files = [
@@ -11,7 +12,7 @@ const files = [
     'history.jsonl','calendar.jsonl','sent-alerts.jsonl','alerts.json','admin-alerts.json',
     'admin-alerts-flightpowers.json','admin-alerts-searchapi.json','usage.json','usage-flightpowers.json',
     'usage-searchapi.json','provider-routing.json','schedule.json','route-order.json','consumption.json',
-    'digest-state.json','weekly-summary-state.json','backup-state.json','user-search-limits.json','monitor-state.json'
+    'digest-state.json','weekly-summary-state.json','backup-state.json','user-search-limits.json','user-prefs.json','monitor-state.json'
   ].map(name => 'data/' + name)
 ];
 const pattern = /^radar-\d{4}-\d{2}-\d{2}\.json\.gz$/;
@@ -38,6 +39,7 @@ function check(name, text) {
   if (name.startsWith('data/usage') && (!Number.isSafeInteger(data.requests) || data.requests < 0)) {
     throw Error('Contador inválido.');
   }
+  if (name === 'data/user-prefs.json') validateUserPrefsStore(data);
 }
 
 export async function unpackBackup(path) {

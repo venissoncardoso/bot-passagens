@@ -4,16 +4,18 @@ export function flightId(o) {
     o.returnDate,o.returnLeg?.departure,o.returnLeg?.arrival,o.adults ?? 1,o.travelClass ?? 1]);
 }
 
-export function offerTools(account, storage, redraw, locks) {
+export function offerTools(account, storage, redraw, locks, remote) {
   const key = 'radar.offers.v1.' + account;
   const favorites = new Set(), read = new Map(), selected = new Set();
   const retention = 30 * 86400000;
-  let view = '', message = '', pending = 0, memoryOnly = false;
+  let view = '', message = '', pending = 0, remotePending = 0, memoryOnly = false, synced = false;
+  let remoteChain = Promise.resolve();
   function load() {
     const saved = JSON.parse(storage().getItem(key) || '{}') ?? {};
     const now = Date.now();
     favorites.clear();
     read.clear();
+    synced = saved.synced === true;
     if (Array.isArray(saved.favorites)) {
       for (const id of saved.favorites) if (typeof id === 'string') favorites.add(id);
     }
@@ -24,6 +26,12 @@ export function offerTools(account, storage, redraw, locks) {
         if (Number.isFinite(at) && at > now - retention) read.set(id,at);
       }
     }
+  }
+  function saveSnapshot(markSynced = synced) {
+    storage().setItem(key,JSON.stringify({
+      favorites:[...favorites],read:[...read.keys()],readAt:[...read.values()],
+      ...(markSynced ? { synced: true } : {})
+    }));
   }
   function fallback() {
     memoryOnly = true;
@@ -36,6 +44,78 @@ export function offerTools(account, storage, redraw, locks) {
     try { load(); } catch { fallback(); }
     redraw?.();
   }
+  function applyServer(prefs, { shouldRedraw = true } = {}) {
+    if (!prefs || typeof prefs !== 'object') return;
+    const now = Date.now();
+    const apply = () => {
+      favorites.clear();
+      read.clear();
+      if (Array.isArray(prefs.favorites)) {
+        for (const id of prefs.favorites) if (typeof id === 'string') favorites.add(id);
+      }
+      if (prefs.read && typeof prefs.read === 'object' && !Array.isArray(prefs.read)) {
+        for (const [id,at] of Object.entries(prefs.read)) {
+          const ts = Number(at);
+          if (typeof id === 'string' && Number.isFinite(ts) && ts > now - retention) read.set(id,ts);
+        }
+      }
+      synced = true;
+    };
+    apply();
+    if (!memoryOnly) {
+      const write = () => {
+        try { apply(); saveSnapshot(true); }
+        catch { fallback(); }
+      };
+      if (!locks) write();
+      else {
+        pending++;
+        locks.request(key,write).catch(write).finally(()=>{ pending--; });
+      }
+    }
+    if (shouldRedraw) redraw?.();
+  }
+  function pushRemote(patch) {
+    if (!remote) return Promise.resolve(null);
+    remotePending++;
+    const task = remoteChain.then(() => remote(patch)).then(prefs => {
+      if (remotePending === 1 && prefs) {
+        if (message.startsWith('Salvo neste navegador.')) message = '';
+        applyServer(prefs, { shouldRedraw: true });
+      }
+      return prefs;
+    }).catch(() => {
+      message = 'Salvo neste navegador. A sincronização com outros dispositivos falhou.';
+      redraw?.();
+      return null;
+    }).finally(() => {
+      remotePending--;
+    });
+    remoteChain = task.then(() => {}, () => {});
+    return task;
+  }
+  function hydrate(serverPrefs) {
+    if (!serverPrefs || typeof serverPrefs !== 'object' || remotePending > 0) return Promise.resolve(null);
+    const hasLocal = favorites.size > 0 || read.size > 0;
+    if (remote && !synced && hasLocal) {
+      const localMerge = { favorites: [...favorites], read: Object.fromEntries(read) };
+      const now = Date.now();
+      if (Array.isArray(serverPrefs.favorites)) {
+        for (const id of serverPrefs.favorites) if (typeof id === 'string') favorites.add(id);
+      }
+      if (serverPrefs.read && typeof serverPrefs.read === 'object' && !Array.isArray(serverPrefs.read)) {
+        for (const [id,at] of Object.entries(serverPrefs.read)) {
+          const ts = Number(at);
+          if (typeof id === 'string' && Number.isFinite(ts) && ts > now - retention && ts > (read.get(id) ?? 0)) {
+            read.set(id,ts);
+          }
+        }
+      }
+      return pushRemote({ merge: localMerge });
+    }
+    applyServer(serverPrefs, { shouldRedraw: false });
+    return Promise.resolve(serverPrefs);
+  }
   function persist(change) {
     // Reaplica só a ação desta aba sobre a versão mais recente, sob o bloqueio da conta.
     change();
@@ -44,9 +124,7 @@ export function offerTools(account, storage, redraw, locks) {
       try {
         load();
         change();
-        storage().setItem(key,JSON.stringify({
-          favorites:[...favorites],read:[...read.keys()],readAt:[...read.values()]
-        }));
+        saveSnapshot(synced);
       } catch { change(); fallback(); }
     }
     if (!locks) return commit();
@@ -64,7 +142,12 @@ export function offerTools(account, storage, redraw, locks) {
     message = '';
     if (set === favorites) {
       const add = !favorites.has(id);
-      return persist(()=>add ? favorites.add(id) : favorites.delete(id));
+      const localDone = persist(()=>add ? favorites.add(id) : favorites.delete(id));
+      if (remote) {
+        const remoteDone = pushRemote(add ? { addFavorites: [id] } : { removeFavorites: [id] });
+        return Promise.all([localDone, remoteDone]);
+      }
+      return localDone;
     }
     if (set.has(id)) set.delete(id);
     else if (set === selected && set.size === 3) message = 'Remova um voo antes de comparar outro.';
@@ -104,7 +187,13 @@ export function offerTools(account, storage, redraw, locks) {
   }
   function markRead(alerts) {
     const at = Date.now();
-    return persist(()=>{ for (const a of alerts) read.set(a.id,at); });
+    const localDone = persist(()=>{ for (const a of alerts) read.set(a.id,at); });
+    if (remote && alerts.length) {
+      const payload = {};
+      for (const a of alerts) payload[a.id] = at;
+      return Promise.all([localDone, pushRemote({ markRead: payload })]);
+    }
+    return localDone;
   }
   const node = (tag,text,cls) => {
     const n = document.createElement(tag);
@@ -152,9 +241,10 @@ export function offerTools(account, storage, redraw, locks) {
     if (message) root.append(node('p',message,'hint'));
     if (!view) return;
     const items = view === 'favorites' ? [...data.favorites,...data.expired] : data[view];
-    const guide = view === 'favorites' ? 'Neste navegador, as cotações atuais aparecem primeiro.' :
-      view === 'compare' ? 'Selecione até três voos na tabela. Confira as datas e o total de passageiros.' :
-      'Metas atingidas e oportunidades recentes. Os avisos são locais e independentes do Telegram.';
+    const guide = view === 'favorites'
+      ? (remote ? 'Favoritos sincronizados com sua conta e disponíveis em /favoritos no Telegram. Cotações atuais aparecem primeiro.' : 'Neste navegador, as cotações atuais aparecem primeiro.')
+      : view === 'compare' ? 'Selecione até três voos na tabela. Confira as datas e o total de passageiros.' :
+      'Metas atingidas e oportunidades recentes. Os avisos são sincronizados na sua conta e independentes do Telegram.';
     root.append(node('p',guide,'hint'));
     if (view === 'favorites' && favorites.size > items.length) {
       root.append(node('p','Há favoritos fora do filtro ou sem cotação atual.','hint'));
@@ -175,7 +265,7 @@ export function offerTools(account, storage, redraw, locks) {
       if (view==='alerts') card.append(node('small',(item.unread?'Novo · ':'')+item.reason));
       if (o.current === false) {
         card.className = 'expired-favorite';
-        card.append(node('strong','Cotação vencida'),node('b',o.origin+' → '+o.destination),
+        card.append(node('strong','Cotação vencida'),node('b',o.origin+(o.returnDate?' ⇄ ':' → ')+o.destination),
           node('span',dateTime(o.departure)+' · '+o.carrier),
           node('span','Último preço observado em '+new Date(o.checkedAt).toLocaleString('pt-BR')+' · '+money(o.price)),
           node('small','Disponibilidade não confirmada. Aguarde nova consulta.'),
@@ -197,5 +287,5 @@ export function offerTools(account, storage, redraw, locks) {
     }
     root.append(grid);
   }
-  return {key,sync,toggle,collect,markRead,controls,render,open(mode){view=mode;message='';}};
+  return {key,sync,hydrate,toggle,collect,markRead,controls,render,open(mode){view=mode;message='';}};
 }

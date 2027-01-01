@@ -1,4 +1,6 @@
-import { currentOffers } from './core.js';
+import { currentOffers, confirmedTrip, offerMatchesRoute, matchesFilters } from './core.js';
+import { publicOffer } from './dashboard-history.js';
+import { flightId } from './user-prefs.js';
 
 export const brMoney = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
 export const brDate = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
@@ -52,6 +54,7 @@ export function buildMainKeyboard({ url, isAdmin, adminUrl }) {
     { text: '⏸️ Pausar / Reativar', callback_data: 'user:toggle' }
   ]);
   keyboard.push([
+    { text: '⭐ Favoritos', callback_data: 'user:favorites' },
     { text: '❓ Como funciona', callback_data: 'user:help' }
   ]);
   return keyboard;
@@ -134,6 +137,80 @@ export function formatUserOffersReply(ownedRoutes, allRecords, url, timezone = '
   };
 }
 
+export function formatUserFavoritesReply(ownedRoutes, allRecords, favoriteIds, url, timezone = 'America/Fortaleza') {
+  const keyboard = [];
+  if (url.startsWith('https://')) keyboard.push([{ text: '🌐 Abrir favoritos no painel', url }]);
+  keyboard.push([
+    { text: '🏷️ Melhores ofertas', callback_data: 'user:offers' },
+    { text: '📋 Minhas viagens', callback_data: 'user:trips' }
+  ]);
+  if (!ownedRoutes.length) {
+    return {
+      text: '⭐ Configure primeiro uma viagem para favoritar e acompanhar ofertas por aqui.',
+      keyboard
+    };
+  }
+  const favSet = new Set(Array.isArray(favoriteIds) ? favoriteIds.filter(id => typeof id === 'string') : []);
+  if (!favSet.size) {
+    return {
+      text: '⭐ Você ainda não salvou voos favoritos.\n\nNo painel, toque em ☆ Favoritar em qualquer oferta — seus favoritos ficam sincronizados entre celular, PC e o comando /favoritos.',
+      keyboard
+    };
+  }
+  const routeMap = new Map(ownedRoutes.map(r => [r.id, r]));
+  const eligible = allRecords.filter(record => {
+    const route = record?.routeId ? routeMap.get(record.routeId) : null;
+    return Boolean(route && confirmedTrip(record) && offerMatchesRoute(record, route) && matchesFilters(record, route));
+  });
+  const currentSet = new Set(currentOffers(eligible, ownedRoutes, timezone));
+  const currentById = new Map();
+  const expiredById = new Map();
+  for (const record of eligible) {
+    const item = publicOffer(record);
+    if (!item) continue;
+    const id = flightId(item);
+    if (!favSet.has(id)) continue;
+    if (currentSet.has(record)) {
+      if (!currentById.has(id) || currentById.get(id).checkedAt < item.checkedAt) currentById.set(id, item);
+    } else if (!expiredById.has(id) || expiredById.get(id).checkedAt < item.checkedAt) {
+      expiredById.set(id, item);
+    }
+  }
+  for (const id of currentById.keys()) expiredById.delete(id);
+
+  const active = [...currentById.values()].sort((a, b) => a.price - b.price || a.departure.localeCompare(b.departure)).slice(0, 5);
+  const expired = [...expiredById.values()].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt)).slice(0, 5);
+
+  if (!active.length && !expired.length) {
+    return {
+      text: `⭐ Você tem ${favSet.size} favorito(s) salvo(s), mas nenhum corresponde às suas viagens e filtros atuais.\n\nAbra o painel para revisar ou remover favoritos antigos.`,
+      keyboard
+    };
+  }
+
+  const formatLine = (o, i, isExpired = false) => {
+    const route = routeMap.get(o.routeId);
+    const inTarget = !isExpired && Number.isFinite(route?.maxPrice) && o.price <= route.maxPrice;
+    const badge = inTarget ? '🔥 ' : isExpired ? '⏳ ' : '⭐ ';
+    const arrow = o.returnDate ? '⇄' : '→';
+    const dep = `${brDate(o.departure)} ${String(o.departure).slice(11, 16)}`;
+    const ret = o.returnDate ? ` (volta ${brDate(o.returnDate)})` : '';
+    const stops = o.stops === 0 ? 'direto' : Number.isInteger(o.stops) ? `${o.stops} esc.` : '—';
+    const tail = isExpired ? `\n   🕒 Cotação vencida (${brDateTime(o.checkedAt)}) · disponibilidade não confirmada` : '';
+    return `${i + 1}. ${badge}${brMoney(o.price)} — ${o.origin} ${arrow} ${o.destination}\n   📅 ${dep}${ret} · ${o.carrier || 'Cia'} (${stops})${tail}`;
+  };
+
+  const sections = [];
+  if (active.length) {
+    sections.push(`⭐ Favoritos com cotação atual (${active.length}):\n\n${active.map((o, i) => formatLine(o, i, false)).join('\n\n')}`);
+  }
+  if (expired.length) {
+    sections.push(`⏳ Favoritos com cotação vencida (${expired.length}):\n\n${expired.map((o, i) => formatLine(o, i, true)).join('\n\n')}`);
+  }
+  sections.push('Toque abaixo para abrir o painel sincronizado com links diretos e comparador.');
+  return { text: sections.join('\n\n'), keyboard };
+}
+
 export function formatHelpReply(url, { isAdmin = false, adminUrl = '' } = {}) {
   const lines = [
     '❓ Como usar o Radar de Passagens',
@@ -148,6 +225,7 @@ export function formatHelpReply(url, { isAdmin = false, adminUrl = '' } = {}) {
     '• /viagens — Lista suas viagens cadastradas',
     '• /verificar — Consulta preços das suas viagens agora (até 1× a cada 12h)',
     '• /ofertas — Mostra os 5 menores preços encontrados',
+    '• /favoritos — Mostra seus voos favoritos sincronizados',
     '• /pausar — Pausa ou reativa suas viagens',
     '• /ajuda — Mostra este guia'
   ];

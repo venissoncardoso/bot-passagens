@@ -15,6 +15,7 @@ import { resolveRoutes, resolveOrigins, belongsToChat } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
+import { readUserPrefs, patchUserPrefs } from './user-prefs.js';
 
 const root = new URL('../', import.meta.url);
 const SESSION_MAX_AGE = 30 * 86400;
@@ -447,11 +448,13 @@ export function dashboardServer({
             airlines: r.airlines
           }));
         const { records: userRecords } = await history(new URL('data/history.jsonl', base), userRoutes, c.timezone, { onlyOwned: true });
+        const preferences = await readUserPrefs(base, session.chatId).catch(() => ({ favorites: [], read: {}, updatedAt: null }));
         const searchStatus = controller.getUserSearchStatus ? await controller.getUserSearchStatus(session.chatId, { isAdmin: includeDefault }) : { running: false, nextAvailableAt: null, lastResult: null };
         respond(200, {
           user: { chatId: session.chatId, name: session.name },
           routes: userRoutes,
           records: userRecords,
+          preferences,
           economyEnabled: Boolean(c.economyEnabled),
           timezone: c.timezone,
           intervalMinutes: c.intervalMinutes ?? 720,
@@ -503,6 +506,22 @@ export function dashboardServer({
           respond(200, { ...result, searchStarted, ...(nextAvailableAt ? { nextAvailableAt } : {}), ...(searchMessage ? { searchMessage } : {}) });
         } catch (error) {
           respond(409, { error: error.message });
+        }
+        return;
+      }
+
+      if (path === '/api/user/preferences' && req.method === 'POST') {
+        if (demonstration || readOnly) { respond(403, { error: 'Indisponível neste modo.' }); return; }
+        if (!validSameOrigin(req) || !req.headers['content-type']?.startsWith('application/json')) { respond(403, { error: 'Origem ou formato inválido.' }); return; }
+        const session = resolveUserSession();
+        if (!session) { respond(401, { error: 'Sessão do Telegram expirada. Envie /start ao bot para receber um novo link.' }); return; }
+        const rawBody = await readBody(req, 65536);
+        let input; try { input = JSON.parse(rawBody); } catch { respond(400, { error: 'Preferências inválidas.' }); return; }
+        try {
+          const preferences = await patchUserPrefs(base, session.chatId, input);
+          respond(200, { preferences });
+        } catch (error) {
+          respond(400, { error: error.message });
         }
         return;
       }

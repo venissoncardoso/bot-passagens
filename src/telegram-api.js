@@ -3,6 +3,7 @@ const USER_COMMANDS = [
   { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
   { command: 'verificar', description: 'Verificar preços das minhas viagens agora' },
   { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
+  { command: 'favoritos', description: 'Ver seus voos favoritos sincronizados' },
   { command: 'pausar', description: 'Pausar ou reativar minhas viagens' },
   { command: 'ajuda', description: 'Como usar o Radar de Passagens' }
 ];
@@ -17,6 +18,7 @@ const ADMIN_COMMANDS = [
   { command: 'viagens', description: 'Ver minhas viagens monitoradas' },
   { command: 'verificar', description: 'Verificar preços das minhas viagens agora' },
   { command: 'ofertas', description: 'Ver melhores ofertas encontradas' },
+  { command: 'favoritos', description: 'Ver seus voos favoritos sincronizados' },
   { command: 'ajuda', description: 'Comandos disponíveis' }
 ];
 
