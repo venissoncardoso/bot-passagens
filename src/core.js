@@ -1,4 +1,4 @@
-import { providerSettings } from './provider-settings.js';
+import { providerSettings, supportsFlightPowers } from './provider-settings.js';
 import { foldText, sanitizeReturnLeg, TRAVEL_CLASS_LABELS } from './flight-data.js';
 export { TRAVEL_CLASS_LABELS, normalize, normalizeReturnLeg, sanitizeReturnLeg, sanitizeLayovers, sanitizeBaggageNote, extractBaggageNote } from './flight-data.js';
 export { encodeGoogleFlightsTfs, sanitizeFlightUrl, flightLink } from './flight-links.js';
@@ -223,11 +223,10 @@ export function isQuietHours(config, now = new Date()) {
 
 export function validate(c) {
   providerSettings(c);
+  if (c.flightProvider === 'auto' && !c.economyEnabled) throw Error('Ative o modo econômico para usar a seleção automática.');
   if (c.flightProvider === 'flightpowers') {
     for (const route of resolveRoutes(c)) {
-      if (route.enabled && ((route.adults ?? 1) !== 1 || (route.travelClass ?? 1) !== 1 ||
-          route.flexDays > 0 || ((route.tripType !== 'round_trip' || route.roundTripDays) &&
-          route.startDate !== route.endDate))) throw Error('FlightPowers exige uma data de ida fixa, um adulto e classe econômica.');
+      if (route.enabled && !supportsFlightPowers(route)) throw Error('FlightPowers exige uma data de ida fixa, um adulto e classe econômica.');
     }
   }
   if (c.economyEnabled !== undefined && typeof c.economyEnabled !== 'boolean') throw Error('Modo econômico inválido.');

@@ -1,4 +1,4 @@
-import { providerSettings } from './provider-settings.js';
+import { providerSettings, reportedProvider } from './provider-settings.js';
 import { publicEconomy } from './economy.js';
 import { monitorPerformance } from './alerts.js';
 import { estimatedCoverage } from './planner.js';
@@ -566,17 +566,20 @@ export function dashboardServer({
         if (demonstration) data = demo();
         else {
           const c = await json(new URL('config.json', base), {});
-          const backend = providerSettings(c);
-          const u = await json(new URL(backend.usage, base), { requests: 0 });
           const lock = await json(new URL('data/monitor.lock', base), null).catch(() => ({}));
           let processPresent = false;
           if (Number.isInteger(lock?.pid) && lock.pid > 0) { try { process.kill(lock.pid, 0); processPresent = true; } catch {} }
           const savedRuntime = await json(new URL('data/runtime.json', base), null);
-          const runtime = (savedRuntime?.provider ?? 'serpapi') === backend.id ? savedRuntime : null;
+          const runtime = (savedRuntime?.provider ?? 'serpapi') === providerSettings(c).id ? savedRuntime : null;
+          const backend = reportedProvider(c, runtime);
+          const u = await json(new URL(backend.usage, base), { requests: 0 });
+          const samples = c.flightProvider === 'auto'
+            ? runtime?.recentCycles?.filter(cycle => cycle.provider === backend.id).map(cycle => cycle.requests)
+            : runtime?.cycleCosts;
           const health = monitorStatus(runtime, processPresent);
           const origins = resolveOrigins(c);
           const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, flexDays: r.flexDays ?? 0, travelClass: r.travelClass ?? 1, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, weeklySummaryEnabled: r.weeklySummaryEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, returnTimeStart: r.returnTimeStart, returnTimeEnd: r.returnTimeEnd, airlines: r.airlines })) : [];
-          data = { mode: 'live', provider: backend.label, economy: publicEconomy(u, c.economyEnabled), config: { timezone: c.timezone, origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: backend.budget, coverage: estimatedCoverage(runtime?.cycleCosts, (backend.budget) - u.requests, c.intervalMinutes) }, monitor: health.label, health, performance: monitorPerformance(runtime?.recentCycles), sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base), routes, c.timezone) };
+          data = { mode: 'live', provider: backend.label, economy: publicEconomy(u, c.economyEnabled), config: { timezone: c.timezone, origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: backend.budget, coverage: estimatedCoverage(samples, (backend.budget) - u.requests, c.intervalMinutes) }, monitor: health.label, health, performance: monitorPerformance(runtime?.recentCycles), sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base), routes, c.timezone) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }

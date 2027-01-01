@@ -7,7 +7,7 @@ try {
   const config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
   const routes = resolveRoutes(config);
   const backend = providerSettings(config);
-  console.log(`Provedor ativo: ${backend.label}`);
+  console.log(config.flightProvider === 'auto' ? 'Automático · prioridade SerpAPI → FlightPowers → SearchApi' : `Provedor ativo: ${backend.label}`);
   if (routes.length) validate(config);
   else console.error('Nenhuma viagem configurada. Cadastre uma viagem no painel antes de iniciar o monitor.');
   let activeWithDays = 0;
@@ -36,7 +36,11 @@ try {
     console.log(q.label, status, q.configured ? '· chave configurada' : '· chave ausente');
     if (q.pilot) console.log('FlightPowers disponível pela cota:', q.pilot.available,
       '· saldo remoto estimado:', q.pilot.provider ?? 'indisponível');
-    if (q.active && (q.remaining === null || !q.remaining)) process.exitCode = 1;
+    if (q.active && (q.remaining === null || (!q.remaining && config.flightProvider !== 'auto'))) process.exitCode = 1;
+  }
+  if (config.flightProvider === 'auto' && !quotas.some(q => q.configured && (q.pilot?.available ?? q.remaining) > 0)) {
+    console.error('Nenhuma cota local disponível. Confira a renovação da SerpAPI.');
+    process.exitCode = 1;
   }
   console.log('Diagnóstico local: nenhuma chamada externa ou mensagem enviada.');
   if (missing || !activeWithDays) process.exitCode = 1;

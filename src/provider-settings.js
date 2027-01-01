@@ -3,8 +3,21 @@ export const flightPowersSettings = Object.freeze({
   budget: 45, reserve: 5, usage: 'data/usage-flightpowers.json'
 });
 
+export function supportsFlightPowers(route) {
+  return (route.adults ?? 1) === 1 && (route.travelClass ?? 1) === 1 && !route.flexDays &&
+    ((route.tripType === 'round_trip' && !route.roundTripDays) || route.startDate === route.endDate);
+}
+
+export function reportedProvider(config, runtime) {
+  const selected = runtime?.selectedProvider;
+  if (config.flightProvider !== 'auto' || !['flightpowers', 'searchapi'].includes(selected)) {
+    return providerSettings(config);
+  }
+  return providerSettings({ ...config, flightProvider: selected }, { overview: true });
+}
+
 export function providerSettings(config = {}, { overview = false } = {}) {
-  const id = config.flightProvider ?? 'serpapi';
+  const id = config.flightProvider === 'auto' ? 'serpapi' : config.flightProvider ?? 'serpapi';
   if (config.searchApiBudget !== undefined && (!Number.isSafeInteger(config.searchApiBudget) || config.searchApiBudget < 0)) {
     throw Error('Limite da SearchApi inválido.');
   }

@@ -301,8 +301,13 @@ export function localControl(base, customLaunch, customTelegram) {
       const returns = roundTripPairs ? 3 * (direct ? roundTripPairs : confirmations) : 0;
       // Estimativa antes de repetições por resposta vazia, como no painel.
       const maxCalls = config.flightProvider === 'flightpowers' ? Math.min(calendarCalls, details) : !calendarCalls ? 0 : (direct ? 0 : calendarCalls) + confirmations + returns;
+      let selectedProvider;
+      if (config.flightProvider === 'auto') {
+        try { selectedProvider = JSON.parse(await readFile(new URL('data/runtime.json', base), 'utf8')).selectedProvider; }
+        catch { /* Ainda não há ciclo registrado. */ }
+      }
       return {
-        config, routes, job,
+        config, routes, job, selectedProvider,
         quotas: await quotaOverview(config, await readEnvValues(base), candidate =>
           candidate.flightProvider === providerSettings(config).id ? usage : readUsage(candidate, true)),
         monitor: await monitorSnapshot(),
@@ -476,6 +481,7 @@ export function localControl(base, customLaunch, customTelegram) {
         const config = await read();
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
+        if (config.flightProvider === 'auto') throw Error('O modo automático usa contadores separados. Confira as cotas antes de selecionar um provedor manualmente.');
         if (config.flightProvider === 'flightpowers') throw Error('Confira a renovação na RapidAPI antes de redefinir a cota da FlightPowers.');
         const next = { requests: 0, resetAt: new Date().toISOString() };
         const tempPath = new URL('data/usage.tmp', base);
@@ -533,7 +539,7 @@ export function localControl(base, customLaunch, customTelegram) {
         assertAvailable(config, usage);
         const budget = providerSettings(config).budget;
         const todayUtc = new Date().toISOString().slice(0, 10);
-        const needsSync = config.flightProvider === 'serpapi' && config.economyEnabled && (!usage.account || !usage.account.renewal ||
+        const needsSync = config.flightProvider === 'auto' || config.flightProvider === 'serpapi' && config.economyEnabled && (!usage.account || !usage.account.renewal ||
           usage.account.renewal <= todayUtc || usage.syncFailed || usage.requests > usage.account.used);
         if ((usage.requests ?? 0) >= requestLimit(budget, true) && !needsSync) {
           throw Error('Cota compartilhada próxima do limite; sua viagem será consultada no próximo ciclo automático.');

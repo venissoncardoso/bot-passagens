@@ -549,7 +549,8 @@ async function getControl(fill = false) {
       row.className = 'hint quiet-note';
       const status = q.remaining === null ? 'contador indisponível' : !q.budget ? 'limite desativado'
         : q.remaining ? q.remaining + ' de ' + q.budget + ' consultas locais restantes' : 'limite local esgotado';
-      row.textContent = q.label + (q.active ? ' (selecionado)' : '') + ' · ' + status +
+      const selected = lastConfig.flightProvider === 'auto' ? result.selectedProvider === q.id : q.active;
+      row.textContent = q.label + (selected ? ' (selecionado)' : '') + ' · ' + status +
         (q.configured ? '' : ' · chave ausente');
       if (q.pilot) {
         const remote = q.pilot.provider ?? 'sem leitura recente';
@@ -558,6 +559,9 @@ async function getControl(fill = false) {
       }
       return row;
     }));
+    if (lastConfig.flightProvider === 'auto' && result.selectedProvider === 'waiting') {
+      quotas.prepend('Automático em espera. Confira os limites e a agenda.');
+    }
   }
   if (result.adminMode) {
     const tag = document.getElementById('header-tag');

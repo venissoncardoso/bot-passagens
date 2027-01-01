@@ -39,9 +39,13 @@ A agenda fica em `data/schedule.json`. O monitor verifica as viagens no interval
 
 **Reutilização.** O monitor reúne pesquisas equivalentes no mesmo ciclo e aplica filtros e destinatários individualmente. O cache local mantém até 16 respostas válidas de até 1 MB cada por até uma hora na memória do processo. Não compartilha memória com buscas manuais em processos separados e é descartado ao reiniciar. A [SerpAPI também pode reaproveitar respostas idênticas](https://serpapi.com/google-flights-api). O painel conta chamadas evitadas localmente, não créditos garantidos. A sincronização não aumenta a franquia contratada.
 
+## Seleção automática opcional
+
+No painel administrativo, pare o monitor, ative o modo econômico e escolha **Automático**. Confira o limite da SearchApi antes de salvar. O monitor prioriza SerpAPI, FlightPowers e SearchApi, nessa ordem. Consulte as [regras de troca, cotas e recuperação](docs/fase-9.md).
+
 ## FlightPowers no monitor
 
-Selecione FlightPowers nas configurações avançadas com o monitor parado. Ative apenas viagens com data fixa, um adulto e classe econômica. Para ida e volta, informe as duas datas sem flexibilidade. Cada par de aeroportos usa uma consulta, incluindo a volta. O monitor aplica os filtros aos dois trechos e ignora respostas sem horários, paradas ou tarifas válidas. O piloto e o monitor compartilham o contador local. A troca de provedor é manual.
+Selecione FlightPowers nas configurações avançadas com o monitor parado. Ative apenas viagens com data fixa, um adulto e classe econômica. Para ida e volta, informe as duas datas sem flexibilidade. Cada par de aeroportos usa uma consulta, incluindo a volta. O monitor aplica os filtros aos dois trechos e ignora respostas sem horários, paradas ou tarifas válidas. O piloto e o monitor compartilham o contador local. No modo automático, o monitor usa a FlightPowers apenas quando todas as viagens do ciclo são compatíveis.
 
 Veja o [relatório da Fase 8](docs/fase-8.md) para o comparativo e limites de uso.
 

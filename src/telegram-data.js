@@ -1,4 +1,4 @@
-import { providerSettings } from './provider-settings.js';
+import { reportedProvider } from './provider-settings.js';
 import { readFile } from 'node:fs/promises';
 import { belongsToChat, currentOffers, resolveRoutes } from './core.js';
 import { readHistoryRecords } from './history.js';
@@ -12,8 +12,9 @@ export async function createBotDataProvider(base, controller = null) {
     async getSnapshot() {
       if (!base) return { config: {}, routes: [], usage: { requests: 0, budget: 240 }, runtime: null, monitorActive: false, records: [] };
       const config = await readJsonSafe(new URL('config.json', base), {});
-      const usage = await readJsonSafe(new URL(providerSettings(config).usage, base), { requests: 0 });
       const runtime = await readJsonSafe(new URL('data/runtime.json', base), null);
+      const backend = reportedProvider(config, runtime);
+      const usage = await readJsonSafe(new URL(backend.usage, base), { requests: 0 });
       const lock = await readJsonSafe(new URL('data/monitor.lock', base), null);
       let monitorActive = false;
       if (Number.isInteger(lock?.pid) && lock.pid > 0) {
@@ -24,7 +25,7 @@ export async function createBotDataProvider(base, controller = null) {
       return {
         config,
         routes,
-        usage: { requests: usage.requests ?? 0, budget: providerSettings(config).budget },
+        usage: { requests: usage.requests ?? 0, budget: backend.budget },
         runtime,
         monitorActive,
         records

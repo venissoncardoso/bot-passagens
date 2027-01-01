@@ -1,4 +1,5 @@
 import { flightPowersBalance } from './flightpowers-quota.js';
+import { chooseProvider, failureDelay, itineraryKey } from './provider-routing.js';
 import { providerSettings } from './provider-settings.js';
 import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey } from './economy.js';
 import { confirmReturns } from './return-search.js';
@@ -28,7 +29,9 @@ if (demo) {
 } else {
   let config = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
   validate(config);
-  const backend = providerSettings(config);
+  const initialProvider = config.flightProvider ?? 'serpapi';
+  const automatic = initialProvider === 'auto' && !testAlert;
+  let backend = providerSettings(config);
   await mkdir(new URL('data/', root), { recursive: true });
   const lockPath = new URL('data/monitor.lock', root);
   let release, releaseCycle;
@@ -69,6 +72,7 @@ if (demo) {
       try {
         previousRuntime = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8'));
         if ((previousRuntime?.provider ?? 'serpapi') !== backend.id) previousRuntime = {};
+        if (automatic) runtime.selectedProvider = previousRuntime.selectedProvider;
         runtime.lastCycle = previousRuntime.lastCycle ?? null;
         if (Array.isArray(previousRuntime.recentCycles)) runtime.recentCycles = previousRuntime.recentCycles.slice(-7);
         if (Array.isArray(previousRuntime.cycleCosts)) runtime.cycleCosts = previousRuntime.cycleCosts.slice(-7);
@@ -77,7 +81,7 @@ if (demo) {
     }
     const available = channels(process.env);
     if (!available.telegram) throw new Error('Configure TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID no .env antes de iniciar.');
-    const usagePath = new URL(backend.usage, root);
+    let usagePath = new URL(backend.usage, root);
     const readJsonFile = async (path, fallback) => {
       try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; return fallback; }
     };
@@ -90,8 +94,13 @@ if (demo) {
     const saved = (count = 1) => { usage.saved = (usage.saved ?? 0) + count; };
     let reserved = 0;
     const remaining = () => limit() - usage.requests;
-    const bundled = backend.id === 'flightpowers';
-    const search = provider(process.env, () => reserveUsage(usage, limit(), value => {
+    let bundled = backend.id === 'flightpowers';
+    const adapters = new Map();
+    const adapter = () => {
+      if (!adapters.has(backend.id)) adapters.set(backend.id, makeAdapter());
+      return adapters.get(backend.id);
+    };
+    const makeAdapter = () => provider(process.env, () => reserveUsage(usage, limit(), value => {
       if (config.economyEnabled && usage.daily) usage.daily.spent++;
       return saveUsage(value);
     }), {
@@ -103,11 +112,14 @@ if (demo) {
       cacheEnabled: () => config.economyEnabled && !testAlert,
       onHit: saved
     });
+    let search = adapter();
+    const routingPath = new URL('data/provider-routing.json', root);
+    const saveRouting = value => writeJsonAtomic(new URL(`data/routing.${pidTag}.tmp`, root), routingPath, value);
     const statePath = new URL('data/alerts.json', root);
     let state;
     const save = value => writeJsonAtomic(new URL(`data/alerts.${pidTag}.tmp`, root), statePath, value);
-    const adminAlertsPath = new URL(backend.id === 'serpapi' ? 'data/admin-alerts.json' : 'data/admin-alerts-' + backend.id + '.json', root);
-    let adminAlertState;
+    const adminPath = () => new URL(backend.id === 'serpapi' ? 'data/admin-alerts.json' : 'data/admin-alerts-' + backend.id + '.json', root);
+    let adminAlertsPath = adminPath(), adminAlertState;
     const saveAdminAlertState = value => writeJsonAtomic(new URL(`data/admin-alerts.${pidTag}.tmp`, root), adminAlertsPath, value);
     const digestStatePath = new URL('data/digest-state.json', root);
     let digestState;
@@ -126,7 +138,7 @@ if (demo) {
       if (testAlert || scopedQuickSearch) return;
       const evaluated = evaluateAdminHealthAlerts({
         usageRequests: usage.requests ?? 0,
-        requestBudget: providerSettings(config).budget,
+        requestBudget: backend.budget,
         queryFailures,
         found,
         routes: routesList.map(r => ({ id: r.id, name: r.name, enabled: r.enabled, endDate: r.endDate, isExpired: dates(r).length === 0 })),
@@ -134,7 +146,7 @@ if (demo) {
       });
       let anySent = false;
       for (const alertText of evaluated.alerts) {
-        try { await available.telegram(alertText, null); anySent = true; } catch { console.error('Falha ao enviar alerta administrativo ao Telegram.'); }
+        try { await available.telegram(automatic ? backend.label + ' · ' + alertText : alertText, null); anySent = true; } catch { console.error('Falha ao enviar alerta administrativo ao Telegram.'); }
       }
       if (!evaluated.alerts.length || anySent) {
         adminAlertState = evaluated.nextState;
@@ -182,6 +194,7 @@ if (demo) {
     let hasCustomRoutes = Array.isArray(config.routes) && config.routes.length > 0;
     let showRouteHeader = configuredRoutes.length > 1;
     let cycleCount = 0;
+    let switches = 0;
     for (const route of configuredRoutes) {
       const filters = filterSummary(route);
       const isRoundTrip = route.tripType === 'round_trip';
@@ -222,7 +235,7 @@ if (demo) {
         try {
           const latest = JSON.parse(await readFile(new URL('config.json', root), 'utf8'));
           validate(latest);
-          if (providerSettings(latest).id !== backend.id) {
+          if ((latest.flightProvider ?? 'serpapi') !== initialProvider) {
             console.error('Provedor alterado. Reinicie o monitor para usar a nova configuração.');
             break;
           }
@@ -235,6 +248,18 @@ if (demo) {
         }
       }
       // Toda leitura compartilhada precisa refletir o último ciclo concluído.
+      backend = providerSettings(config);
+      usagePath = new URL(backend.usage, root);
+      adminAlertsPath = adminPath();
+      bundled = backend.id === 'flightpowers';
+      search = adapter();
+      const routing = automatic ? await readJsonFile(routingPath, { until: {} }) : null;
+      let retryDelay = 0;
+      const noteFailure = error => {
+        if (!automatic || abort.signal.aborted) return;
+        retryDelay = Math.max(retryDelay, failureDelay(error));
+        if (retryDelay) ceiling = usage.requests;
+      };
       usage = await readJsonFile(usagePath, { requests: 0 });
       state = await readJsonFile(statePath, {});
       adminAlertState = await readJsonFile(adminAlertsPath, {});
@@ -254,17 +279,47 @@ if (demo) {
       const schedulePath = new URL('data/schedule.json', root);
       const schedule = economy ? await readJsonFile(schedulePath, {}) : {};
       const due = economy && !once ? dueRoutes(active, schedule) : active;
-      if (config.economyEnabled && search.account && due.length) {
+      if (config.economyEnabled && search.account && due.length && !(routing?.until?.serpapi > Date.now())) {
         if (!await syncAccount(usage, search.account)) console.warn('Saldo remoto indisponível. Mantendo o contador local.');
       }
-      ceiling = cycleLimit(usage, { ...config, requestBudget: providerSettings(config).budget }, { quick: scopedQuickSearch, manual: once });
+      ceiling = cycleLimit(usage, { ...config, requestBudget: backend.budget }, { quick: scopedQuickSearch, manual: once });
       if (bundled) ceiling = Math.min(ceiling, usage.requests + flightPowersBalance(usage).available);
+      if (config.economyEnabled && !bundled) await saveUsage(usage);
+      if (automatic && due.length) {
+        const choice = await chooseProvider({ config, due, primary: usage, ceiling, routing,
+          env: process.env, quick: scopedQuickSearch,
+          readUsage: candidate => readJsonFile(new URL(candidate.usage, root), { requests: 0 }) });
+        if (choice.backend) {
+          backend = choice.backend;
+          usagePath = new URL(backend.usage, root);
+          adminAlertsPath = adminPath();
+          adminAlertState = await readJsonFile(adminAlertsPath, {});
+          usage = choice.usage;
+          ceiling = choice.limit;
+          bundled = backend.id === 'flightpowers';
+          search = adapter();
+        }
+        if (!choice.id || choice.paused) ceiling = usage.requests;
+        if (!choice.paused && !scopedQuickSearch) {
+          const current = choice.id ?? 'waiting';
+          runtime.selectedProvider = current;
+          if ((routing.last ?? 'serpapi') !== current) {
+            const label = choice.id ? backend.label : 'buscas em espera';
+            try {
+              await available.telegram(`Radar automático · ${label} — ${choice.reason ?? 'SerpAPI disponível novamente'}.`, null);
+              routing.last = current;
+              await saveRouting(routing);
+            } catch { console.error('Falha ao registrar a troca de provedor.'); }
+          }
+        }
+      }
       const baseline = usage.requests;
       const savedBefore = usage.saved ?? 0;
-      if (config.economyEnabled && !bundled) await saveUsage(usage);
+      if (automatic && due.length && !scopedQuickSearch && remaining() <= 0) runtime.selectedProvider = 'waiting';
       if (config.economyEnabled && (!due.length || (search.account && remaining() <= 0)) && !once) {
         if (remaining() <= 0) await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
         await sendDigests();
+        switches = 0;
         const wait = Math.min(tickMinutes(), remaining() <= 0 ? 60 : 360) * 60000;
         runtime.phase = 'waiting';
         runtime.nextRunAt = new Date(Date.now() + wait).toISOString();
@@ -341,7 +396,7 @@ if (demo) {
                 const options = candidates(prices, destination, days, Infinity, effectiveRoundTripDays, origin);
                 for (const owner of members ?? [route]) (options.length ? pricedCalendars : emptyCalendars).add(owner.id);
                 eligible.push(...options.map(item => ({ ...item, routeId: route.id, route, members })));
-              } catch { failures++; console.error(`Falha no calendário ${showRouteHeader ? `[${route.name}] ` : ''}${origin} → ${destination}; confira conexão, chave, cota e limite local.`); }
+              } catch (error) { noteFailure(error); failures++; console.error(`Falha no calendário ${showRouteHeader ? `[${route.name}] ` : ''}${origin} → ${destination}; confira conexão, chave, cota e limite local.`); }
             }
           }
         }
@@ -365,7 +420,6 @@ if (demo) {
           if (members?.length > 1) saved(members.length - 1);
           const recipients = members ?? [route];
           for (const route of recipients) {
-            attempted.add(route.id);
             const validOffers = [];
             for (const raw of offers) {
               const offer = bundled ? raw : normalize(raw);
@@ -384,12 +438,14 @@ if (demo) {
                   return result;
                 },
                 canSearch: token => !abort.signal.aborted && (sharedReturns.has(token) || remaining() > reserved),
-                onError: () => {
+                onError: error => {
+                  noteFailure(error);
                   failures++;
                   console.error(`Falha ao consultar volta ${destination} → ${searchOrigin} em ${returnDate}.`);
                 }
               });
             }
+            if (!retryDelay || validOffers.some(item => item.offer.returnLeg)) attempted.add(route.id);
             for (const { offer } of validOffers) {
               if (returnDate && !testAlert && !offer.returnLeg) continue;
               const checkedAt = new Date().toISOString();
@@ -410,10 +466,12 @@ if (demo) {
               const routePrefix = hasCustomRoutes ? `r:${route.id}:` : '';
               const chatSuffix = route.telegramChatId ? `c${route.telegramChatId}:` : '';
               const classSuffix = (route.travelClass ?? 1) > 1 ? `tc${route.travelClass}:` : '';
-              // Preserve a chave histórica entre provedores para evitar alertas repetidos.
-              const key = returnDate
+              // Migra o preço já enviado quando a chave histórica ainda estiver disponível.
+              const legacyKey = returnDate
                 ? `serpapi:link-v1:${routePrefix}${chatSuffix}${classSuffix}rt:${returnDate}:a${route.adults}:${offer.key}`
                 : route.adults === 1 && !routePrefix && !chatSuffix && !classSuffix ? `serpapi:link-v1:${offer.key}` : `serpapi:link-v1:${routePrefix}${chatSuffix}${classSuffix}a${route.adults}:${offer.key}`;
+              const key = automatic ? itineraryKey(offer, route) : legacyKey;
+              if (!state[key] && state[legacyKey]) state[key] = state[legacyKey];
               const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
               const drop = significantDrop(state[key]?.telegram, offer.price);
               if (drop) quoted.drop = drop;
@@ -421,7 +479,7 @@ if (demo) {
               pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, isFlashDrop, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
             }
           }
-        } catch { failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
+        } catch (error) { noteFailure(error); failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
         await sleep(250);
       }
       if (rotate && attempted.size) {
@@ -507,6 +565,10 @@ if (demo) {
       if (!testAlert && !routeChatArg) {
         try { await rotateDataLogs(root); } catch {}
       }
+      if (retryDelay) {
+        routing.until = { ...routing.until, [backend.id]: Date.now() + retryDelay };
+        await saveRouting(routing);
+      }
       const spent = usage.requests - baseline;
       if (economy) {
         if (!bundled) await saveUsage(usage);
@@ -525,13 +587,20 @@ if (demo) {
       runtime.lastCycle = cycleResult({ startedAt, found, queryFailures: failures, alertFailures, alertsSent, interrupted: abort.signal.aborted });
       if (!testAlert && !scopedQuickSearch && !abort.signal.aborted && spent > 0) {
         const durationMs = Date.parse(runtime.lastCycle.finishedAt) - Date.parse(startedAt);
-        runtime.recentCycles = [...(runtime.recentCycles ?? []), { ...runtime.lastCycle, requests: spent, durationMs }].slice(-7);
+        runtime.recentCycles = [...(runtime.recentCycles ?? []), { ...runtime.lastCycle, provider: backend.id, requests: spent, durationMs }].slice(-7);
         runtime.cycleCosts = [...(runtime.cycleCosts ?? []), spent].slice(-7);
       }
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';
       runtime.nextRunAt = runtime.phase === 'waiting' ? new Date(Date.now() + tickMinutes() * 60000).toISOString() : null;
       await saveRuntime();
-      console.log(`${new Date().toISOString()}: ${found} ofertas confirmadas; ${failures} consultas com erro; ${alertFailures} alertas com falha; ${alertsSent} alertas concluídos; ${usage.requests}/${providerSettings(config).budget} tentativas usadas neste projeto.`);
+      console.log(`${new Date().toISOString()}: ${found} ofertas confirmadas; ${failures} consultas com erro; ${alertFailures} alertas com falha; ${alertsSent} alertas concluídos; ${usage.requests}/${backend.budget} tentativas usadas neste projeto.`);
+      if (retryDelay && switches < 2 && !attempted.size && !emptyCalendars.size && !abort.signal.aborted) {
+        switches++;
+        await releaseCycle();
+        releaseCycle = null;
+        continue;
+      }
+      switches = 0;
       if (testAlert) { if (!testSent) { console.error('Nenhuma mensagem de teste enviada; não foi possível obter e enviar uma oferta válida.'); process.exitCode = 1; } break; }
       if (process.argv.includes('--once')) { if (failures || alertFailures || abort.signal.aborted) process.exitCode = 1; break; }
       await releaseCycle();
