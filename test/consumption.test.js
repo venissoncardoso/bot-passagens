@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { consumptionReport, cycleMeter, mergeConsumption } from '../src/consumption.js';
-import { forecast } from '../web/consumption.js';
+import { forecast, shortfallDay, renderConsumption } from '../web/consumption.js';
 import { localControl } from '../src/local-control.js';
 import { quotaOverview } from '../src/quotas.js';
 
@@ -63,6 +63,92 @@ test('sem histórico ou com dois dias completos não inventa tendência', () => 
   const rows = mergeConsumption([], '2027-01-07','serpapi',cycle(2));
   for (const list of [[],rows]) assert.equal(forecast(report(list).providers[0]),null);
   assert.equal(consumptionReport([],[],[],zone,new Date('2027-01-10T01:00Z')).day,'2027-01-09');
+});
+
+test('preserva economia anterior e distingue cache de compartilhamento', () => {
+  const meter = cycleMeter();
+  meter.cacheHit();
+  meter.reuse(2);
+  const prior = [{...cycle(4),saved:5,day:'2027-01-10',provider:'serpapi'}];
+  const rows = mergeConsumption(prior,'2027-01-10','serpapi',meter.result(0));
+  const p = report(rows).providers[0];
+  assert.deepEqual([p.requests,p.saved,p.cacheHits,p.shared],[4,8,1,2]);
+});
+
+test('pressão de cota só espaça o provedor ativo com renovação e saldo confiáveis', () => {
+  const rows = ['06','07','08','09'].map(d => ({...cycle(4),day:'2027-01-'+d,provider:'serpapi'}));
+  const current = opts => report(rows,{...q,active:true,operational:12,...opts}).providers[0];
+  assert.equal(current().intervalFactor,1.5);
+  assert.equal(current({operational:16}).intervalFactor,1.25);
+  for (const override of [{active:false},{stale:true},{operational:20},{renewal:null},
+    {operational:0},{pilot:{blocked:true}},{configured:false}]) {
+    assert.equal(current(override).intervalFactor,1);
+  }
+  const emergency = report(rows.map(r=>({...r,provider:'searchapi'})),
+    {...q,id:'searchapi',active:true,operational:1}).providers[0];
+  assert.equal(emergency.intervalFactor,1);
+  assert.equal(shortfallDay(emergency,'2027-01-10'),null);
+});
+
+test('primeiro dia de déficit considera o gasto de hoje e a virada do ano', () => {
+  const p = {id:'serpapi',rate:4,balance:6,todaySpent:2,until:4,renewal:'2028-01-03'};
+  assert.equal(shortfallDay(p,'2027-12-30'),'2028-01-01');
+  assert.equal(shortfallDay(p,'2027-12-30',2),'2027-12-31');
+  assert.equal(shortfallDay({...p,balance:1},'2027-12-30'),'2027-12-30');
+  assert.equal(shortfallDay({...p,balance:14},'2027-12-30'),null);
+  assert.equal(shortfallDay({...p,stale:true},'2027-12-30'),null);
+});
+
+test('semanas completas excluem hoje e o primeiro dia parcial, incluindo dias sem uso', () => {
+  const rows = ['2026-12-26','2026-12-27','2027-01-02','2027-01-03','2027-01-09','2027-01-10']
+    .map((day,i)=>({...cycle(i+1),day,provider:'serpapi'}));
+  const {weekly,providers} = report(rows);
+  assert.deepEqual(weekly,providers[0].weekly);
+  assert.deepEqual([weekly.current.from,weekly.current.to,weekly.current.requests],['2027-01-03','2027-01-09',9]);
+  assert.deepEqual([weekly.previous.from,weekly.previous.to,weekly.previous.requests],['2026-12-27','2027-01-02',5]);
+  assert.equal(report(rows.slice(1)).weekly.previous,null);
+  assert.equal(report(rows.slice(3)).weekly,null);
+});
+
+test('simulador exibe déficit e mantém o ajuste real e a reserva intactos', t => {
+  class Element {
+    children = [];
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    setAttribute() {}
+    addEventListener(event, fn) { this[event] = fn; }
+    text() { return [this.textContent, ...this.children.map(n => n.text())].join(' '); }
+  }
+  const previous = globalThis.document;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  globalThis.document = { createElement: () => new Element() };
+  const rows = ['06','07','08','09'].map(d => ({...cycle(4),day:'2027-01-'+d,provider:'serpapi'}));
+  const data = consumptionReport(rows,[{...q,active:true,operational:16},
+    {id:'searchapi',label:'SearchApi',configured:true,operational:87}],[],zone,now);
+  const snapshot = structuredClone(data);
+  const root = new Element();
+  renderConsumption(root,data);
+  assert.match(root.text(),/insuficiente a partir de 14\/01\/2027/);
+  const options = root.children.find(n => n.className === 'usage-options');
+  options.children.find(n => n.textContent === '−25%').click();
+  assert.doesNotMatch(root.text(),/insuficiente a partir/);
+  assert.match(root.text(),/intervalo até 25% maior/);
+  assert.match(root.text(),/Reserva de emergência sem renovação/);
+  assert.deepEqual(data,snapshot);
+  const week = {requests:10,offers:0,failures:0,saved:2,from:'2027-01-03',to:'2027-01-09'};
+  data.weekly = data.providers[0].weekly = {current:week,previous:{...week,requests:0}};
+  data.trips = [{name:'Viagem A',requests:8}];
+  renderConsumption(root,data);
+  assert.match(root.text(),/sem base percentual/);
+  assert.match(root.text(),/Nenhuma oferta/);
+  assert.match(root.text(),/1\. Viagem A · 50%/);
+  week.failures = 2;
+  renderConsumption(root,data);
+  assert.match(root.text(),/2 falhas em 10 tentativas/);
+  assert.doesNotMatch(root.text(),/Nenhuma oferta/);
 });
 
 test('saldo operacional considera uso externo, margem e chave ausente',async()=>{

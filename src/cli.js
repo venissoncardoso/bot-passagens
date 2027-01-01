@@ -1,8 +1,9 @@
 import { flightPowersBalance } from './flightpowers-quota.js';
-import { cycleMeter, mergeConsumption, readConsumption } from './consumption.js';
+import { cycleMeter, mergeConsumption, readConsumption, consumptionReport } from './consumption.js';
+import { quotaOverview } from './quotas.js';
 import { chooseProvider, failureDelay, itineraryKey } from './provider-routing.js';
 import { providerSettings } from './provider-settings.js';
-import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey } from './economy.js';
+import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey, nextWait } from './economy.js';
 import { confirmReturns } from './return-search.js';
 import { readHistoryRecords, appendQuote } from './history.js';
 import { acquireLock, waitForCycle } from './lock.js';
@@ -12,12 +13,13 @@ import { dates, today, addDays, diffDays, validate, normalize, message, flightLi
 import { deliverAlert, cycleResult, significantDrop } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage, confirmationCost, fitConfirmations } from './planner.js';
-import { evaluateAdminHealthAlerts } from './health-alerts.js';
-import { buildPriceStats, priceInsightFor } from './price-insights.js';
+import { evaluateAdminHealthAlerts, notifyQuotaRisk } from './health-alerts.js';
+import { buildPriceStats, priceInsightFor, fareAdvice } from './price-insights.js';
 import { evaluateDailyDigests } from './daily-digest.js';
 import { rotateDataLogs } from './log-rotation.js';
 
 const root = new URL('../', import.meta.url);
+if (process.platform !== 'win32') process.umask(0o077);
 const demo = process.argv.includes('--demo');
 const testAlert = process.argv.includes('--test-alert');
 const noLock = process.argv.includes('--no-lock');
@@ -59,7 +61,13 @@ if (demo) {
   const pidTag = process.pid;
   const scopedQuickSearch = Boolean(routeChatArg);
   let runtime = { provider: backend.id, phase: 'starting', nextRunAt: null, lastCycle: null, lastError: null };
+  let progress = Date.now();
+  const heartbeat = setInterval(() => {
+    if (process.connected) process.send?.({ type:'heartbeat', phase:runtime.phase, nextRunAt:runtime.nextRunAt, progress }, () => {});
+  }, 20000);
+  heartbeat.unref();
   const saveRuntime = async () => {
+    progress = Date.now();
     if (scopedQuickSearch) return;
     await writeJsonAtomic(new URL(`data/runtime.${pidTag}.tmp`, root), new URL('data/runtime.json', root), runtime);
   };
@@ -88,6 +96,7 @@ if (demo) {
     };
     let usage;
     const once = testAlert || process.argv.includes('--once');
+    if (initialProvider === 'searchapi' && (!once || scopedQuickSearch || testAlert)) throw Error('SearchApi é uma reserva sem renovação. Use o modo automático ou uma consulta manual única.');
     const tickMinutes = () => config.economyEnabled ? Math.min(config.intervalMinutes, 360) : config.intervalMinutes;
     let ceiling;
     const limit = () => ceiling;
@@ -103,18 +112,21 @@ if (demo) {
       return adapters.get(backend.id);
     };
     const makeAdapter = () => provider(process.env, () => reserveUsage(usage, limit(), async value => {
+      if (automatic && backend.id === 'searchapi') value.lastEmergencyAt = new Date().toISOString();
       if (config.economyEnabled && usage.daily) usage.daily.spent++;
+      progress = Date.now();
       await saveUsage(value);
       meter.reserve();
     }), {
       getLimit: limit, onUsage: (state, reservedNow) => {
+        progress = Date.now();
         if (reservedNow) meter.reserve();
         usage = state;
         ceiling = Math.min(ceiling, state.requests + flightPowersBalance(state).available);
       },
       providerName: backend.id, signal: abort.signal, canRetry: () => remaining() > reserved,
       cacheEnabled: () => config.economyEnabled && !testAlert,
-      onHit: saved
+      onHit: () => { meter.cacheHit(); usage.saved = (usage.saved ?? 0) + 1; }
     });
     let search = adapter();
     const routingPath = new URL('data/provider-routing.json', root);
@@ -136,7 +148,7 @@ if (demo) {
         if (!route || !confirmedTrip(o)) return false;
         return offerMatchesRoute(o, route) && matchesFilters(o, route);
       });
-      return buildPriceStats(filtered, { timeZone: tz });
+      return { priorPriceStats: buildPriceStats(filtered, { timeZone: tz }), dateStats: buildPriceStats(filtered, { timeZone: tz, byDate: true }) };
     };
     const sendAdminHealthAlerts = async ({ queryFailures = 0, found = 0, routesList = [] }) => {
       if (testAlert || scopedQuickSearch) return;
@@ -164,6 +176,18 @@ if (demo) {
           console.error('Falha ao salvar estado dos alertas administrativos:', error.message);
         }
       }
+    };
+    const sendForecast = async history => {
+      if (once || scopedQuickSearch || abort.signal.aborted || isQuietHours(config) || backend.id === 'searchapi') return;
+      try {
+        const quotas = await quotaOverview(config, process.env, async () => usage, [backend.id]);
+        const report = consumptionReport(history ?? await readConsumption(root), quotas, [], config.timezone);
+        const next = await notifyQuotaRisk(report, adminAlertState, text => available.telegram(text, null));
+        if (next !== adminAlertState) {
+          adminAlertState = next;
+          await saveAdminAlertState(next);
+        }
+      } catch { console.warn('Não foi possível concluir o aviso preventivo de cota.'); }
     };
     const sendDigests = async () => {
       if (!testAlert && !routeChatArg && !isQuietHours(config)) {
@@ -294,18 +318,31 @@ if (demo) {
       const economy = config.economyEnabled && !testAlert;
       const schedulePath = new URL('data/schedule.json', root);
       const schedule = economy ? await readJsonFile(schedulePath, {}) : {};
-      const due = economy && !once ? dueRoutes(active, schedule) : active;
+      if (economy && !once) {
+        try {
+          const quotas = await quotaOverview(config, process.env, async () => usage, [backend.id]);
+          const report = consumptionReport(await readConsumption(root), quotas, [], config.timezone);
+          for (const item of active) item.intervalFactor = report.providers[0].intervalFactor;
+        } catch {
+          console.warn('Projeção indisponível. Mantendo os intervalos normais.');
+        }
+      }
+      let due = economy && !once ? dueRoutes(active, schedule) : active;
       if (config.economyEnabled && search.account && due.length && !(routing?.until?.serpapi > Date.now())) {
         if (!await syncAccount(usage, search.account)) console.warn('Saldo remoto indisponível. Mantendo o contador local.');
       }
       ceiling = cycleLimit(usage, { ...config, requestBudget: backend.budget }, { quick: scopedQuickSearch, manual: once });
-      if (bundled) ceiling = Math.min(ceiling, usage.requests + flightPowersBalance(usage).available);
+      if (bundled) {
+        const balance = flightPowersBalance(usage);
+        ceiling = balance.verify && !scopedQuickSearch ? usage.requests + 1 : Math.min(ceiling, usage.requests + balance.available);
+      }
       if (config.economyEnabled && !bundled) await saveUsage(usage);
       if (automatic && due.length) {
         const choice = await chooseProvider({ config, due, primary: usage, ceiling, routing,
-          env: process.env, quick: scopedQuickSearch,
+          env: process.env, quick: scopedQuickSearch || testAlert,
           readUsage: candidate => readJsonFile(new URL(candidate.usage, root), { requests: 0 }) });
         if (choice.backend) {
+          if (choice.emergency) due = [choice.emergency];
           backend = choice.backend;
           usagePath = new URL(backend.usage, root);
           adminAlertsPath = adminPath();
@@ -334,9 +371,10 @@ if (demo) {
       if (automatic && due.length && !scopedQuickSearch && remaining() <= 0) runtime.selectedProvider = 'waiting';
       if (config.economyEnabled && (!due.length || (search.account && remaining() <= 0)) && !once) {
         if (remaining() <= 0) await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
+        await sendForecast();
         await sendDigests();
         switches = 0;
-        const wait = Math.min(tickMinutes(), remaining() <= 0 ? 60 : 360) * 60000;
+        const wait = nextWait(active, schedule, Math.min(tickMinutes(), remaining() <= 0 ? 60 : 360) * 60000);
         runtime.phase = 'waiting';
         runtime.nextRunAt = new Date(Date.now() + wait).toISOString();
         await saveRuntime();
@@ -347,6 +385,7 @@ if (demo) {
         continue;
       }
       const activeRoutes = economy ? groupRoutes(due) : due;
+      if (automatic && backend.id === 'searchapi') activeRoutes.splice(1);
       if (usage.requests >= limit()) {
         await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
         if (scopedQuickSearch) process.exitCode = config.economyEnabled ? 2 : 1;
@@ -354,7 +393,7 @@ if (demo) {
         console.log('Limite local de consultas atingido. Monitor encerrado.');
         break;
       }
-      const priorPriceStats = await loadHistoryStats(configuredRoutes, config.timezone);
+      const { priorPriceStats, dateStats } = await loadHistoryStats(configuredRoutes, config.timezone);
       meter = cycleMeter();
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
@@ -473,12 +512,16 @@ if (demo) {
               if (returnDate && !testAlert && !offer.returnLeg) continue;
               const checkedAt = new Date().toISOString();
               const tcField = (route.travelClass ?? 1) > 1 ? { travelClass: route.travelClass } : {};
-              if (!testAlert) await appendQuote(root, { checkedAt, environment: backend.id, routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), ...tcField, adults: route.adults, ...offer });
-              if (!testAlert && !matchesFilters(offer, route)) continue;
+              const eligibleOffer = testAlert || matchesFilters(offer, route);
+              const sample = { ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) };
+              const advice = eligibleOffer ? fareAdvice(sample, dateStats, route.maxPrice, config.timezone) : null;
+              if (!testAlert) await appendQuote(root, { ...sample, environment: backend.id, routeName: route.name,
+                ...(advice ? { decision: advice.action, opportunityScore: advice.score } : {}) });
+              if (!eligibleOffer) continue;
               meter.offer(JSON.stringify([offer.key, offer.returnLeg?.departure, route.adults, route.travelClass]));
               found++;
-              const priceInsight = priceInsightFor({ ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
-              const quoted = { ...offer, adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
+              const priceInsight = priceInsightFor(sample, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
+              const quoted = { ...offer, ...(advice ? { advice } : {}), adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
               if (testAlert) {
                 try {
                   await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted), route.telegramChatId ?? null);
@@ -601,12 +644,13 @@ if (demo) {
         await saveRouting(routing);
       }
       const sample = meter.result(failures);
-      const spent = usage.requests - baseline;
+      const spent = bundled ? sample.requests : usage.requests - baseline;
       if (!testAlert && (sample.requests || sample.saved)) {
         try {
           const history = await readConsumption(root);
           const updated = mergeConsumption(history, today(config.timezone, new Date(startedAt)), backend.id, sample);
           await writeJsonAtomic(new URL(`data/consumption.${pidTag}.tmp`, root), new URL('data/consumption.json', root), updated);
+          await sendForecast(updated);
         } catch { console.warn('Falha ao registrar o consumo do ciclo. Os contadores de cota continuam independentes.'); }
       }
       if (economy) {
@@ -619,6 +663,7 @@ if (demo) {
             else if (schedule[key]) next[key] = schedule[key];
           }
           await writeJsonAtomic(new URL(`data/schedule.${pidTag}.tmp`, root), schedulePath, next);
+          Object.assign(schedule, next);
         }
         console.log(`Economia no ciclo: ${(usage.saved ?? 0) - savedBefore} consultas reutilizadas.`);
       }
@@ -630,7 +675,8 @@ if (demo) {
         runtime.cycleCosts = [...(runtime.cycleCosts ?? []), spent].slice(-7);
       }
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';
-      runtime.nextRunAt = runtime.phase === 'waiting' ? new Date(Date.now() + tickMinutes() * 60000).toISOString() : null;
+      const pause = economy ? nextWait(active, schedule, tickMinutes() * 60000) : tickMinutes() * 60000;
+      runtime.nextRunAt = runtime.phase === 'waiting' ? new Date(Date.now() + pause).toISOString() : null;
       await saveRuntime();
       console.log(`${new Date().toISOString()}: ${found} ofertas confirmadas; ${failures} consultas com erro; ${alertFailures} alertas com falha; ${alertsSent} alertas concluídos; ${usage.requests}/${backend.budget} tentativas usadas neste projeto.`);
       if (retryDelay && switches < 2 && !attempted.size && !emptyCalendars.size && !abort.signal.aborted) {
@@ -644,12 +690,13 @@ if (demo) {
       if (process.argv.includes('--once')) { if (failures || alertFailures || abort.signal.aborted) process.exitCode = 1; break; }
       await releaseCycle();
       releaseCycle = null;
-      try { await sleep(tickMinutes() * 60000, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
+      try { await sleep(pause, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
     }
   } catch (error) { runtime.phase = 'error'; runtime.lastError = error.message; console.error(error.message); process.exitCode = 1; } finally {
     runtime = { ...runtime, phase: runtime.phase === 'error' ? 'error' : 'stopped', nextRunAt: null };
     try { await saveRuntime(); } catch { console.error('Falha ao salvar status do monitor.'); process.exitCode = 1; }
     try { await releaseCycle?.(); } finally { await release(); }
+    clearInterval(heartbeat);
     if (process.connected) process.disconnect();
   }
   }

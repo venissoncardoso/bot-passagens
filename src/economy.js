@@ -75,14 +75,25 @@ export function scheduleKey(route) {
   return createHash('sha256').update(JSON.stringify(route)).digest('hex');
 }
 
-export function dueRoutes(active, schedule, now = new Date()) {
+function scheduledRoutes(active, schedule, now) {
   return active.map(item => {
     const { route, days } = item;
-    const hours = intervalHours(diffDays(today(route.timezone, now), days[0]));
+    const lead = diffDays(today(route.timezone, now), days[0]);
+    const factor = lead > 30 ? item.intervalFactor ?? 1 : 1;
+    const hours = Math.min(96, intervalHours(lead) * factor);
     const last = schedule[scheduleKey(route)];
     const due = last ? Date.parse(last) + hours * 3600000 : 0;
     return { ...item, due, hours };
-  }).filter(item => !item.due || item.due <= now.getTime())
+  });
+}
+
+export function nextWait(active, schedule, maximum, now = new Date()) {
+  const waits = scheduledRoutes(active, schedule, now).map(item => item.due - now.getTime());
+  return Math.min(maximum, ...waits.filter(ms => ms > 0));
+}
+
+export function dueRoutes(active, schedule, now = new Date()) {
+  return scheduledRoutes(active, schedule, now).filter(item => !item.due || item.due <= now.getTime())
     .sort((a, b) => a.due - b.due || a.hours - b.hours);
 }
 

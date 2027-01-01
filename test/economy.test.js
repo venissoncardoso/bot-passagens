@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { provider } from '../src/services.js';
-import { syncAccount, cycleLimit, intervalHours, dueRoutes, scheduleKey, groupRoutes, publicEconomy } from '../src/economy.js';
+import { syncAccount, cycleLimit, intervalHours, dueRoutes, scheduleKey, groupRoutes, publicEconomy, nextWait } from '../src/economy.js';
 
 const now = new Date('2027-01-01T12:00Z');
 const config = { economyEnabled: true, timezone: 'America/Sao_Paulo', requestBudget: 240 };
@@ -42,11 +42,27 @@ test('teto rápido, saldo remoto e crédito acumulado para passagens de ida e vo
   assert.equal(cycleLimit(usage, config, { manual: true, now }), 0);
 });
 
+test('agenda adaptativa protege os próximos 30 dias e limita o intervalo a 96 horas', () => {
+  const route = {id:'a',timezone:'America/Fortaleza'};
+  const start = new Date('2027-01-01T12:00:00Z');
+  const schedule = {[scheduleKey(route)]:start.toISOString()};
+  for (const [day,factor,hours] of [['2027-01-31',1.5,12],['2027-02-01',1.25,30],
+    ['2027-02-01',1.5,36],['2027-04-01',1.5,72],['2027-07-01',1.5,96]]) {
+    const active = [{route,days:[day],intervalFactor:factor}];
+    assert.equal(nextWait(active,schedule,100*3600000,start),hours*3600000);
+    assert.equal(dueRoutes(active,{},start).length,1);
+  }
+});
+
 test('agenda respeita faixas, alterações e grupos com filtros locais independentes', () => {
   assert.deepEqual([121,120,61,60,31,30,16,15].map(intervalHours), [72,48,48,24,24,12,12,6]);
   const route = { id: 'a', origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', adults: 1, timezone: config.timezone };
   const item = { route, days: ['2027-01-10'] };
   const schedule = { [scheduleKey(route)]: '2027-01-01T07:00Z' };
+  const before = new Date('2027-01-01T12:30Z');
+  assert.equal(nextWait([item], schedule, 21600000, before), 1800000);
+  assert.equal(nextWait([item], schedule, 60000, before), 60000);
+  assert.equal(nextWait([item], {}, 60000, before), 60000);
   assert.equal(dueRoutes([item], schedule, now).length, 0);
   assert.equal(dueRoutes([item], schedule, new Date('2027-01-01T13:00Z')).length, 1);
   const second = { ...item, route: { ...route, id: 'b', maxStops: 0, telegramChatId: '123456' } };

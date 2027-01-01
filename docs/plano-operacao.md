@@ -22,5 +22,10 @@ O piloto AJU–GRU de 26/02 a 04/03/2027 obteve dez tarifas em reais. As duas te
 
 - **Fase 8** concluída localmente para o [escopo validado](fase-8.md). A versão v2.1.0 inclui as fases 8 e 9.
 - **Fase 9** implantada na OCI com a [seleção automática](fase-9.md) ativada.
-- **Fase 10** concluída localmente. Após a implantação, acompanhe os [indicadores de consumo](fase-10.md) por pelo menos três dias completos antes de avaliar a primeira previsão.
+- **Fase 10** implantada na OCI com a v2.2.0. Acompanhe os [indicadores de consumo](fase-10.md) por pelo menos três dias completos antes de avaliar a primeira previsão.
+- **Fase 11** implementada localmente. Validar [supervisão, backups e monitoramento externo](fase-11.md) na próxima implantação.
 - **Operação** — Antes da implantação, comparar configuração, histórico e contadores com o [relatório de auditoria](relatorio-2027-01-01-auditoria-producao.md). Fazer backup, verificar saúde e conferir o primeiro ciclo. Usar o [registro da implantação anterior](relatorio-2026-12-31-deploy-producao.md) como referência.
+
+## Fase 12 — Recomendações por data
+
+Na implantação, conferir uma oferta com histórico suficiente no painel pessoal e no próximo alerta elegível. Verificar a meta e a mediana conforme os [critérios da fase](fase-12.md).

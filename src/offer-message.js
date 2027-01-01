@@ -1,3 +1,4 @@
+import { adviceText } from './price-insights.js';
 import { flightLink } from './flight-links.js';
 import { TRAVEL_CLASS_LABELS } from './flight-data.js';
 
@@ -69,6 +70,7 @@ export function message(o) {
   } else if (ins?.discountPct >= 5 && Number.isFinite(ins.avgPrice)) {
     insightLine = `\n📉 ${ins.discountPct}% abaixo da média diária observada (${brMoney(ins.avgPrice)})`;
   }
+  if (o.advice) insightLine += '\n' + adviceText(o.advice, brMoney);
   let returnLine = '';
   if (roundTrip) {
     const rl = o.returnLeg;

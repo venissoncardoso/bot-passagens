@@ -397,6 +397,10 @@ function render() {
   const countPrefix = deduped && tableList.length < records.length
     ? `${tableList.length} VOOS ÚNICOS (${records.length} COTAÇÕES)`
     : `${tableList.length} REGISTROS`;
+  $('overview-goal').textContent = inTargetCount + aboveTargetCount ? String(inTargetCount) : 'Sem meta';
+  $('overview-direct').textContent = String(tableList.filter(o=>o.stops===0).length);
+  $('overview-dates').textContent = String(new Set(records.map(o=>o.departure.slice(0,10))).size);
+  $('overview-destinations').textContent = String(new Set(records.map(o=>o.destination)).size);
   $('table-count').textContent = inTargetCount + aboveTargetCount > 0
     ? `${countPrefix} · ${inTargetCount} EM DESTAQUE · ${aboveTargetCount} ACIMA`
     : countPrefix;
@@ -586,6 +590,13 @@ function renderAdminPriceCalendar(records, targetPrice = null) {
   const nextBtn = document.createElement('button'); nextBtn.type = 'button'; nextBtn.className = 'plain pcal-nav-btn'; nextBtn.textContent = '›'; nextBtn.disabled = mIdx >= months.length - 1;
   nextBtn.addEventListener('click', () => { calMonthKey = months[mIdx + 1]; renderAdminPriceCalendar(records, targetPrice); });
   nav.append(prevBtn, title, nextBtn);
+  prevBtn.setAttribute('aria-label','Mês anterior com preços');
+  nextBtn.setAttribute('aria-label','Próximo mês com preços');
+  const monthly = [...byDay.values()].filter(d=>d.day.startsWith(calMonthKey)).sort((a,b)=>a.minPrice-b.minPrice || a.day.localeCompare(b.day));
+  const summary = document.createElement('div');
+  summary.className = 'month-summary';
+  summary.textContent = `Menor preço em ${brDate(monthly[0].day)} · ${money(monthly[0].minPrice)} · ${monthly.length} ${monthly.length===1?'data disponível':'datas disponíveis'}`;
+  host.append(summary);
 
   const wdRow = document.createElement('div'); wdRow.className = 'pcal-weekdays';
   for (const wd of CAL_WEEKDAYS) { const s = document.createElement('span'); s.textContent = wd; wdRow.append(s); }
@@ -609,6 +620,7 @@ function renderAdminPriceCalendar(records, targetPrice = null) {
     btn.title = `${brDate(iso)}: ${money(info.minPrice)} (${info.count} ${info.count === 1 ? 'cotação' : 'cotações'}) — clique para ver os voos`;
     const num = document.createElement('span'); num.className = 'pcal-num'; num.textContent = `${dayNum}${isBest ? ' ★' : ''}`;
     const price = document.createElement('strong'); price.className = 'pcal-price'; price.textContent = moneyCompact(info.minPrice);
+    btn.setAttribute('aria-label',btn.title);
     btn.append(num, price);
     btn.addEventListener('click', () => {
       if ($('departure')) $('departure').value = iso;

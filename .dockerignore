@@ -1,6 +1,11 @@
 .git
 .github
 .env
+.env.*
+*.radar
+*.json.gz
+*.zip
+*.key
 .idea
 .vscode
 data

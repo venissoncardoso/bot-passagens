@@ -1,6 +1,6 @@
 {
   "name": "bot-passagens",
-  "version": "2.2.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,6 +12,7 @@
     "test": "node --test",
     "test:alert": "node --env-file-if-exists=.env src/cli.js --test-alert",
     "pilot:flightpowers": "node --env-file-if-exists=.env src/pilot-flightpowers.js",
+    "backup:verify": "node src/verify-backup.js",
     "doctor": "node --env-file-if-exists=.env src/doctor.js",
     "dashboard": "node --env-file-if-exists=.env src/dashboard.js",
     "dashboard:demo": "node src/dashboard.js --demo",

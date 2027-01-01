@@ -24,15 +24,22 @@ export function flightPowersBalance(state, now = new Date()) {
     throw Error('Contador remoto inválido da FlightPowers.');
   }
   const current = remote && Date.parse(remote.resetAt) > now.getTime();
+  // Só a primeira consulta real após o prazo pode confirmar um novo período.
+  const verify = remote && !current && Date.parse(remote.checkedAt) < Date.parse(remote.resetAt);
+  const cooling = state.blocked && !(Date.parse(state.retryAt) <= now.getTime());
+  if (verify && !state.pendingRenewal && !(Date.parse(state.retryAt) > now.getTime())) {
+    return { available: 1, provider: null, blocked: false, verify: true };
+  }
   const local = Math.max(0, settings.budget - state.requests);
   const provider = current ? remote.remaining : null;
-  const available = state.blocked ? 0 : provider === null ? local :
+  const blocked = Boolean(cooling || state.pendingRenewal);
+  const available = blocked ? 0 : provider === null ? local :
     Math.max(0, Math.min(local, provider - settings.reserve));
-  return { available, provider, blocked: Boolean(state.blocked) };
+  return { available, provider, blocked, ...(state.pendingRenewal ? { pendingRenewal: true } : {}) };
 }
 
 // Uma única chamada em andamento evita aplicar respostas antigas fora de ordem.
-export async function withFlightPowersQuota(dir, now, send, { onUsage = () => {}, limit = settings.budget } = {}) {
+export async function withFlightPowersQuota(dir, now, send, { onUsage = () => {}, limit } = {}) {
   await mkdir(dir, { recursive: true });
   const release = await acquireLock(new URL('flightpowers.lock', dir));
   try {
@@ -47,15 +54,32 @@ export async function withFlightPowersQuota(dir, now, send, { onUsage = () => {}
       onUsage(state, reservedNow);
     };
     const balance = flightPowersBalance(state, now);
-    if (!balance.available || state.requests >= limit) throw Error('Contador bloqueado ou limite da FlightPowers atingido.');
+    if (!balance.available || (limit != null && state.requests >= limit)) throw Error('Contador bloqueado ou limite da FlightPowers atingido.');
+    delete state.blocked;
+    delete state.retryAt;
+    if (balance.verify) state.pendingRenewal = { requests: state.requests, resetAt: state.remote.resetAt };
     state.requests++;
     if (balance.provider !== null) state.remote.remaining--;
-    else delete state.remote;
+    else if (!balance.verify) delete state.remote;
     await save(true);
     const response = await send();
     const remote = snapshot(response.headers, now);
-    if (remote) state.remote = remote;
-    if (response.status === 429) state.blocked = true;
+    if (balance.verify) {
+      if (response.ok && remote && remote.limit === state.remote.limit &&
+          Date.parse(remote.resetAt) > now.getTime() + 86400000) {
+        state.previousPeriod = state.pendingRenewal;
+        delete state.pendingRenewal;
+        state.requests = Math.max(1, remote.limit - remote.remaining);
+        state.remote = remote;
+      }
+    } else if (remote) state.remote = remote;
+    if (response.status === 429) {
+      state.blocked = true;
+      const header = response.headers?.get('retry-after');
+      const retry = /^\d+$/.test(header) ? now.getTime() + Number(header) * 1000 : Date.parse(header);
+      const earliest = now.getTime() + 3600000;
+      state.retryAt = new Date(Number.isFinite(new Date(retry).getTime()) ? Math.max(earliest, retry) : earliest).toISOString();
+    }
     if (remote || state.blocked) await save();
     return response;
   } finally { await release(); }

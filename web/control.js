@@ -470,7 +470,7 @@ function syncControls(result) {
   controlsLocked = jobRunning || monitorActive;
   saveButton.disabled = controlsLocked;
   searchButton.disabled = controlsLocked;
-  if (resetUsageButton) resetUsageButton.disabled = controlsLocked;
+  if (resetUsageButton) resetUsageButton.disabled = controlsLocked || (lastConfig?.flightProvider ?? 'serpapi') !== 'serpapi';
   if (clearHistoryButton) clearHistoryButton.disabled = controlsLocked;
   if (pruneExpiredButton) pruneExpiredButton.disabled = controlsLocked;
   if (restoreBackupButton) restoreBackupButton.disabled = controlsLocked;
@@ -480,7 +480,7 @@ function syncControls(result) {
   if (startMonitorButton && stopMonitorButton) {
     startMonitorButton.hidden = monitorManaged;
     stopMonitorButton.hidden = !monitorManaged;
-    startMonitorButton.disabled = controlsLocked;
+    startMonitorButton.disabled = controlsLocked || lastConfig?.flightProvider === 'searchapi';
     stopMonitorButton.disabled = !monitorManaged || monitor.state === 'stopping';
   }
   const prevMonitorState = lastMonitorState;
@@ -543,6 +543,34 @@ async function getControl(fill = false) {
     return;
   }
   localToken = result.token; lastConfig = result.config;
+  const ops = document.getElementById('operations');
+  if (ops && result.operations) {
+    const {ok,label,backup,events,integrityError,checkedAt,drill,drillError} = result.operations;
+    const when = iso => new Date(iso).toLocaleString('pt-BR');
+    const heading = document.createElement('strong');
+    heading.textContent = 'Saúde operacional · ' + label;
+    heading.className = ok ? 'usage-safe' : 'usage-warning';
+    const detail = document.createElement('p');
+    detail.className = 'hint';
+    detail.textContent = (checkedAt ? 'Verificação em ' + when(checkedAt) : 'Iniciando supervisão') +
+      (integrityError ? ' · Falha de integridade ou backup' : '') +
+      (backup ? ' · Backup verificado em ' + when(backup.checkedAt) + ' · Cópias locais: ' + backup.count : ' · Aguardando backup');
+    if (drill) detail.textContent += ' · Última restauração de teste em ' + when(drill.checkedAt) +
+      ' · ' + drill.count + ' arquivos · ' + (drill.remote ? 'WebDAV verificado' : 'Somente local');
+    if (drillError) detail.textContent += ' · Falha no teste de restauração ou na cópia externa';
+    const list = document.createElement('details');
+    list.open = Boolean(ops.querySelector('details')?.open);
+    const summary = document.createElement('summary');
+    summary.textContent = 'Histórico operacional (' + events.length + ')';
+    list.append(summary);
+    for (const event of events) {
+      const row = document.createElement('p');
+      row.textContent = when(event.at) + ' · ' + event.label;
+      list.append(row);
+    }
+    ops.replaceChildren(heading,detail,list);
+    ops.hidden = false;
+  }
   renderConsumption(document.getElementById('usage-insights'), result.consumption);
   const quotas = document.getElementById('provider-quotas');
   if (quotas && result.quotas) {
@@ -557,8 +585,11 @@ async function getControl(fill = false) {
       if (q.pilot) {
         const remote = q.pilot.provider ?? 'sem leitura recente';
         row.textContent += ' · Saldo estimado na RapidAPI: ' + remote +
-          (q.pilot.blocked ? ' · Bloqueado após HTTP 429' : ' · Disponíveis na FlightPowers: ' + q.pilot.available);
+          (q.pilot.pendingRenewal ? ' · Renovação inconclusiva. Confira o saldo na RapidAPI.' :
+            q.pilot.verify ? ' · A próxima consulta verificará a renovação.' :
+            q.pilot.blocked ? ' · Bloqueado após HTTP 429' : ' · Disponíveis na FlightPowers: ' + q.pilot.available);
       }
+      if (q.id === 'searchapi') row.textContent += ' · Reserva sem renovação';
       return row;
     }));
     if (lastConfig.flightProvider === 'auto' && result.selectedProvider === 'waiting') {

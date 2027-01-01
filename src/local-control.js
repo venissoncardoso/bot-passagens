@@ -415,6 +415,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
       let consumption = null;
       try {
         consumption = consumptionReport(await readConsumption(base), quotas, routes, config.timezone);
+        if (!config.economyEnabled) for (const provider of consumption.providers) provider.intervalFactor = 1;
       } catch { /* Um histórico inválido não deve impedir a administração do monitor. */ }
       return {
         config, routes, job, selectedProvider, quotas, consumption,
@@ -516,7 +517,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         release = await acquireLock(new URL('data/monitor.lock', base));
         const usage = await readUsage(config);
         assertAvailable(config, usage);
-        if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
+        if (config.flightProvider !== 'flightpowers' && (!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
         await release(); release = null;
         const child = launch(config, ['--once']);
         job = { state: 'running', startedAt: new Date().toISOString(), exitCode: null };
@@ -525,7 +526,21 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         return { job };
       } finally { if (release) await release(); busy = false; }
     },
-    async startMonitor({ resume = false } = {}) {
+    async supervision() {
+      return { ...await monitorSnapshot(), wanted:await readMonitorAutoStart(),
+        busy:busy || job?.state === 'running' || userSearchJob?.state === 'running' };
+    },
+    async recoverMonitor(pid, cancelled) {
+      if (cancelled() || !await readMonitorAutoStart() || (monitorProc?.pid ?? null) !== pid) return;
+      if (monitorProc) {
+        await this.stopMonitor({persistStop:false});
+        if (!monitorProc) monitorInfo = {...monitorInfo,state:'error',exitCode:null};
+      }
+      if (!cancelled() && !monitorProc && await readMonitorAutoStart()) {
+        await this.startMonitor({resume:true,cancelled});
+      }
+    },
+    async startMonitor({ resume = false, cancelled } = {}) {
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'O monitor já está em execução pelo painel.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
@@ -536,24 +551,33 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         release = await acquireLock(new URL('data/monitor.lock', base));
         const usage = await readUsage(config);
         assertAvailable(config, usage);
-        if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
+        if (config.flightProvider === 'searchapi') throw Error('SearchApi é uma reserva sem renovação. Selecione Automático para monitoramento contínuo.');
+        if (config.flightProvider !== 'flightpowers' && !config.economyEnabled && usage.requests >= providerSettings(config).budget) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
         await release(); release = null;
+        if (cancelled && (!await readMonitorAutoStart() || cancelled())) return;
         const child = launch(config, resume ? ['--resume'] : []);
         monitorProc = child;
         stoppingMonitor = false;
         monitorInfo = { state: 'running', managed: true, pid: child.pid ?? null, startedAt: new Date().toISOString(), stoppedAt: null, exitCode: null };
-        await saveMonitorAutoStart(true);
+        child.on('message', msg => {
+          if (monitorProc !== child || msg?.type !== 'heartbeat') return;
+          monitorInfo = { ...monitorInfo, heartbeat:Date.now(), phase:msg.phase,
+            nextRunAt:msg.nextRunAt, progress:msg.progress };
+        });
         child.once('error', () => {
-          if (monitorProc === child) monitorProc = null;
+          if (monitorProc !== child) return;
+          monitorProc = null;
           stoppingMonitor = false;
           monitorInfo = { ...monitorInfo, state: 'error', managed: false, pid: null, stoppedAt: new Date().toISOString(), exitCode: null };
         });
         child.once('exit', code => {
           const wasStopping = stoppingMonitor;
-          if (monitorProc === child) monitorProc = null;
+          if (monitorProc !== child) return;
+          monitorProc = null;
           stoppingMonitor = false;
           monitorInfo = { ...monitorInfo, state: wasStopping || code === 0 ? 'stopped' : 'error', managed: false, pid: null, stoppedAt: new Date().toISOString(), exitCode: code };
         });
+        if (!cancelled) await saveMonitorAutoStart(true);
         return { monitor: await monitorSnapshot() };
       } finally { if (release) await release(); busy = false; }
     },
@@ -600,6 +624,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         release = await acquireLock(new URL('data/monitor.lock', base));
         if (config.flightProvider === 'auto') throw Error('O modo automático usa contadores separados. Confira as cotas antes de selecionar um provedor manualmente.');
         if (config.flightProvider === 'flightpowers') throw Error('Confira a renovação na RapidAPI antes de redefinir a cota da FlightPowers.');
+        if (config.flightProvider === 'searchapi') throw Error('A SearchApi usa créditos sem renovação. O contador é cumulativo.');
         const next = { requests: 0, resetAt: new Date().toISOString() };
         const tempPath = new URL('data/usage.tmp', base);
         const usagePath = new URL(providerSettings(config).usage, base);
@@ -658,6 +683,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         if (!ownedActive.length) throw Error('Configure e salve pelo menos uma viagem ativa com datas futuras antes de buscar.');
         const usage = await readUsage(config);
         assertAvailable(config, usage);
+        if (config.flightProvider === 'searchapi') throw Error('Busca rápida indisponível para a reserva SearchApi.');
         const budget = providerSettings(config).budget;
         const todayUtc = new Date().toISOString().slice(0, 10);
         const needsSync = config.flightProvider === 'auto' || config.flightProvider === 'serpapi' && config.economyEnabled && (!usage.account || !usage.account.renewal ||

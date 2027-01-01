@@ -2,6 +2,8 @@ import { providerSettings, reportedProvider } from './provider-settings.js';
 import { publicEconomy } from './economy.js';
 import { monitorPerformance } from './alerts.js';
 import { estimatedCoverage } from './planner.js';
+import { supervisor } from './supervisor.js';
+import { channels } from './services.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { history } from './dashboard-history.js';
@@ -45,13 +47,15 @@ async function sentAlertsLog(path, limit = 30) {
   return items.slice(-limit).reverse();
 }
 function demo() {
+  const now = Date.now();
+  const dateIn = days => new Date(now + days * 86400000).toISOString().slice(0,10);
   const records = [];
   for (let day = 0; day < 7; day++) for (const [i, destination] of ['GRU', 'CGH', 'VCP'].entries()) {
     const checkedAt = new Date(Date.now() - (6 - day) * 86400000).toISOString();
-    records.push({ current: day === 6, origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
+    records.push({ current: day === 6, origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `${dateIn(28)}T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
   }
-  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
-  return { mode: 'demo', economy: { saved: 18, remaining: 208, checkedAt: new Date().toISOString(), daily: { allowance: 8, spent: 3, date: new Date().toISOString().slice(0,10) } }, performance: { cycles: 7, successful: 7, requests: 42, offers: 21, alerts: 4, failures: 0, averageSeconds: 8 }, config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
+  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: dateIn(14), endDate: dateIn(31), adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
+  return { mode: 'demo', economy: { saved: 18, remaining: 208, checkedAt: new Date().toISOString(), daily: { allowance: 8, spent: 3, date: new Date().toISOString().slice(0,10) } }, performance: { cycles: 7, successful: 7, requests: 42, offers: 21, alerts: 4, failures: 0, averageSeconds: 8 }, config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: dateIn(14), endDate: dateIn(31), adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
 function isTailscaleHost(host) {
   if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/i.test(host)) return true;
@@ -114,6 +118,7 @@ export function dashboardServer({
   demonstration = false,
   readOnly = false,
   controller = localControl(base),
+  operations = null,
   allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true',
   allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true',
   username = process.env.DASHBOARD_USER || 'admin',
@@ -220,6 +225,12 @@ export function dashboardServer({
         res.end(req.method === 'HEAD' ? undefined : body);
       };
 
+      if (path === '/ready' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const ok = demonstration || Boolean(operations?.status().ok);
+        res.writeHead(ok ? 200 : 503, { 'Content-Type':'application/json; charset=utf-8' });
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ok}));
+        return;
+      }
       if (path === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
         if (reqUrl.searchParams.get('details') === '1') {
           const lock = await json(new URL('data/monitor.lock', base), null).catch(() => ({}));
@@ -532,7 +543,7 @@ export function dashboardServer({
 
       if (path === '/api/control' && req.method === 'GET') {
         if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
-        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), token, adminMode: splitMode });
+        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), operations:operations?.status(), token, adminMode: splitMode });
         return;
       }
 
@@ -593,8 +604,8 @@ export function dashboardServer({
         return;
       }
 
-      if (path === '/price-insights.js') {
-        const body = await readFile(new URL('src/price-insights.js', root));
+      if (path === '/price-insights.js' || path === '/src/quota-forecast.js') {
+        const body = await readFile(new URL(path === '/price-insights.js' ? 'src/price-insights.js' : 'src/quota-forecast.js', root));
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': String(body.length) });
         res.end(req.method === 'HEAD' ? undefined : body);
         return;
@@ -606,6 +617,7 @@ export function dashboardServer({
         '/consumption.js': ['consumption.js', 'text/javascript'],
         '/control.js': ['control.js', 'text/javascript'],
         '/user.js': ['user.js', 'text/javascript'],
+        '/offer-tools.js': ['offer-tools.js', 'text/javascript'],
         '/admin-login.js': ['admin-login.js', 'text/javascript'],
         '/airport-search.js': ['airport-search.js', 'text/javascript'],
         '/airport-groups.js': ['airport-groups.js', 'text/javascript'],
@@ -640,6 +652,7 @@ export function dashboardServer({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.platform !== 'win32') process.umask(0o077);
   const isDemo = process.argv.includes('--demo');
   const envValues = await readEnvValues(root);
   const adminPassword = isDemo ? '' : String(envValues.DASHBOARD_ADMIN_PASSWORD ?? '').trim();
@@ -650,6 +663,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const pendingTrips = createPendingTripStore({ storagePath: new URL('data/pending-trips.json', root) });
   const server = dashboardServer({
     demonstration: isDemo,
+    operations,
     controller,
     adminPassword,
     botToken: botToken || null,
@@ -659,12 +673,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     pendingTrips
   });
   const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;
-  const publicServer = publicPort ? dashboardServer({ readOnly: true, controller }) : null;
+  const publicServer = publicPort ? dashboardServer({ readOnly: true, controller, operations }) : null;
   const botAbort = new AbortController();
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    operations?.stop();
     botAbort.abort();
     server.close();
     server.closeIdleConnections?.();
@@ -687,7 +702,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!isDemo) {
       controller.resumeMonitorIfWanted?.()
         .then(resumed => { if (resumed) console.log('Monitor contínuo retomado automaticamente após reinício.'); })
-        .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message));
+        .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message))
+        .finally(() => { if (!shuttingDown) operations.start(); });
       if (botToken && envValues.DASHBOARD_PUBLIC_URL) {
         const adminSecret = adminPassword ? `${adminPassword}:${botToken}` : '';
         const botLoop = startTelegramBot({

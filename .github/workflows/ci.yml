@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
         run: docker compose config -q
+      - name: Simulate release and rollback
+        run: bash test/release.sh
       - name: Build Docker image
         run: docker build -t bot-passagens:ci .
       - name: Smoke test hardened container

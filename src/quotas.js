@@ -3,9 +3,9 @@ import { flightPowersBalance } from './flightpowers-quota.js';
 import { providerSettings } from './provider-settings.js';
 
 // Somente leitura. Nunca misturar créditos de cadastro com cotas mensais.
-export async function quotaOverview(config, env, readUsage) {
+export async function quotaOverview(config, env, readUsage, ids = ['serpapi', 'flightpowers', 'searchapi']) {
   const selected = providerSettings(config).id;
-  return Promise.all(['serpapi', 'flightpowers', 'searchapi'].map(async flightProvider => {
+  return Promise.all(ids.map(async flightProvider => {
     const candidate = { ...config, flightProvider };
     const { id, label, key, budget } = providerSettings(candidate, { overview: true });
     let remaining = null, pilot = null, renewal = null, operational = null, stale = false;

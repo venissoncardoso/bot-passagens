@@ -300,6 +300,10 @@
           <div><span>Atualizado</span><strong id="u-latest">—</strong></div>
         </div>
 
+        <div class="radar-bar">
+          <button type="button" class="plain radar-tool" id="u-favorites">★ Favoritos</button>
+          <button type="button" class="plain radar-tool" id="u-notices">Avisos</button>
+        </div>
         <div id="u-summary-best" class="summary-best"><p class="hint">Carregando suas ofertas…</p></div>
         <section id="fare-review" class="fare-review" aria-label="Análise da tarifa" hidden></section>
         <button type="button" id="u-summary-sparkline" class="summary-sparkline" title="Abrir gráfico completo do histórico de preços" hidden></button>
@@ -347,12 +351,27 @@
         </div>
 
         <div class="modal-body">
+          <section id="u-offer-tools" aria-label="Favoritos, comparação e avisos" aria-live="polite"></section>
           <div id="u-best-day-banner" class="best-day-banner" hidden></div>
+          <details id="u-market" class="advice-review">
+            <summary id="u-market-title">Oportunidades e aeroportos alternativos</summary>
+            <div class="market-columns">
+              <section><h4>Melhores oportunidades</h4><div id="u-ranking"></div></section>
+              <section><h4>Outros aeroportos</h4><div id="u-alternatives"></div></section>
+            </div>
+            <p class="hint">Até três tarifas com nota a partir de 65. Preços totais para os passageiros da viagem. Compare também horários, bagagem e transporte terrestre.</p>
+          </details>
+          <details class="advice-review">
+            <summary>Como interpretar a nota e conferir as recomendações</summary>
+            <p>50 pontos correspondem à mediana dos menores preços diários para as mesmas datas. Uma tarifa 20% mais barata recebe 80 pontos. A nota não indica a probabilidade de queda. A meta de compra é avaliada separadamente.</p>
+            <div id="u-advice-results"></div>
+            <p>Usamos a menor oferta com recomendação registrada por dia e combinação de viagem. Para cada prazo, comparamos o menor preço observado nas seis horas seguintes. Alta favorece comprar e queda favorece aguardar. Empates ficam fora do percentual.</p>
+          </details>
 
           <div id="u-panel-table" role="tabpanel" aria-labelledby="u-tab-table">
             <div class="table-controls-row table-controls-row--user">
               <label id="u-dedupe-wrap" class="dedupe-toggle"><input type="checkbox" id="u-dedupe" checked><span>Ocultar repetidos</span></label>
-              <div class="sort-group"><span class="sort-label">Ordenar por</span><select id="u-sort" class="compact-select" aria-label="Ordenar ofertas"><option value="price" selected>Menor preço</option><option value="recent">Mais recentes</option><option value="departure">Data da viagem</option></select></div>
+              <div class="sort-group"><span class="sort-label">Ordenar por</span><select id="u-sort" class="compact-select" aria-label="Ordenar ofertas"><option value="price" selected>Menor preço</option><option value="score">Maior oportunidade</option><option value="recent">Mais recentes</option><option value="departure">Data da viagem</option></select></div>
             </div>
             <div class="table-wrap">
               <table class="offers-table"><thead><tr><th>Rota</th><th>Partida</th><th>Companhia</th><th>Escalas / Conexões</th><th class="col-price">Preço</th><th class="col-actions">Ações</th></tr></thead><tbody id="u-rows"></tbody></table>
@@ -377,6 +396,11 @@
               </div>
             </div>
             <div id="u-chart" class="chart"></div>
+            <section class="advice-review" aria-labelledby="u-pattern-title">
+              <h4 id="u-pattern-title">Dias e meses de partida mais econômicos</h4>
+              <div id="u-patterns"></div>
+              <p class="hint">Medianas por data de partida da viagem selecionada, independentemente do dia escolhido no calendário. Cada período precisa de três datas distintas. As diferenças observadas podem variar com a antecedência da compra.</p>
+            </section>
             <div class="legend"><span id="u-chart-legend-label" class="legend-main">● Menor preço por dia da consulta</span> <span>Valores em BRL · confirme disponibilidade no site da companhia</span></div>
           </div>
 

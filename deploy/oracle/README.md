@@ -177,12 +177,13 @@ Se preferir **não** expor nenhum endereço público via Funnel e acessar o pain
 
 ## Manutenção e atualizações futuras
 
-Para atualizar o bot na Oracle Cloud sempre que houver novos commits no GitHub:
+Para atualizar o bot na Oracle Cloud com o Funnel apontando para loopback, confira primeiro o [procedimento de reversão e os pré-requisitos](../../docs/fase-13d.md). Use uma tag publicada e confira se o checkout coincide com ela.
 
 ```bash
 cd ~/bot-passagens
-git pull --ff-only
-docker compose up -d --build
+git fetch origin --tags
+git merge --ff-only "${TAG:?Defina TAG com a versão publicada}"
+bash deploy/oracle/release.sh "$TAG"
 ```
 
 Comandos úteis de diagnóstico na instância:

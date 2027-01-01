@@ -64,7 +64,51 @@ test('HTTP 429 interrompe novas tentativas e não persiste corpo nem chave', asy
   opts.request = async () => new Response('segredo',{status:429});
   await assert.rejects(flightPowersPilot(args,opts),/HTTP 429/);
   await assert.rejects(flightPowersPilot(args,opts),/bloqueado/);
-  assert.deepEqual(JSON.parse(await readFile(new URL('usage-flightpowers.json',opts.dir))),{requests:1,blocked:true});
+  const state = JSON.parse(await readFile(new URL('usage-flightpowers.json',opts.dir)));
+  assert.equal(state.blocked,true);
+  assert.equal(state.requests,1);
+  assert.ok(Date.parse(state.retryAt)>Date.now());
+  assert.doesNotMatch(JSON.stringify(state), /segredo|teste/);
+  opts.now = new Date(Date.parse(state.retryAt)+1000);
+  opts.request = async () => Response.json([]);
+  await flightPowersPilot(args,opts);
+});
+
+test('renovação exige resposta válida e não repete sondagem inconclusiva', async t => {
+  for (const valid of [true,false]) {
+    const opts = await setup(t);
+    const file = new URL('usage-flightpowers.json',opts.dir);
+    await writeFile(file,JSON.stringify({requests:45,remote:{limit:50,remaining:5,
+      checkedAt:'2027-01-10',resetAt:'2027-02-01'}}));
+    opts.now = new Date('2027-02-02');
+    opts.request = async () => Response.json([], {headers:valid ? {
+      'x-ratelimit-requests-limit':'50','x-ratelimit-requests-remaining':'48',
+      'x-ratelimit-requests-reset':'2400000'} : {}});
+    await flightPowersPilot(args,opts);
+    const state = JSON.parse(await readFile(file));
+    if (valid) {
+      assert.equal(state.requests,2);
+      assert.equal(state.previousPeriod.requests,45);
+    } else {
+      assert.ok(state.pendingRenewal);
+      await assert.rejects(flightPowersPilot(args,opts),/bloqueado/);
+    }
+  }
+});
+
+test('falha de rede na virada impede outra tentativa concorrente ou após reinício', async t => {
+  const opts = await setup(t);
+  const file = new URL('usage-flightpowers.json',opts.dir);
+  await writeFile(file,JSON.stringify({requests:45,remote:{limit:50,remaining:5,
+    checkedAt:'2027-01-20',resetAt:'2027-02-01'}}));
+  opts.now = new Date('2027-02-02');
+  let calls = 0;
+  opts.request = async () => { calls++; throw Error('fetch failed'); };
+  const attempts = await Promise.allSettled([flightPowersPilot(args,opts),flightPowersPilot(args,opts)]);
+  assert.ok(attempts.every(x => x.status === 'rejected'));
+  await assert.rejects(flightPowersPilot(args,{...opts,now:new Date('2027-02-03')}),/bloqueado/);
+  assert.equal(calls,1);
+  assert.equal(JSON.parse(await readFile(file)).pendingRenewal.requests,45);
 });
 
 test('duas buscas concorrentes não disputam o último crédito', async t => {
