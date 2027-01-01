@@ -470,7 +470,7 @@ function syncControls(result) {
   controlsLocked = jobRunning || monitorActive;
   saveButton.disabled = controlsLocked;
   searchButton.disabled = controlsLocked;
-  if (resetUsageButton) resetUsageButton.disabled = controlsLocked;
+  if (resetUsageButton) resetUsageButton.disabled = controlsLocked || (lastConfig?.flightProvider ?? 'serpapi') !== 'serpapi';
   if (clearHistoryButton) clearHistoryButton.disabled = controlsLocked;
   if (pruneExpiredButton) pruneExpiredButton.disabled = controlsLocked;
   if (restoreBackupButton) restoreBackupButton.disabled = controlsLocked;
@@ -480,7 +480,7 @@ function syncControls(result) {
   if (startMonitorButton && stopMonitorButton) {
     startMonitorButton.hidden = monitorManaged;
     stopMonitorButton.hidden = !monitorManaged;
-    startMonitorButton.disabled = controlsLocked;
+    startMonitorButton.disabled = controlsLocked || lastConfig?.flightProvider === 'searchapi';
     stopMonitorButton.disabled = !monitorManaged || monitor.state === 'stopping';
   }
   const prevMonitorState = lastMonitorState;
@@ -582,8 +582,11 @@ async function getControl(fill = false) {
       if (q.pilot) {
         const remote = q.pilot.provider ?? 'sem leitura recente';
         row.textContent += ' · Saldo estimado na RapidAPI: ' + remote +
-          (q.pilot.blocked ? ' · Bloqueado após HTTP 429' : ' · Disponíveis na FlightPowers: ' + q.pilot.available);
+          (q.pilot.pendingRenewal ? ' · Renovação inconclusiva. Confira o saldo na RapidAPI.' :
+            q.pilot.verify ? ' · A próxima consulta verificará a renovação.' :
+            q.pilot.blocked ? ' · Bloqueado após HTTP 429' : ' · Disponíveis na FlightPowers: ' + q.pilot.available);
       }
+      if (q.id === 'searchapi') row.textContent += ' · Reserva sem renovação';
       return row;
     }));
     if (lastConfig.flightProvider === 'auto' && result.selectedProvider === 'waiting') {

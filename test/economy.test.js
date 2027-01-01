@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { provider } from '../src/services.js';
-import { syncAccount, cycleLimit, intervalHours, dueRoutes, scheduleKey, groupRoutes, publicEconomy } from '../src/economy.js';
+import { syncAccount, cycleLimit, intervalHours, dueRoutes, scheduleKey, groupRoutes, publicEconomy, nextWait } from '../src/economy.js';
 
 const now = new Date('2027-01-01T12:00Z');
 const config = { economyEnabled: true, timezone: 'America/Sao_Paulo', requestBudget: 240 };
@@ -47,6 +47,10 @@ test('agenda respeita faixas, alterações e grupos com filtros locais independe
   const route = { id: 'a', origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', adults: 1, timezone: config.timezone };
   const item = { route, days: ['2027-01-10'] };
   const schedule = { [scheduleKey(route)]: '2027-01-01T07:00Z' };
+  const before = new Date('2027-01-01T12:30Z');
+  assert.equal(nextWait([item], schedule, 21600000, before), 1800000);
+  assert.equal(nextWait([item], schedule, 60000, before), 60000);
+  assert.equal(nextWait([item], {}, 60000, before), 60000);
   assert.equal(dueRoutes([item], schedule, now).length, 0);
   assert.equal(dueRoutes([item], schedule, new Date('2027-01-01T13:00Z')).length, 1);
   const second = { ...item, route: { ...route, id: 'b', maxStops: 0, telegramChatId: '123456' } };

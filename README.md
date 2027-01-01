@@ -49,7 +49,7 @@ Nas configurações avançadas do painel administrativo, compare o custo das via
 
 ## Seleção automática opcional
 
-No painel administrativo, pare o monitor, ative o modo econômico e escolha **Automático**. Confira o limite da SearchApi antes de salvar. O monitor prioriza SerpAPI, FlightPowers e SearchApi, nessa ordem. Consulte as [regras de troca, cotas e recuperação](docs/fase-9.md).
+No painel administrativo, pare o monitor, ative o modo econômico e escolha **Automático**. Confira o limite da SearchApi antes de salvar. O monitor prioriza SerpAPI, FlightPowers e SearchApi, nessa ordem. Consulte as [regras de emergência e renovação](docs/fase-13a.md).
 
 ## FlightPowers no monitor
 
@@ -61,22 +61,15 @@ Veja o [relatório da Fase 8](docs/fase-8.md) para o comparativo e limites de us
 
 Use a chave X-RapidAPI-Key da Google Flights Live API em `FLIGHTPOWERS_API_KEY` no arquivo `.env`. Confira a assinatura BASIC e o saldo na RapidAPI antes de consultar. A chave da SearchApi é independente e vai em `SEARCHAPI_API_KEY`.
 
-Execute `npm run pilot:flightpowers -- AJU GRU 2027-02-26 2027-03-04` substituindo as datas por datas futuras. Omita a última data para buscar apenas ida. Cada execução válida faz um POST e reserva uma tentativa local antes do envio, inclusive em caso de erro. O limite cumulativo de 45 tentativas em `data/usage-flightpowers.json` aparece no painel administrativo. O piloto lê o saldo nos cabeçalhos de resposta e preserva cinco consultas quando essa informação está disponível. O contador local não reinicia automaticamente.
+Execute `npm run pilot:flightpowers -- AJU GRU 2027-02-26 2027-03-04` substituindo as datas por datas futuras. Omita a última data para buscar apenas ida. Cada execução válida faz um POST e reserva uma tentativa local antes do envio, inclusive em caso de erro. O limite cumulativo de 45 tentativas em `data/usage-flightpowers.json` aparece no painel administrativo. O piloto lê o saldo nos cabeçalhos de resposta e preserva cinco consultas quando essa informação está disponível. A primeira consulta após o prazo verifica a renovação pelos cabeçalhos da RapidAPI.
 
 O piloto informa o menor preço com datas e moeda BRL confirmadas e os nomes dos campos de voo disponíveis. Não envia alertas nem altera o monitor. Consulte os [exemplos da FlightPowers](https://flightpowers.com/guides/google-flights-prices-python).
 
-## Usar a SearchApi como alternativa
+## Reserva de emergência da SearchApi
 
-O padrão continua sendo a SerpAPI. Apenas um provedor recebe as pesquisas em cada execução. A troca é manual e vale para todas as viagens, inclusive as de outros usuários do mesmo servidor.
+Configure `SEARCHAPI_API_KEY` no ambiente do serviço e um teto cumulativo em `searchApiBudget`. Zero desativa a reserva. O saldo de cadastro é finito e não se renova. Preserve `data/usage-searchapi.json` e confira o saldo externo antes de alterar o teto.
 
-1. Consulte os créditos disponíveis na sua conta da [SearchApi](https://www.searchapi.io/pricing). Não presuma renovação mensal dos créditos de cadastro.
-2. Defina `SEARCHAPI_API_KEY` no arquivo local `.env` ou no ambiente do serviço. Use uma chave exclusiva desse provedor. Reinicie o painel para recarregar o ambiente. No Docker Compose, recrie o serviço após alterar o arquivo de ambiente.
-3. Com o monitor parado, abra **Configurações avançadas do monitor**, selecione **SearchApi · searchapi.io**, informe o limite de tentativas e salve. O limite começa em zero e precisa ser positivo para ativar o provedor.
-4. Execute `npm run doctor` no ambiente configurado. Ao iniciar o monitor, verifique o nome do provedor no painel. Para voltar, pare o monitor, selecione **SerpAPI**, salve e reinicie.
-
-Na configuração em arquivo, use `"flightProvider": "searchapi"` e `"searchApiBudget": 10` para autorizar até dez tentativas locais, por exemplo. O limite é cumulativo desde o último reset do provedor escolhido. Ele não adiciona créditos ao plano. Confira o saldo real antes de alterar o teto. Cada tentativa é reservada antes da chamada, incluindo erros. A SearchApi não tem sincronização, renovação ou distribuição diária automática nesta integração. O cache, o agrupamento, a agenda adaptativa e a proteção de 85% para buscas rápidas continuam disponíveis.
-
-O consumo fica em `data/usage-searchapi.json` para a SearchApi e em `data/usage.json` para a SerpAPI. Zerar o contador atua apenas no provedor ativo. A agenda e o histórico de alertas são compartilhados para evitar mensagens duplicadas. O histórico de preços identifica o provedor em `environment`. A integração usa o [calendário](https://www.searchapi.io/docs/google-flights-calendar-api) e a [busca de voos](https://www.searchapi.io/docs/google-flights-api) com preços em BRL.
+Use o modo **Automático**. Se as cotas da SerpAPI e da FlightPowers forem insuficientes, o Radar pode consultar uma viagem com partida em até três dias. O limite automático é um itinerário a cada 24 horas. Consulte os [critérios e exceções da Fase 13A](docs/fase-13a.md).
 
 ## Comparação de tarifas e desempenho
 

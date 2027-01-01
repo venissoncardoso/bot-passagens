@@ -43,7 +43,8 @@ function providerCard(q, factor) {
   }
   card.append(node('p', 'Cobertura estimada de ' + projection.coverage + ' dias completos.'));
   const margin = projection.margin;
-  if (margin == null) card.append(node('p', 'Sem renovação confirmada.'));
+  if (q.id === 'searchapi') card.append(node('p', 'Reserva de emergência sem renovação.'));
+  else if (margin == null) card.append(node('p', 'Sem renovação confirmada.'));
   else card.append(node('p', margin < 0 ? 'Faltariam ' + Math.abs(margin) + ' tentativas até a renovação.' :
     'Saldo previsto na renovação: ' + margin + '.', margin < 0 ? 'usage-warning' : 'usage-safe'));
   if (factor === 1 && margin != null && q.balance > 0) {
@@ -53,7 +54,7 @@ function providerCard(q, factor) {
       'Mantenha o volume atual até a próxima revisão.';
     card.append(node('p', advice));
   }
-  if (q.id === 'flightpowers') card.append(node('p','O limite local precisa de revisão manual na renovação.'));
+  if (q.id === 'flightpowers') card.append(node('p','A primeira busca após o prazo verifica a renovação. Confira o saldo se ela ficar inconclusiva.'));
   return card;
 }
 

@@ -411,7 +411,7 @@ export function localControl(base, customLaunch, customTelegram) {
         release = await acquireLock(new URL('data/monitor.lock', base));
         const usage = await readUsage(config);
         assertAvailable(config, usage);
-        if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
+        if (config.flightProvider !== 'flightpowers' && (!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
         await release(); release = null;
         const child = launch(config, ['--once']);
         job = { state: 'running', startedAt: new Date().toISOString(), exitCode: null };
@@ -445,7 +445,8 @@ export function localControl(base, customLaunch, customTelegram) {
         release = await acquireLock(new URL('data/monitor.lock', base));
         const usage = await readUsage(config);
         assertAvailable(config, usage);
-        if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
+        if (config.flightProvider === 'searchapi') throw Error('SearchApi é uma reserva sem renovação. Selecione Automático para monitoramento contínuo.');
+        if (config.flightProvider !== 'flightpowers' && !config.economyEnabled && usage.requests >= providerSettings(config).budget) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
         await release(); release = null;
         if (cancelled && (!await readMonitorAutoStart() || cancelled())) return;
         const child = launch(config, resume ? ['--resume'] : []);
@@ -517,6 +518,7 @@ export function localControl(base, customLaunch, customTelegram) {
         release = await acquireLock(new URL('data/monitor.lock', base));
         if (config.flightProvider === 'auto') throw Error('O modo automático usa contadores separados. Confira as cotas antes de selecionar um provedor manualmente.');
         if (config.flightProvider === 'flightpowers') throw Error('Confira a renovação na RapidAPI antes de redefinir a cota da FlightPowers.');
+        if (config.flightProvider === 'searchapi') throw Error('A SearchApi usa créditos sem renovação. O contador é cumulativo.');
         const next = { requests: 0, resetAt: new Date().toISOString() };
         const tempPath = new URL('data/usage.tmp', base);
         const usagePath = new URL(providerSettings(config).usage, base);
@@ -571,6 +573,7 @@ export function localControl(base, customLaunch, customTelegram) {
         if (!ownedActive.length) throw Error('Configure e salve pelo menos uma viagem ativa com datas futuras antes de buscar.');
         const usage = await readUsage(config);
         assertAvailable(config, usage);
+        if (config.flightProvider === 'searchapi') throw Error('Busca rápida indisponível para a reserva SearchApi.');
         const budget = providerSettings(config).budget;
         const todayUtc = new Date().toISOString().slice(0, 10);
         const needsSync = config.flightProvider === 'auto' || config.flightProvider === 'serpapi' && config.economyEnabled && (!usage.account || !usage.account.renewal ||

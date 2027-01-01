@@ -1,6 +1,7 @@
 import { providerSettings, supportsFlightPowers } from './provider-settings.js';
 import { flightPowersBalance } from './flightpowers-quota.js';
 import { requestLimit } from './planner.js';
+import { today, diffDays } from './core.js';
 
 export function failureDelay(error) {
   const status = Number(/HTTP (\d{3})/.exec(error?.message)?.[1]);
@@ -24,7 +25,17 @@ export async function chooseProvider({ config, due, primary, ceiling, routing, e
     return { id: 'serpapi', paused: ceiling - primary.requests < minimum };
   }
   const reason = cooling('serpapi') ? 'indisponibilidade temporária' : 'saldo insuficiente na SerpAPI';
+  let exhausted = false;
   for (const id of ['flightpowers', 'searchapi']) {
+    let emergency;
+    if (id === 'searchapi') {
+      if (!exhausted || quick || primary.syncFailed || !primary.account || cooling('serpapi')) continue;
+      emergency = due.filter(({ route, days }) => {
+        const lead = diffDays(today(route.timezone ?? config.timezone, now), days[0]);
+        return days.length === 1 && lead >= 0 && lead <= 3;
+      }).sort((a,b) => a.days[0].localeCompare(b.days[0]))[0];
+      if (!emergency || monthly - primary.requests >= (emergency.route.tripType === 'round_trip' ? 2 : 1)) continue;
+    }
     if (cooling(id) || (id === 'searchapi' && !config.searchApiBudget)) continue;
     if (id === 'flightpowers' && !due.every(({ route }) => supportsFlightPowers(route))) continue;
     const backend = providerSettings({ ...config, flightProvider: id });
@@ -34,9 +45,21 @@ export async function chooseProvider({ config, due, primary, ceiling, routing, e
       usage = await readUsage(backend);
       if (!Number.isSafeInteger(usage?.requests) || usage.requests < 0) continue;
       available = backend.budget - usage.requests;
-      if (id === 'flightpowers') available = flightPowersBalance(usage, now).available;
+      if (id === 'flightpowers') {
+        const balance = flightPowersBalance(usage, now);
+        available = balance.available;
+        if (balance.verify && !quick) return { id, backend, usage, limit: usage.requests + 1, reason };
+        exhausted = !balance.blocked && available === 0;
+      }
     } catch { continue; }
-    const cost = id === 'flightpowers' ? 1 : minimum;
+    if (emergency) {
+      const cost = emergency.route.tripType === 'round_trip' ? 2 : 1;
+      if (available < cost || (usage.lastEmergencyAt != null &&
+          !(now.getTime() - Date.parse(usage.lastEmergencyAt) >= 86400000))) continue;
+      return { id, backend, usage, limit: usage.requests + cost, emergency,
+        reason: 'partida em até três dias e cotas dos dois provedores insuficientes' };
+    }
+    const cost = 1;
     if (available < cost) continue;
     const limit = Math.min(requestLimit(backend.budget, quick), usage.requests + available);
     if (limit - usage.requests < cost) return { id: 'serpapi', paused: true };

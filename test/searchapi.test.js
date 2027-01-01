@@ -105,7 +105,7 @@ test('ciclo SearchApi confirma ida e volta, preserva cota da SerpAPI e interromp
     assert.equal(data.provider, 'SearchApi');
     assert.equal(data.usage.requests, 3);
   } finally { await new Promise(resolve => server.close(resolve)); }
-  await controller.resetUsage();
-  assert.equal((await controller.get()).usage.requests, 0);
+  await assert.rejects(controller.resetUsage(), /sem renovação/);
+  assert.equal((await controller.get()).usage.requests, 3);
   assert.equal(JSON.parse(await readFile(join(dir, 'data/usage.json'), 'utf8')).requests, 111);
 });

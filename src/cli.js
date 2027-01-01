@@ -2,7 +2,7 @@ import { flightPowersBalance } from './flightpowers-quota.js';
 import { cycleMeter, mergeConsumption, readConsumption } from './consumption.js';
 import { chooseProvider, failureDelay, itineraryKey } from './provider-routing.js';
 import { providerSettings } from './provider-settings.js';
-import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey } from './economy.js';
+import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey, nextWait } from './economy.js';
 import { confirmReturns } from './return-search.js';
 import { readHistoryRecords, appendQuote } from './history.js';
 import { acquireLock, waitForCycle } from './lock.js';
@@ -94,6 +94,7 @@ if (demo) {
     };
     let usage;
     const once = testAlert || process.argv.includes('--once');
+    if (initialProvider === 'searchapi' && (!once || scopedQuickSearch || testAlert)) throw Error('SearchApi é uma reserva sem renovação. Use o modo automático ou uma consulta manual única.');
     const tickMinutes = () => config.economyEnabled ? Math.min(config.intervalMinutes, 360) : config.intervalMinutes;
     let ceiling;
     const limit = () => ceiling;
@@ -109,6 +110,7 @@ if (demo) {
       return adapters.get(backend.id);
     };
     const makeAdapter = () => provider(process.env, () => reserveUsage(usage, limit(), async value => {
+      if (automatic && backend.id === 'searchapi') value.lastEmergencyAt = new Date().toISOString();
       if (config.economyEnabled && usage.daily) usage.daily.spent++;
       progress = Date.now();
       await saveUsage(value);
@@ -290,18 +292,22 @@ if (demo) {
       const economy = config.economyEnabled && !testAlert;
       const schedulePath = new URL('data/schedule.json', root);
       const schedule = economy ? await readJsonFile(schedulePath, {}) : {};
-      const due = economy && !once ? dueRoutes(active, schedule) : active;
+      let due = economy && !once ? dueRoutes(active, schedule) : active;
       if (config.economyEnabled && search.account && due.length && !(routing?.until?.serpapi > Date.now())) {
         if (!await syncAccount(usage, search.account)) console.warn('Saldo remoto indisponível. Mantendo o contador local.');
       }
       ceiling = cycleLimit(usage, { ...config, requestBudget: backend.budget }, { quick: scopedQuickSearch, manual: once });
-      if (bundled) ceiling = Math.min(ceiling, usage.requests + flightPowersBalance(usage).available);
+      if (bundled) {
+        const balance = flightPowersBalance(usage);
+        ceiling = balance.verify && !scopedQuickSearch ? usage.requests + 1 : Math.min(ceiling, usage.requests + balance.available);
+      }
       if (config.economyEnabled && !bundled) await saveUsage(usage);
       if (automatic && due.length) {
         const choice = await chooseProvider({ config, due, primary: usage, ceiling, routing,
-          env: process.env, quick: scopedQuickSearch,
+          env: process.env, quick: scopedQuickSearch || testAlert,
           readUsage: candidate => readJsonFile(new URL(candidate.usage, root), { requests: 0 }) });
         if (choice.backend) {
+          if (choice.emergency) due = [choice.emergency];
           backend = choice.backend;
           usagePath = new URL(backend.usage, root);
           adminAlertsPath = adminPath();
@@ -332,7 +338,7 @@ if (demo) {
         if (remaining() <= 0) await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
         await sendDigests();
         switches = 0;
-        const wait = Math.min(tickMinutes(), remaining() <= 0 ? 60 : 360) * 60000;
+        const wait = nextWait(active, schedule, Math.min(tickMinutes(), remaining() <= 0 ? 60 : 360) * 60000);
         runtime.phase = 'waiting';
         runtime.nextRunAt = new Date(Date.now() + wait).toISOString();
         await saveRuntime();
@@ -343,6 +349,7 @@ if (demo) {
         continue;
       }
       const activeRoutes = economy ? groupRoutes(due) : due;
+      if (automatic && backend.id === 'searchapi') activeRoutes.splice(1);
       if (usage.requests >= limit()) {
         await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
         if (scopedQuickSearch) process.exitCode = config.economyEnabled ? 2 : 1;
@@ -592,7 +599,7 @@ if (demo) {
         await saveRouting(routing);
       }
       const sample = meter.result(failures);
-      const spent = usage.requests - baseline;
+      const spent = bundled ? sample.requests : usage.requests - baseline;
       if (!testAlert && (sample.requests || sample.saved)) {
         try {
           const history = await readConsumption(root);
@@ -610,6 +617,7 @@ if (demo) {
             else if (schedule[key]) next[key] = schedule[key];
           }
           await writeJsonAtomic(new URL(`data/schedule.${pidTag}.tmp`, root), schedulePath, next);
+          Object.assign(schedule, next);
         }
         console.log(`Economia no ciclo: ${(usage.saved ?? 0) - savedBefore} consultas reutilizadas.`);
       }
@@ -621,7 +629,8 @@ if (demo) {
         runtime.cycleCosts = [...(runtime.cycleCosts ?? []), spent].slice(-7);
       }
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';
-      runtime.nextRunAt = runtime.phase === 'waiting' ? new Date(Date.now() + tickMinutes() * 60000).toISOString() : null;
+      const pause = economy ? nextWait(active, schedule, tickMinutes() * 60000) : tickMinutes() * 60000;
+      runtime.nextRunAt = runtime.phase === 'waiting' ? new Date(Date.now() + pause).toISOString() : null;
       await saveRuntime();
       console.log(`${new Date().toISOString()}: ${found} ofertas confirmadas; ${failures} consultas com erro; ${alertFailures} alertas com falha; ${alertsSent} alertas concluídos; ${usage.requests}/${backend.budget} tentativas usadas neste projeto.`);
       if (retryDelay && switches < 2 && !attempted.size && !emptyCalendars.size && !abort.signal.aborted) {
@@ -635,7 +644,7 @@ if (demo) {
       if (process.argv.includes('--once')) { if (failures || alertFailures || abort.signal.aborted) process.exitCode = 1; break; }
       await releaseCycle();
       releaseCycle = null;
-      try { await sleep(tickMinutes() * 60000, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
+      try { await sleep(pause, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
     }
   } catch (error) { runtime.phase = 'error'; runtime.lastError = error.message; console.error(error.message); process.exitCode = 1; } finally {
     runtime = { ...runtime, phase: runtime.phase === 'error' ? 'error' : 'stopped', nextRunAt: null };
