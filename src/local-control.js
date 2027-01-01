@@ -319,6 +319,7 @@ export function localControl(base, customLaunch, customTelegram) {
       let consumption = null;
       try {
         consumption = consumptionReport(await readConsumption(base), quotas, routes, config.timezone);
+        if (!config.economyEnabled) for (const provider of consumption.providers) provider.intervalFactor = 1;
       } catch { /* Um histórico inválido não deve impedir a administração do monitor. */ }
       return {
         config, routes, job, selectedProvider, quotas, consumption,

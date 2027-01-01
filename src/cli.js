@@ -1,5 +1,6 @@
 import { flightPowersBalance } from './flightpowers-quota.js';
-import { cycleMeter, mergeConsumption, readConsumption } from './consumption.js';
+import { cycleMeter, mergeConsumption, readConsumption, consumptionReport } from './consumption.js';
+import { quotaOverview } from './quotas.js';
 import { chooseProvider, failureDelay, itineraryKey } from './provider-routing.js';
 import { providerSettings } from './provider-settings.js';
 import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey, nextWait } from './economy.js';
@@ -124,7 +125,7 @@ if (demo) {
       },
       providerName: backend.id, signal: abort.signal, canRetry: () => remaining() > reserved,
       cacheEnabled: () => config.economyEnabled && !testAlert,
-      onHit: saved
+      onHit: () => { meter.cacheHit(); usage.saved = (usage.saved ?? 0) + 1; }
     });
     let search = adapter();
     const routingPath = new URL('data/provider-routing.json', root);
@@ -292,6 +293,15 @@ if (demo) {
       const economy = config.economyEnabled && !testAlert;
       const schedulePath = new URL('data/schedule.json', root);
       const schedule = economy ? await readJsonFile(schedulePath, {}) : {};
+      if (economy && !once) {
+        try {
+          const quotas = await quotaOverview(config, process.env, async () => usage, [backend.id]);
+          const report = consumptionReport(await readConsumption(root), quotas, [], config.timezone);
+          for (const item of active) item.intervalFactor = report.providers[0].intervalFactor;
+        } catch {
+          console.warn('Projeção indisponível. Mantendo os intervalos normais.');
+        }
+      }
       let due = economy && !once ? dueRoutes(active, schedule) : active;
       if (config.economyEnabled && search.account && due.length && !(routing?.until?.serpapi > Date.now())) {
         if (!await syncAccount(usage, search.account)) console.warn('Saldo remoto indisponível. Mantendo o contador local.');

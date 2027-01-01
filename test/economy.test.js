@@ -42,6 +42,18 @@ test('teto rápido, saldo remoto e crédito acumulado para passagens de ida e vo
   assert.equal(cycleLimit(usage, config, { manual: true, now }), 0);
 });
 
+test('agenda adaptativa protege os próximos 30 dias e limita o intervalo a 96 horas', () => {
+  const route = {id:'a',timezone:'America/Fortaleza'};
+  const start = new Date('2027-01-01T12:00:00Z');
+  const schedule = {[scheduleKey(route)]:start.toISOString()};
+  for (const [day,factor,hours] of [['2027-01-31',1.5,12],['2027-02-01',1.25,30],
+    ['2027-02-01',1.5,36],['2027-04-01',1.5,72],['2027-07-01',1.5,96]]) {
+    const active = [{route,days:[day],intervalFactor:factor}];
+    assert.equal(nextWait(active,schedule,100*3600000,start),hours*3600000);
+    assert.equal(dueRoutes(active,{},start).length,1);
+  }
+});
+
 test('agenda respeita faixas, alterações e grupos com filtros locais independentes', () => {
   assert.deepEqual([121,120,61,60,31,30,16,15].map(intervalHours), [72,48,48,24,24,12,12,6]);
   const route = { id: 'a', origins: ['AJU'], destinations: ['GRU'], tripType: 'one_way', adults: 1, timezone: config.timezone };

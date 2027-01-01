@@ -17,12 +17,33 @@ function node(tag, text, className) {
   return el;
 }
 
-function providerCard(q, factor) {
+// Primeiro dia em que o saldo não cobriria toda a demanda projetada.
+export function shortfallDay(q, day, factor = 1) {
+  const estimate = forecast(q, factor);
+  if (!estimate || !(estimate.margin < 0) || q.id === 'searchapi') return null;
+  const pace = q.rate * factor;
+  const offset = Math.floor((q.balance + Math.min(q.todaySpent, pace)) / pace + 1e-9);
+  return new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10);
+}
+
+function providerCard(q, factor, day) {
   const card = node('article', null, 'usage-card');
   card.append(node('strong', q.label), node('p', q.balance == null ? (q.disabled ? 'Limite desativado' : 'Saldo indisponível') :
     fmt(q.balance) + ' tentativas disponíveis', 'usage-balance'));
   card.append(node('p', q.requests + ' tentativas · ' + q.saved + ' evitadas · ' + q.failures + ' falhas'));
+  if (q.saved) {
+    const legacy = q.saved - (q.cacheHits ?? 0) - (q.shared ?? 0);
+    card.append(node('p', fmt(100 * q.saved / (q.requests + q.saved)) + '% de economia · ' +
+      (q.cacheHits ?? 0) + ' por cache · ' + (q.shared ?? 0) + ' por compartilhamento' +
+      (legacy ? ' · ' + legacy + ' sem classificação' : '')));
+  }
   if (q.efficiency != null) card.append(node('p', fmt(q.efficiency) + ' ofertas por tentativa'));
+  if (q.id === 'searchapi') {
+    card.append(node('p', 'Reserva de emergência sem renovação. Fora da simulação.'));
+    return card;
+  }
+  if (q.intervalFactor > 1) card.append(node('p', 'Modo econômico · intervalo até ' +
+    fmt(100 * (q.intervalFactor - 1)) + '% maior para partidas a mais de 30 dias.', 'usage-warning'));
   if (q.rate) card.append(node('p', fmt(q.rate) + ' tentativas/dia nos últimos ' + q.days + ' dias completos'));
   const projection = forecast(q, factor);
   if (q.balance == null) return card;
@@ -43,8 +64,9 @@ function providerCard(q, factor) {
   }
   card.append(node('p', 'Cobertura estimada de ' + projection.coverage + ' dias completos.'));
   const margin = projection.margin;
-  if (q.id === 'searchapi') card.append(node('p', 'Reserva de emergência sem renovação.'));
-  else if (margin == null) card.append(node('p', 'Sem renovação confirmada.'));
+  const shortage = shortfallDay(q, day, factor);
+  if (shortage) card.append(node('p', 'Risco de saldo insuficiente a partir de ' + date(shortage) + '.', 'usage-warning'));
+  if (margin == null) card.append(node('p', 'Sem renovação confirmada.'));
   else card.append(node('p', margin < 0 ? 'Faltariam ' + Math.abs(margin) + ' tentativas até a renovação.' :
     'Saldo previsto na renovação: ' + margin + '.', margin < 0 ? 'usage-warning' : 'usage-safe'));
   if (factor === 1 && margin != null && q.balance > 0) {
@@ -81,9 +103,9 @@ export function renderConsumption(root, report) {
   function simulate(factor) {
     root.factor = factor;
     for (const [button, value] of buttons) button.setAttribute('aria-pressed', String(value === factor));
-    cards.replaceChildren(...report.providers.map(p => providerCard(p, factor)));
+    cards.replaceChildren(...report.providers.map(p => providerCard(p, factor, report.day)));
   }
-  if (report.providers.some(p => forecast(p))) {
+  if (report.providers.some(p => p.id !== 'searchapi' && forecast(p))) {
     for (const [label, value] of [['−25%',0.75],['Atual',1],['+25%',1.25],['+50%',1.5],['Dobro',2]]) {
       const button = node('button',label,'plain');
       button.type = 'button';

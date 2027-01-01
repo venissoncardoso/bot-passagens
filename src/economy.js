@@ -78,7 +78,9 @@ export function scheduleKey(route) {
 function scheduledRoutes(active, schedule, now) {
   return active.map(item => {
     const { route, days } = item;
-    const hours = intervalHours(diffDays(today(route.timezone, now), days[0]));
+    const lead = diffDays(today(route.timezone, now), days[0]);
+    const factor = lead > 30 ? item.intervalFactor ?? 1 : 1;
+    const hours = Math.min(96, intervalHours(lead) * factor);
     const last = schedule[scheduleKey(route)];
     const due = last ? Date.parse(last) + hours * 3600000 : 0;
     return { ...item, due, hours };

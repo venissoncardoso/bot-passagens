@@ -45,7 +45,7 @@ Em configurações avançadas, consulte o estado do monitor, os incidentes e as 
 
 ## Consumo e previsão de cotas
 
-Nas configurações avançadas do painel administrativo, compare o custo das viagens, as consultas evitadas e o rendimento de cada provedor. Após três dias completos de coleta, simule mudanças de volume antes de ajustar a agenda. Consulte as [regras de cálculo e limitações](docs/fase-10.md).
+Nas configurações avançadas do painel administrativo, compare o custo das viagens, o uso do cache e as consultas compartilhadas. Após três dias completos, simule mudanças de volume e consulte o primeiro dia previsto de saldo insuficiente. Veja as [regras da agenda adaptativa](docs/fase-13b.md) e o [cálculo do consumo](docs/fase-10.md).
 
 ## Seleção automática opcional
 
