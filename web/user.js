@@ -1,6 +1,6 @@
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker, monthMatrix } from './date-range-picker.js';
-import { buildPriceStats, fareAdvice, adviceText, priceInsightFor, bestDayOffer, buildPriceCalendar } from './price-insights.js';
+import { buildPriceStats, fareAdvice, adviceText, adviceResults, priceInsightFor, bestDayOffer, buildPriceCalendar } from './price-insights.js';
 
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -502,8 +502,9 @@ function dedupeRecords(records) {
   return [...unique.values()];
 }
 
-function sortRecords(records) {
+function sortRecords(records, adviceFor) {
   const mode = $('u-sort')?.value || 'price';
+  if (mode === 'score') return [...records].sort((a,b) => (adviceFor(b)?.score ?? -1) - (adviceFor(a)?.score ?? -1) || a.price - b.price);
   if (mode === 'price') return [...records].sort((a, b) => a.price - b.price || (a.stops ?? 99) - (b.stops ?? 99) || a.departure.localeCompare(b.departure));
   if (mode === 'departure') return [...records].sort((a, b) => a.departure.localeCompare(b.departure) || a.price - b.price || b.checkedAt.localeCompare(a.checkedAt));
   return [...records].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
@@ -727,6 +728,26 @@ function renderPriceCalendar(records, targetPrice = null) {
   host.append(nav, wdRow, grid, leg);
 }
 
+function renderAdviceResults(records, zone) {
+  const root = $('u-advice-results');
+  if (!root) return;
+  const results = adviceResults(records,zone);
+  root.replaceChildren();
+  if (!results.length) root.textContent = 'Ainda não há sugestões de compra ou espera registradas para esta seleção.';
+  for (const r of results) {
+    const card = document.createElement('article');
+    const title = document.createElement('strong');
+    title.textContent = r.action + ' · ' + r.hours + ' h';
+    const changes = r.favorable + r.unfavorable;
+    const rate = document.createElement('span');
+    rate.textContent = changes ? `${r.favorable} de ${changes} variações favoráveis (${Math.round(100*r.favorable/changes)}%)` : 'Sem variações avaliáveis';
+    const detail = document.createElement('small');
+    detail.textContent = `${r.unchanged} sem mudança · ${r.pending} em análise · ${r.missing} sem nova cotação`;
+    card.append(title,rate,detail);
+    root.append(card);
+  }
+}
+
 function renderOffers() {
   const routeFilter = $('u-route-filter')?.value || '';
   const historyRecords = routeFilter ? offersData.filter(o => o.routeId === routeFilter) : offersData;
@@ -751,6 +772,13 @@ function renderOffers() {
   const deduped = Boolean($('u-dedupe')?.checked);
   const zone = session?.timezone ?? 'America/Sao_Paulo';
   const dateStats = buildPriceStats(offersData, { timeZone: zone, byDate: true });
+  renderAdviceResults(selectedDateFilter ? historyRecords.filter(o => o.departure.slice(0,10) === selectedDateFilter) : historyRecords,zone);
+  const adviceCache = new Map();
+  const adviceFor = o => {
+    if (!o.current || o.ageBand === 'older') return null;
+    if (!adviceCache.has(o)) adviceCache.set(o, fareAdvice(o,dateStats,targetFor(o),zone));
+    return adviceCache.get(o);
+  };
   const allStats = buildPriceStats(offersData, { timeZone: session?.timezone ?? 'America/Sao_Paulo' });
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
@@ -765,7 +793,7 @@ function renderOffers() {
       bestBanner.hidden = true;
     }
   }
-  const tableList = sortRecords(deduped ? dedupeRecords(records) : records);
+  const tableList = sortRecords(deduped ? dedupeRecords(records) : records, adviceFor);
   let inTarget = 0, aboveTarget = 0;
   const distinctTargets = new Set();
   for (const o of tableList) {
@@ -853,7 +881,7 @@ function renderOffers() {
       priceTd.append(avgTag);
     }
     if (o.current && o.ageBand !== 'older') {
-      const advice = fareAdvice(o, dateStats, target, zone);
+      const advice = adviceFor(o);
       if (advice) {
         const note = document.createElement('small');
         note.style.display = 'block';
@@ -1288,6 +1316,7 @@ async function showGuestForm(botUsername = '', message = '', { enterSetup = fals
   session = null;
   if (enterSetup) guestEnteredSetup = true;
   offersData = [];
+  $('u-advice-results')?.replaceChildren();
   selectedDateFilter = '';
   calMonthKey = '';
   currentPage = 1;

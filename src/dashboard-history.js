@@ -29,6 +29,9 @@ export async function history(path, routes, timezone, { onlyOwned = false } = {}
       item.current = current.has(record);
       const route = byId.get(record.routeId);
       item.comparable = Boolean(route && confirmedTrip(record) && offerMatchesRoute(record, route) && matchesFilters(record, route));
+      if (item.comparable && ['Considerar compra','Aguardar','Acompanhar'].includes(record.decision)) {
+        item.decision = record.decision;
+      }
       if (item.current) {
         const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(item.checkedAt)) / 60000));
         item.ageLabel = minutes < 1 ? 'Agora' : minutes < 60 ? `Há ${minutes} min` : `Há ${Math.floor(minutes / 60)} h`;

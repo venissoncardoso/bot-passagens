@@ -1930,6 +1930,11 @@ input, select {
   padding: 3px 8px;
   border-radius: 999px;
 }
+.advice-review { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: .88rem; line-height: 1.5; }
+.advice-review summary { cursor: pointer; font-weight: 650; }
+#u-advice-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+#u-advice-results article { background: var(--surface-subtle); padding: 10px; border-radius: 8px; }
+#u-advice-results strong, #u-advice-results small { display: block; }
 .best-day-banner {
   margin: 0 0 14px;
   padding: 10px 14px;

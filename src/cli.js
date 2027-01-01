@@ -500,12 +500,14 @@ if (demo) {
               if (returnDate && !testAlert && !offer.returnLeg) continue;
               const checkedAt = new Date().toISOString();
               const tcField = (route.travelClass ?? 1) > 1 ? { travelClass: route.travelClass } : {};
-              if (!testAlert) await appendQuote(root, { checkedAt, environment: backend.id, routeId: route.id, routeName: route.name, tripType: route.tripType, ...(returnDate ? { returnDate } : {}), ...tcField, adults: route.adults, ...offer });
-              if (!testAlert && !matchesFilters(offer, route)) continue;
+              const eligibleOffer = testAlert || matchesFilters(offer, route);
+              const sample = { ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) };
+              const advice = eligibleOffer ? fareAdvice(sample, dateStats, route.maxPrice, config.timezone) : null;
+              if (!testAlert) await appendQuote(root, { ...sample, environment: backend.id, routeName: route.name,
+                ...(advice ? { decision: advice.action, opportunityScore: advice.score } : {}) });
+              if (!eligibleOffer) continue;
               meter.offer(JSON.stringify([offer.key, offer.returnLeg?.departure, route.adults, route.travelClass]));
               found++;
-              const sample = { ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) };
-              const advice = fareAdvice(sample, dateStats, route.maxPrice, config.timezone);
               const priceInsight = priceInsightFor(sample, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
               const quoted = { ...offer, ...(advice ? { advice } : {}), adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
               if (testAlert) {

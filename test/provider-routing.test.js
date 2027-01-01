@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { chooseProvider, failureDelay, itineraryKey } from '../src/provider-routing.js';
 import { reportedProvider } from '../src/provider-settings.js';
 import { cleanConfig } from '../src/local-control.js';
-import { cp, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { resolveRoutes } from '../src/core.js';
+import { history } from '../src/dashboard-history.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -67,7 +69,6 @@ async function sandbox(t, emergency = false) {
   const departure = emergency ? new Date(Date.now()+2*86400000).toISOString().slice(0,10) : day;
   await writeFile(join(dir,'config.json'),JSON.stringify({...config,startDate:departure,endDate:departure}));
   if (emergency) {
-    const {mkdir} = await import('node:fs/promises');
     await mkdir(join(dir,'data'));
     await writeFile(join(dir,'data/usage-flightpowers.json'),'{"requests":45}');
   }
@@ -103,11 +104,27 @@ async function sandbox(t, emergency = false) {
         airline:'LATAM',stops:0}]);
       throw Error('serviço inesperado');
     };`);
-  return {run(scenario,extra={}) {
+  return {dir,run(scenario,extra={}) {
     execFileSync(process.execPath,['--import','./mock.mjs','src/cli.js','--once'],{
       cwd:dir, timeout:10000,env:{SystemRoot:process.env.SystemRoot ?? '',...env,SCENARIO:scenario,...extra},stdio:"pipe"});
   },read:name=>readFile(join(dir,name),'utf8')};
 }
+test('monitor grava nota e decisão original, e o painel restringe os dados à viagem do titular',async t=>{
+  const box = await sandbox(t);
+  const file = join(box.dir,'data/history.jsonl');
+  const [route] = resolveRoutes(config);
+  await mkdir(join(box.dir,'data'));
+  const prior = [1,2,3].map(days=>JSON.stringify({routeId:route.id,origin:'AJU',destination:'GRU',
+    departure:day+'T03:40',checkedAt:new Date(Date.now()-days*86400000).toISOString(),price:625,stops:0}));
+  await writeFile(file,prior.join('\n')+'\n');
+  box.run('renewed');
+  const last = JSON.parse((await readFile(file,'utf8')).trim().split('\n').at(-1));
+  assert.equal(last.opportunityScore,80);
+  assert.equal(last.decision,'Considerar compra');
+  const read = routes=>history(file,routes,config.timezone,{onlyOwned:true});
+  assert.equal((await read([{...route,maxPrice:100}])).records.at(-1).decision,last.decision);
+  assert.equal((await read([])).records.length,0);
+});
 test('esgotamento e renovação trocam o provedor sem repetir oferta nem misturar contadores', async t => {
   const box=await sandbox(t);
   box.run('emptyBudget');
