@@ -558,6 +558,8 @@ h2 {
   transition: background .15s, border-color .15s;
 }
 .landing-secondary-btn:hover { background: var(--surface-muted); }
+.login-bot-link { display: inline-flex; margin-bottom: 10px; }
+.monitor-action-help { margin: -10px 0 16px; }
 
 .user-hero-bar {
   display: flex;
@@ -651,7 +653,7 @@ h2 {
 }
 .summary-mini-metrics span {
   display: block;
-  font-size: .65rem;
+  font-size: .75rem;
   font-weight: 600;
   color: var(--text-subtle);
   letter-spacing: .04em;
@@ -1097,7 +1099,7 @@ button.radar-tool[aria-pressed="true"] { color:var(--accent-text); background:va
   border-radius: 10px;
 }
 .metrics article span {
-  font-size: .75rem;
+  font-size: .8rem;
   font-weight: 500;
   color: var(--text-subtle);
 }
@@ -1403,11 +1405,15 @@ input, select {
 .date-trigger-value.is-placeholder { color: var(--text-subtle); font-weight: 400; }
 .date-trigger-icon { color: var(--text-subtle); flex-shrink: 0; }
 .date-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: 40;
-  width: min(100%, 410px);
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 1000;
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -1603,12 +1609,16 @@ input, select {
 .date-day.is-range-end { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .date-day.is-start.is-end { border-radius: 9px; }
 .date-popover-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
   padding-top: 10px;
+  background: var(--surface);
   border-top: 1px solid var(--border);
 }
 .date-popover-footer .hint { margin: 0; font-size: .8rem; }
@@ -2249,7 +2259,7 @@ footer {
   .summary-mini-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
   .metrics article { padding: 13px; }
-  .metrics article span { font-size: .65rem; }
+  .metrics article span { font-size: .75rem; }
   .metrics article strong { font-size: 1.25rem; margin: 7px 0 3px; }
   .metrics article small { font-size: .73rem; }
 

@@ -135,6 +135,7 @@ export function airportPicker(catalog, form, { onChange } = {}) {
       fill(codes) { input.value=''; input.setCustomValidity(''); selected=[...(codes ?? []).filter(Boolean)]; paint(true); },
       setSelection(codes) { input.value=''; input.setCustomValidity(''); selected=[...(codes ?? []).filter(Boolean)]; paint(false); },
       confirmPending(label) { if(input.value.trim()) { add(); if(input.value.trim()) throw Error(`Confirme ${label} digitado antes de salvar.`); } },
+      focus: () => input.focus(),
       selection: () => [...selected],
       expanded: () => expandDestinations(selected)
     };
@@ -187,12 +188,16 @@ export function airportPicker(catalog, form, { onChange } = {}) {
     },
     values() {
       originSide.confirmPending('a origem');
-      destinationSide.confirmPending('o destino');
       const origins = originSide.expanded();
+      if(!origins.length) { originSide.focus(); throw Error('Adicione pelo menos um aeroporto de origem.'); }
+
+      destinationSide.confirmPending('o destino');
       const destinations = destinationSide.expanded();
-      if(!origins.length) throw Error('Adicione pelo menos um aeroporto de origem.');
-      if(!destinations.length) throw Error('Adicione pelo menos um aeroporto de destino.');
-      if(origins.some(o => destinations.includes(o))) throw Error('Um mesmo aeroporto não pode estar na origem e no destino.');
+      if(!destinations.length) { destinationSide.focus(); throw Error('Adicione pelo menos um aeroporto de destino.'); }
+      if(origins.some(o => destinations.includes(o))) {
+        destinationSide.focus();
+        throw Error('Um mesmo aeroporto não pode estar na origem e no destino.');
+      }
       return {
         origin: origins[0],
         origins,

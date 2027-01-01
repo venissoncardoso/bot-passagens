@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDatePick, diffDaysIso, formatBrDate, formatShortBrDate, monthMatrix, parseIsoDate } from '../web/date-range-picker.js';
+import { applyDatePick, calendarDateForKey, diffDaysIso, formatBrDate, formatShortBrDate, monthMatrix, parseIsoDate } from '../web/date-range-picker.js';
 
 test('formata e valida datas ISO para exibição em pt-BR e calcula diferença em dias', () => {
   assert.equal(formatBrDate('2027-01-05'), '05/01/2027');
@@ -21,6 +21,17 @@ test('gera matriz mensal alinhada em semanas de 7 dias', () => {
   assert.equal(days.at(-1), '2027-01-31');
   // 2027-01-01 é sexta-feira (índice 5)
   assert.equal(jan2027.indexOf('2027-01-01'), 5);
+});
+
+test('navega pelo calendário com setas e limites semanais', () => {
+  assert.equal(calendarDateForKey('2027-03-10', 'ArrowLeft'), '2027-03-09');
+  assert.equal(calendarDateForKey('2027-03-10', 'ArrowRight'), '2027-03-11');
+  assert.equal(calendarDateForKey('2027-03-10', 'ArrowUp'), '2027-03-03');
+  assert.equal(calendarDateForKey('2027-03-10', 'ArrowDown'), '2027-03-17');
+  assert.equal(calendarDateForKey('2027-03-10', 'Home'), '2027-03-07');
+  assert.equal(calendarDateForKey('2027-03-10', 'End'), '2027-03-13');
+  assert.equal(calendarDateForKey('2027-03-10', 'Enter'), null);
+  assert.equal(calendarDateForKey('invalida', 'ArrowRight'), null);
 });
 
 test('selecionar ida avança automaticamente para a volta e mantém calendário aberto até clicar OK', () => {

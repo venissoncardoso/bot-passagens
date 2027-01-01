@@ -1,6 +1,8 @@
 import { renderConsumption } from './consumption.js';
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker } from './date-range-picker.js';
+import { getTabNavigationTarget } from './tab-navigation.js';
+import { hasMonitorReadyRoute } from './monitor-readiness.js';
 const controlForm = document.getElementById('search-config');
 const controlFeedback = document.getElementById('control-feedback');
 const controlNotice = document.getElementById('control-notice');
@@ -19,6 +21,7 @@ function setAdminDirty(next) {
 const searchButton = document.getElementById('run-search');
 const startMonitorButton = document.getElementById('start-monitor');
 const stopMonitorButton = document.getElementById('stop-monitor');
+const monitorStartHelp = document.getElementById('monitor-start-help');
 const resetUsageButton = document.getElementById('reset-usage');
 const clearHistoryButton = document.getElementById('clear-history');
 const testTelegramButton = document.getElementById('test-telegram');
@@ -325,6 +328,7 @@ function renderRouteTabs() {
     btn.className = 'route-tab' + (route.enabled === false ? ' paused' : '');
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', String(index === activeRouteIndex));
+    btn.tabIndex = index === activeRouteIndex ? 0 : -1;
     const displayName = route.customName?.trim() || autoTripTitle(route, index);
     const title = document.createElement('strong');
     title.textContent = (route.enabled === false ? '○ ' : '● ') + displayName;
@@ -338,6 +342,17 @@ function renderRouteTabs() {
     meta.textContent = `${origs} ${arrow} ${dests} · ${route.adults ?? 1} ad.${suffix}`;
     btn.append(title, meta);
     btn.addEventListener('click', () => switchRoute(index));
+    btn.addEventListener('keydown', event => {
+      const targetIndex = getTabNavigationTarget(event.key, index, routesDraft.length);
+      if (targetIndex === null) return;
+      event.preventDefault();
+      switchRoute(targetIndex)
+        .then(() => routeTabs.querySelector('[role="tab"][aria-selected="true"]')?.focus())
+        .catch(error => {
+          setControlFeedback(error.message, 'error');
+          routeTabs.querySelector('[role="tab"][aria-selected="true"]')?.focus();
+        });
+    });
     routeTabs.append(btn);
   });
   if (addRouteButton) addRouteButton.disabled = demoDisabled || controlsLocked || routesDraft.length >= 10;
@@ -467,6 +482,11 @@ function syncControls(result) {
   const monitor = result.monitor ?? {};
   const monitorManaged = Boolean(monitor.managed);
   const monitorActive = Boolean(monitor.active);
+  const configuredRoutes = result.routes?.length ? result.routes : [lastConfig ?? {}];
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const monitorReady = hasMonitorReadyRoute(configuredRoutes, today);
+  const providerUnavailable = lastConfig?.flightProvider === 'searchapi';
   controlsLocked = jobRunning || monitorActive;
   saveButton.disabled = controlsLocked;
   searchButton.disabled = controlsLocked;
@@ -480,8 +500,17 @@ function syncControls(result) {
   if (startMonitorButton && stopMonitorButton) {
     startMonitorButton.hidden = monitorManaged;
     stopMonitorButton.hidden = !monitorManaged;
-    startMonitorButton.disabled = controlsLocked || lastConfig?.flightProvider === 'searchapi';
+    startMonitorButton.disabled = controlsLocked || providerUnavailable || !monitorReady;
     stopMonitorButton.disabled = !monitorManaged || monitor.state === 'stopping';
+  }
+  if (monitorStartHelp) {
+    const showHelp = !monitorManaged && !controlsLocked && (providerUnavailable || !monitorReady);
+    monitorStartHelp.hidden = !showHelp;
+    monitorStartHelp.textContent = providerUnavailable
+      ? 'A SearchApi permite apenas buscas avulsas. Escolha outro provedor para iniciar o monitor contínuo.'
+      : 'Salve uma viagem ativa com origem, destino e datas futuras para iniciar o monitor.';
+    if (showHelp) startMonitorButton?.setAttribute('aria-describedby', 'monitor-start-help');
+    else startMonitorButton?.removeAttribute('aria-describedby');
   }
   const prevMonitorState = lastMonitorState;
   if (prevMonitorState && prevMonitorState !== monitor.state) document.getElementById('refresh').click();
@@ -776,6 +805,12 @@ field('routeEnabled')?.addEventListener('change', () => {
 field('maxDetailsPerCycle')?.addEventListener('input', updateCostEstimate);
 controlForm.addEventListener('submit', async event => {
   event.preventDefault();
+  try {
+    await captureActiveRoute(true);
+  } catch (error) {
+    setControlFeedback(error.message, 'error');
+    return;
+  }
   if (!field('startDate').value) {
     datePicker.open('start');
     setControlFeedback(`Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de salvar.`, 'error');
@@ -789,7 +824,6 @@ controlForm.addEventListener('submit', async event => {
   datePicker.close();
   disableAll();
   try {
-    await captureActiveRoute(true);
     const routes = routesDraft.map((r, index) => {
       const { customName, ...clean } = r;
       return { ...clean, name: customName?.trim() || autoTripTitle(r, index) };

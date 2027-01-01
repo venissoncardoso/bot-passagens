@@ -14,7 +14,9 @@
       <label>Senha de administrador<input type="password" name="password" autocomplete="current-password" required autofocus placeholder="Digite sua senha"></label>
       <button type="submit">Entrar</button>
     </form>
-    <p class="hint login-tip">Ou entre sem senha enviando <strong>/admin</strong> no Telegram.</p>
+    <p class="hint login-tip">Sem senha? Abra o bot do Radar e envie <strong>/admin</strong>. Se o botão de acesso expirou, envie <strong>/start</strong> para receber outro.</p>
+    <a id="admin-bot-link" class="landing-secondary-btn login-bot-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir bot no Telegram ↗</a>
+    <p id="admin-bot-link-status" class="hint" role="status" hidden></p>
     <a class="login-back" href="/">← Voltar para a versão de usuário</a>
   </section>
 </main>
