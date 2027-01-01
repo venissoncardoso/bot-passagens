@@ -660,6 +660,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const adminChatId = String(envValues.TELEGRAM_CHAT_ID ?? '').trim();
   const botUsername = String(envValues.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, '');
   const controller = localControl(root);
+  const operations = isDemo ? null : supervisor(root, controller, { notify: channels(envValues).telegram, env: envValues });
   const pendingTrips = createPendingTripStore({ storagePath: new URL('data/pending-trips.json', root) });
   const server = dashboardServer({
     demonstration: isDemo,
