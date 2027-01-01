@@ -886,14 +886,23 @@ restoreBackupFile?.addEventListener('change', async () => {
   const file = restoreBackupFile.files?.[0];
   restoreBackupFile.value = '';
   if (!file) return;
-  if (!confirm(`Restaurar o backup "${file.name}"? Isso substituirá as viagens e o histórico atuais.`)) return;
+  if (!confirm(`Restaurar o backup "${file.name}"? Isso substituirá as viagens, o histórico e os contadores locais de uso atuais.`)) return;
   disableAll();
   try {
     const parsed = JSON.parse(await file.text());
     const res = await mutate('/api/admin/restore', parsed);
     await getControl(true);
     document.getElementById('refresh').click();
-    setControlFeedback(`Backup restaurado com sucesso (${res.routes} viagens e ${res.restoredHistory} cotações).`, 'success');
+    const providerNames = { serpapi: 'SerpAPI', flightpowers: 'FlightPowers', searchapi: 'SearchApi' };
+    const restoredProviders = (res.restoredUsageProviders ?? []).map(id => providerNames[id] ?? id);
+    const preservedProviders = (res.preservedUsageProviders ?? []).map(id => providerNames[id] ?? id);
+    const usageMessage = restoredProviders.length
+      ? ` Contadores restaurados: ${restoredProviders.join(', ')}.`
+      : ' Nenhum contador de uso foi incluído no backup.';
+    const preservedMessage = preservedProviders.length
+      ? ` Contadores atuais de ${preservedProviders.join(', ')} foram mantidos porque não constam no backup.`
+      : '';
+    setControlFeedback(`Backup restaurado com sucesso (${res.routes} viagens e ${res.restoredHistory} cotações).${usageMessage}${preservedMessage}`, 'success');
   } catch (error) {
     await getControl().catch(() => {});
     setControlFeedback(error.message, 'error');

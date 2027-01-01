@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { signTelegramLink, verifyTelegramLink, buildSetupUrl, signAdminToken, verifyAdminToken } from '../src/telegram-links.js';
-import { handleTelegramUpdate, syncBotCommands } from '../src/telegram-bot.js';
+import { createTelegramRateLimiter, handleTelegramUpdate, startTelegramBot, syncBotCommands } from '../src/telegram-bot.js';
+import { createBotDataProvider, readJsonSafe } from '../src/telegram-data.js';
+import { localControl } from '../src/local-control.js';
 
 const TOKEN = '123456:token-secreto';
 const PUBLIC_URL = 'https://radar-passagens.tail050eea.ts.net';
@@ -64,6 +70,187 @@ test('gera e valida tokens assinados com expiração e rejeita adulteração', (
   const adminToken = signAdminToken(ADMIN_SECRET, { ttlSeconds: 600, now });
   assert.equal(verifyAdminToken(ADMIN_SECRET, adminToken, { now: now + 1000 })?.role, 'admin');
   assert.equal(verifyAdminToken(ADMIN_SECRET, adminToken, { now: now + 601 * 1000 }), null);
+});
+
+test('leitor JSON usa fallback apenas quando o arquivo não existe', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-telegram-json-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = pathToFileURL(join(dir, 'state.json'));
+
+  assert.deepEqual(await readJsonSafe(file, { requests: 0 }), { requests: 0 });
+  await writeFile(file, '{invalid');
+  await assert.rejects(readJsonSafe(file, { requests: 0 }), SyntaxError);
+});
+
+test('limita atualizações por chat, remove entradas expiradas e mantém o mapa limitado', () => {
+  let now = 1000;
+  const limit = createTelegramRateLimiter({ maxEntries: 2, clock: () => now });
+  for (let i = 0; i < 12; i++) assert.equal(limit('chat-1'), true);
+  assert.equal(limit('chat-1'), false);
+  assert.equal(limit('chat-2'), true);
+  assert.equal(limit('chat-3'), true);
+  assert.equal(limit('chat-1'), true);
+  now += 30000;
+  assert.equal(limit('chat-2'), true);
+});
+
+test('reprocessar atualização após falha de resposta não repete mutações de rota', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-telegram-idempotency-'));
+  const base = pathToFileURL(`${dir}/`);
+  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const config = {
+    origin: 'AJU', destinations: ['GRU'], startDate: day, endDate: day,
+    timezone: 'America/Fortaleza', intervalMinutes: 720, requestBudget: 240,
+    routes: [{
+      id: 'u-8502-route1', name: 'Minha viagem', enabled: true,
+      origin: 'AJU', origins: ['AJU'], destinations: ['GRU'],
+      startDate: day, endDate: day, adults: 1, maxPrice: 1000, telegramChatId: USER_CHAT
+    }]
+  };
+  await writeFile(join(dir, 'config.json'), JSON.stringify(config));
+  const controller = localControl(base);
+  const dataProvider = await createBotDataProvider(base, controller);
+  let failNextReply = true;
+  const fetchImpl = async (_url, options) => {
+    const request = JSON.parse(options.body);
+    if (request.chat_id && failNextReply) {
+      failNextReply = false;
+      throw new Error('temporary Telegram send failure');
+    }
+    return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) };
+  };
+  const options = { token: TOKEN, publicUrl: PUBLIC_URL, dataProvider, fetchImpl };
+  try {
+    const toggle = {
+      update_id: 100,
+      message: { chat: { id: Number(USER_CHAT), type: 'private' }, text: '/pausar' }
+    };
+    await assert.rejects(handleTelegramUpdate(toggle, options), /temporary Telegram send failure/);
+    await handleTelegramUpdate(toggle, options);
+    let saved = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'));
+    assert.equal(saved.routes[0].enabled, false);
+    assert.equal(saved.routes[0].telegramUpdateId, 100);
+
+    const lowerPrice = {
+      update_id: 101,
+      callback_query: {
+        id: 'callback-101',
+        from: { first_name: 'User' },
+        message: { chat: { id: Number(USER_CHAT), type: 'private' } },
+        data: 'alert:drop10:u-8502-route1'
+      }
+    };
+    failNextReply = true;
+    await assert.rejects(handleTelegramUpdate(lowerPrice, options), /temporary Telegram send failure/);
+    await handleTelegramUpdate(lowerPrice, options);
+    saved = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'));
+    assert.equal(saved.routes[0].maxPrice, 900);
+    assert.equal(saved.routes[0].telegramUpdateId, 101);
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('persists Telegram update offsets only after handlers succeed and resumes from the saved offset', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-telegram-offset-'));
+  const base = pathToFileURL(`${dir}/`);
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ origin: 'AJU', destinations: ['REC'] }));
+  const pollOffsets = [];
+  const controller = new AbortController();
+  const fetchImpl = async url => {
+    const parsed = new URL(url);
+    if (parsed.pathname.endsWith('/getUpdates')) {
+      pollOffsets.push(parsed.searchParams.get('offset'));
+      if (pollOffsets.length === 1) {
+        return { ok: true, json: async () => ({ ok: true, result: [{ update_id: 42, message: { chat: { id: USER_CHAT, type: 'private' }, text: '/start' } }] }) };
+      }
+      controller.abort();
+      return { ok: true, json: async () => ({ ok: true, result: [] }) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  try {
+    await startTelegramBot({ token: TOKEN, publicUrl: PUBLIC_URL, base, signal: controller.signal, fetchImpl, logger: { log() {}, error() {} } });
+    assert.deepEqual(pollOffsets, ['0', '43']);
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'data', 'telegram-update-offset.json'), 'utf8')), { version: 1, offset: 43 });
+
+    const restart = new AbortController();
+    const restartFetch = async url => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith('/getUpdates')) {
+        assert.equal(parsed.searchParams.get('offset'), '43');
+        restart.abort();
+      }
+      return { ok: true, json: async () => ({ ok: true, result: [] }) };
+    };
+    await startTelegramBot({ token: TOKEN, publicUrl: PUBLIC_URL, base, signal: restart.signal, fetchImpl: restartFetch, logger: { log() {}, error() {} } });
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('does not advance the Telegram update offset when processing fails', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-telegram-retry-'));
+  const base = pathToFileURL(`${dir}/`);
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ origin: 'AJU', destinations: ['REC'] }));
+  const controller = new AbortController();
+  const errors = [];
+  const fetchImpl = async url => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/getUpdates')) {
+      return { ok: true, json: async () => ({ ok: true, result: [{ update_id: 53, message: { chat: { id: USER_CHAT, type: 'private' }, text: '/start' } }] }) };
+    }
+    if (path.endsWith('/sendMessage')) {
+      controller.abort();
+      return { ok: true, json: async () => ({ ok: false, description: 'temporary failure' }) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  try {
+    await startTelegramBot({
+      token: TOKEN,
+      publicUrl: PUBLIC_URL,
+      base,
+      signal: controller.signal,
+      fetchImpl,
+      logger: { log() {}, error(...args) { errors.push(args); } }
+    });
+    await assert.rejects(readFile(join(dir, 'data', 'telegram-update-offset.json'), 'utf8'), { code: 'ENOENT' });
+    assert.ok(errors.some(args => String(args[0]).includes('será tentada novamente')));
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('weekly summary history errors do not prevent Telegram polling from starting', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-telegram-startup-'));
+  const base = pathToFileURL(`${dir}/`);
+  await mkdir(join(dir, 'data', 'history.jsonl'), { recursive: true });
+  await writeFile(join(dir, 'config.json'), JSON.stringify({ origin: 'AJU', destinations: ['REC'] }));
+  const controller = new AbortController();
+  const errors = [];
+  let polled = false;
+  const fetchImpl = async url => {
+    if (new URL(url).pathname.endsWith('/getUpdates')) {
+      polled = true;
+      controller.abort();
+    }
+    return { ok: true, json: async () => ({ ok: true, result: [] }) };
+  };
+  try {
+    await startTelegramBot({
+      token: TOKEN,
+      publicUrl: PUBLIC_URL,
+      base,
+      signal: controller.signal,
+      fetchImpl,
+      logger: { log() {}, error(...args) { errors.push(args); } }
+    });
+    assert.equal(polled, true);
+    assert.ok(errors.some(args => String(args[0]).includes('backup/resumo semanal')));
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 test('usuário comum recebe menu seguro sem token no texto e sem nenhuma opção de admin', async () => {

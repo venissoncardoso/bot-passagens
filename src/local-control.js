@@ -2,10 +2,10 @@ import { flightPowersBalance } from './flightpowers-quota.js';
 import { consumptionReport, readConsumption } from './consumption.js';
 import { quotaOverview } from './quotas.js';
 import { providerSettings } from './provider-settings.js';
-import { readHistoryRecords, restoreHistory } from './history.js';
+import { prepareHistoryRestore, readHistoryRecords } from './history.js';
 import { requestLimit } from './planner.js';
 import { readFile, writeFile, rename, mkdir, unlink } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,7 @@ function cleanRouteFields(input) {
     dailyDigestEnabled: Boolean(input.dailyDigestEnabled),
     weeklySummaryEnabled: Boolean(input.weeklySummaryEnabled),
     dailyDigestTime: input.dailyDigestTime === undefined || input.dailyDigestTime === null || String(input.dailyDigestTime).trim() === '' ? '19:00' : String(input.dailyDigestTime).trim(),
+    ...(input.telegramUpdateId !== undefined ? { telegramUpdateId: input.telegramUpdateId } : {}),
     departureTimeStart: input.departureTimeStart === undefined || input.departureTimeStart === '' ? null : input.departureTimeStart,
     departureTimeEnd: input.departureTimeEnd === undefined || input.departureTimeEnd === '' ? null : input.departureTimeEnd,
     returnTimeStart: tripType === 'round_trip' && input.returnTimeStart !== undefined && input.returnTimeStart !== '' ? input.returnTimeStart : null,
@@ -74,6 +75,85 @@ function cleanRouteFields(input) {
   if (Array.isArray(fields.destinations) && (fields.destinations.length > 10 || new Set(fields.destinations).size !== fields.destinations.length)) throw Error('Use até 10 destinos distintos e diferentes da origem.');
   if (Array.isArray(fields.origins) && Array.isArray(fields.destinations) && fields.origins.some(o => fields.destinations.includes(o))) throw Error('Use até 10 destinos distintos e diferentes da origem.');
   return fields;
+}
+
+const backupProviderIds = ['serpapi', 'flightpowers', 'searchapi'];
+const isUsageSnapshot = value => value && typeof value === 'object' && !Array.isArray(value) &&
+  Number.isSafeInteger(value.requests) && value.requests >= 0;
+const idempotentUserRouteId = (chatId, key) => typeof key === 'string' && /^[A-Za-z\d_-]{12}$/.test(key)
+  ? `u-${String(chatId).replace(/^-/, '').slice(-4)}-${createHash('sha256').update(`${chatId}:${key}`).digest('hex').slice(0, 20)}`
+  : null;
+
+async function restoreFilesAtomically(writes, renameFile) {
+  const staged = [];
+  const rollbackErrors = [];
+  let failure = null;
+  const removeIfPresent = async path => {
+    try { await unlink(path); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  };
+  const replace = async (source, target) => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try { await renameFile(source, target); return; }
+      catch (error) {
+        if ((error.code === 'EPERM' || error.code === 'EBUSY') && attempt < 5) {
+          await sleep(25 * (attempt + 1));
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+
+  try {
+    for (const { target, contents } of writes) {
+      let previous = null;
+      try { previous = await readFile(target); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const temp = new URL(`${target.href}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+      const entry = { target, temp, previous, committed: false };
+      staged.push(entry);
+      await writeFile(temp, contents);
+    }
+    for (const entry of staged) {
+      await replace(entry.temp, entry.target);
+      entry.committed = true;
+    }
+  } catch (error) {
+    failure = error;
+    for (const entry of [...staged].reverse()) {
+      if (!entry.committed) continue;
+      try {
+        if (entry.previous === null) {
+          await removeIfPresent(entry.target);
+        } else {
+          const rollbackTemp = new URL(`${entry.target.href}.${process.pid}.${randomBytes(6).toString('hex')}.rollback`);
+          try {
+            await writeFile(rollbackTemp, entry.previous);
+            await replace(rollbackTemp, entry.target);
+          } catch (rollbackError) {
+            try { await removeIfPresent(rollbackTemp); }
+            catch (cleanupError) { rollbackErrors.push(`${rollbackTemp.pathname}: ${cleanupError.message}`); }
+            throw rollbackError;
+          }
+        }
+      } catch (rollbackError) {
+        rollbackErrors.push(`${entry.target.pathname}: ${rollbackError.message}`);
+      }
+    }
+  }
+
+  for (const entry of staged) {
+    try { await removeIfPresent(entry.temp); }
+    catch (error) { rollbackErrors.push(`${entry.temp.pathname}: ${error.message}`); }
+  }
+  if (failure) {
+    if (rollbackErrors.length) {
+      throw new Error(`Falha ao restaurar backup: ${failure.message}. A reversão ficou incompleta: ${rollbackErrors.join('; ')}`, { cause: failure });
+    }
+    throw failure;
+  }
+  if (rollbackErrors.length) throw new Error(`Backup restaurado, mas não foi possível limpar arquivos temporários: ${rollbackErrors.join('; ')}`);
 }
 
 const cleanTime = value => (value === '' || value === undefined || value === null ? null : typeof value === 'string' ? value.trim() : value);
@@ -169,7 +249,7 @@ export async function missingCredentials(base, env = process.env, config = {}) {
   return keys.filter(key => !values[key]);
 }
 
-export function localControl(base, customLaunch, customTelegram) {
+export function localControl(base, customLaunch, customTelegram, { renameFile = rename } = {}) {
   const launch = customLaunch ?? ((config, args = ['--once']) => spawn(process.execPath, ['--env-file-if-exists=' + fileURLToPath(new URL('.env', base)), fileURLToPath(new URL('src/cli.js', base)), ...args], { cwd: fileURLToPath(base), windowsHide: true, stdio: args.includes('--once') ? 'ignore' : ['ignore', 'ignore', 'ignore', 'ipc'] }));
   const verifyEnv = async config => {
     if (customLaunch) return;
@@ -182,7 +262,22 @@ export function localControl(base, customLaunch, customTelegram) {
   const read = async () => JSON.parse(await readFile(new URL('config.json', base), 'utf8'));
   const userLimitsPath = new URL('data/user-search-limits.json', base);
   const readUserLimits = async () => {
-    try { return JSON.parse(await readFile(userLimitsPath, 'utf8')); } catch { return {}; }
+    let limits;
+    try { limits = JSON.parse(await readFile(userLimitsPath, 'utf8')); }
+    catch (error) {
+      if (error.code === 'ENOENT') return {};
+      if (error instanceof SyntaxError) throw new Error('Arquivo de limite de buscas inválido.', { cause: error });
+      throw error;
+    }
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
+      throw new Error('Arquivo de limite de buscas inválido.');
+    }
+    for (const [chatId, timestamp] of Object.entries(limits)) {
+      if (!/^-?\d{5,20}$/.test(chatId) || !Number.isSafeInteger(timestamp) || timestamp <= 0) {
+        throw new Error('Arquivo de limite de buscas inválido.');
+      }
+    }
+    return limits;
   };
   const writeUserLimits = async limits => {
     await mkdir(new URL('data/', base), { recursive: true });
@@ -196,6 +291,13 @@ export function localControl(base, customLaunch, customTelegram) {
         throw error;
       }
     }
+  };
+  const restoreUserSearchLimit = async (chatId, attemptedAt, previousTimestamp) => {
+    const latest = await readUserLimits();
+    if (latest[chatId] !== attemptedAt) return;
+    if (previousTimestamp) latest[chatId] = previousTimestamp;
+    else delete latest[chatId];
+    await writeUserLimits(latest);
   };
   const readUsage = async (config, overview = false) => {
     try { return JSON.parse(await readFile(new URL(providerSettings(config, { overview }).usage, base), 'utf8')); }
@@ -228,7 +330,8 @@ export function localControl(base, customLaunch, customTelegram) {
   };
   const monitorStatePath = new URL('data/monitor-state.json', base);
   const readMonitorAutoStart = async () => {
-    try { return Boolean(JSON.parse(await readFile(monitorStatePath, 'utf8')).autoStart); } catch { return false; }
+    try { return Boolean(JSON.parse(await readFile(monitorStatePath, 'utf8')).autoStart); }
+    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
   };
   const saveMonitorAutoStart = async autoStart => {
     await mkdir(new URL('data/', base), { recursive: true });
@@ -332,15 +435,19 @@ export function localControl(base, customLaunch, customTelegram) {
         return { config };
       } finally { if (release) await release(); busy = false; }
     },
-    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3 } = {}) {
+    async saveUserRoutes(chatId, userRoutes, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3, idempotencyKey = null } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
       if (!/^-?\d{5,20}$/.test(cleanChatId)) throw Error('Sessão do Telegram inválida.');
+      const idempotentId = idempotencyKey === null ? '' : idempotentUserRouteId(cleanChatId, idempotencyKey);
+      if (idempotencyKey !== null && !idempotentId) throw Error('Chave de ativação inválida.');
       if (!Array.isArray(userRoutes)) throw Error('Lista de viagens inválida.');
       if (userRoutes.length > maxPerUser) throw Error(`Você pode acompanhar até ${maxPerUser} viagens simultaneamente.`);
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running') throw Error('Há uma operação em andamento. Aguarde alguns segundos e tente novamente.');
       busy = true;
       let release;
       try {
+        await mkdir(new URL('data/', base), { recursive: true });
+        if (!monitorProc) release = await acquireLock(new URL('data/monitor.lock', base));
         const current = await read();
         const existingRoutes = resolveRoutes(current);
         const prevUserRoutes = existingRoutes.filter(r => belongsToChat(r, cleanChatId, includeDefault));
@@ -351,10 +458,11 @@ export function localControl(base, customLaunch, customTelegram) {
         if (!userRoutes.length && !otherRoutes.length) throw Error('Mantenha pelo menos uma viagem configurada.');
         if (otherRoutes.length + userRoutes.length > 10) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
         const usedIds = new Set(otherRoutes.map(r => r.id.toLowerCase()));
+        if (idempotentId && usedIds.has(idempotentId.toLowerCase())) throw Error('Identificador de ativação já está em uso.');
         const suffix = cleanChatId.replace(/^-/, '').slice(-4) || 'usr';
         const sanitizedUserRoutes = userRoutes.map(r => {
           const requestedId = typeof r?.id === 'string' ? r.id.trim() : '';
-          let id = requestedId && ownedIds.has(requestedId) && !usedIds.has(requestedId.toLowerCase()) ? requestedId : '';
+          let id = requestedId && (ownedIds.has(requestedId) || requestedId === idempotentId) && !usedIds.has(requestedId.toLowerCase()) ? requestedId : '';
           if (!id) {
             for (let n = 0; n < 20; n++) {
               const candidate = `u-${suffix}-${randomBytes(3).toString('hex')}`;
@@ -368,8 +476,6 @@ export function localControl(base, customLaunch, customTelegram) {
           return { ...(r ?? {}), id, telegramChatId: preserveDefaultNull ? null : cleanChatId };
         });
         const merged = cleanConfig({ ...current, routes: [...otherRoutes, ...sanitizedUserRoutes] }, { allowAllPaused: true });
-        await mkdir(new URL('data/', base), { recursive: true });
-        if (!monitorProc) release = await acquireLock(new URL('data/monitor.lock', base));
         await writeConfigAtomic(merged);
         const savedRoutes = merged.routes.filter(r => belongsToChat(r, cleanChatId, includeDefault));
         const searchChanged = savedRoutes.some(r => r.enabled !== false && prevSigById.get(r.id) !== routeSearchSignature(r));
@@ -383,14 +489,20 @@ export function localControl(base, customLaunch, customTelegram) {
       const { id: _id, telegramChatId: _tg, ...sanitized } = cleaned.routes[0];
       return sanitized;
     },
-    async addUserRoute(chatId, routeInput, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3 } = {}) {
+    async addUserRoute(chatId, routeInput, { includeDefault = false, maxPerUser = includeDefault ? 10 : 3, idempotencyKey = null } = {}) {
       const cleanChatId = String(chatId ?? '').trim();
+      const idempotentId = idempotencyKey === null ? '' : idempotentUserRouteId(cleanChatId, idempotencyKey);
+      if (idempotencyKey !== null && !idempotentId) throw Error('Chave de ativação inválida.');
       const current = await read();
       const existing = resolveRoutes(current);
       const owned = existing.filter(r => belongsToChat(r, cleanChatId, includeDefault));
+      if (idempotentId) {
+        const alreadyAdded = owned.find(route => route.id === idempotentId);
+        if (alreadyAdded) return alreadyAdded;
+      }
       if (owned.length >= maxPerUser) throw Error(`Você já tem ${maxPerUser} viagens monitoradas. Edite ou remova uma no painel para adicionar outra.`);
-      const nextRoute = { ...(routeInput ?? {}), id: '', enabled: true, telegramChatId: cleanChatId };
-      const result = await this.saveUserRoutes(cleanChatId, [...owned, nextRoute], { includeDefault, maxPerUser });
+      const nextRoute = { ...(routeInput ?? {}), id: idempotentId, enabled: true, telegramChatId: cleanChatId };
+      const result = await this.saveUserRoutes(cleanChatId, [...owned, nextRoute], { includeDefault, maxPerUser, idempotencyKey });
       return result.routes.at(-1) ?? null;
     },
     async search() {
@@ -524,6 +636,10 @@ export function localControl(base, customLaunch, customTelegram) {
       busy = true;
       let release;
       try {
+        if (!monitorProc) {
+          await mkdir(new URL('data/', base), { recursive: true });
+          release = await acquireLock(new URL('data/monitor.lock', base));
+        }
         const limits = await readUserLimits();
         const lastRun = Number(limits[cleanChatId]) || 0;
         const elapsed = Date.now() - lastRun;
@@ -555,25 +671,46 @@ export function localControl(base, customLaunch, customTelegram) {
           try { runtime = JSON.parse(await readFile(new URL('data/runtime.json', base), 'utf8')); } catch {}
           if (runtime?.phase === 'running') throw Error('O monitor automático está consultando agora. Aguarde 1 minuto e atualize as ofertas.');
           args.push('--no-lock');
-        } else {
-          await mkdir(new URL('data/', base), { recursive: true });
-          release = await acquireLock(new URL('data/monitor.lock', base));
-          await release(); release = null;
         }
-        limits[cleanChatId] = Date.now();
+        const attemptedAt = Date.now();
+        limits[cleanChatId] = attemptedAt;
         await writeUserLimits(limits);
-        const child = launch(config, args);
+        if (release) { await release(); release = null; }
+        let child;
+        try {
+          child = launch(config, args);
+        } catch (error) {
+          try { await restoreUserSearchLimit(cleanChatId, attemptedAt, lastRun); }
+          catch (rollbackError) {
+            console.error('Falha ao liberar o limite após erro ao iniciar a busca:', rollbackError.message);
+            throw new Error(`Falha ao iniciar a busca: ${error.message}. Também não foi possível liberar o limite: ${rollbackError.message}`, { cause: error });
+          }
+          throw error;
+        }
         userSearchJob = { state: 'running', chatId: cleanChatId, startedAt: new Date().toISOString(), finishedAt: null, exitCode: null };
-        child.once('error', () => { userSearchJob = { ...userSearchJob, state: 'error', finishedAt: new Date().toISOString(), exitCode: null }; });
-        child.once('exit', async code => {
+        let finalized = false;
+        child.once('error', error => {
+          if (finalized) return;
+          finalized = true;
+          void (async () => {
+            try { await restoreUserSearchLimit(cleanChatId, attemptedAt, lastRun); }
+            catch (rollbackError) { console.error('Falha ao liberar o limite após erro ao iniciar a busca:', rollbackError.message); }
+            console.error('Falha ao iniciar a busca do usuário:', error.message);
+            userSearchJob = { ...userSearchJob, state: 'error', finishedAt: new Date().toISOString(), exitCode: null };
+          })();
+        });
+        child.once('exit', code => {
+          if (finalized) return;
+          finalized = true;
+          void (async () => {
           if (code === 2) {
             // Sem saldo para uma busca útil: não gastar o intervalo pessoal de 12 horas.
-            if (lastRun) limits[cleanChatId] = lastRun;
-            else delete limits[cleanChatId];
-            try { await writeUserLimits(limits); } catch { console.error('Falha ao liberar busca sem saldo.'); }
+            try { await restoreUserSearchLimit(cleanChatId, attemptedAt, lastRun); }
+            catch (error) { console.error('Falha ao liberar busca sem saldo:', error.message); }
           }
           userSearchJob = { ...userSearchJob, state: code === 0 ? 'success' : code === 2 ? 'quota' : 'error',
             finishedAt: new Date().toISOString(), exitCode: code };
+          })();
         });
         return { job: userSearchJob, nextAvailableAt: new Date(limits[cleanChatId] + cooldownMs).toISOString() };
       } finally { if (release) await release(); busy = false; }
@@ -598,13 +735,19 @@ export function localControl(base, customLaunch, customTelegram) {
     },
     async exportBackup() {
       const config = await read();
-      const usage = await readUsage(config);
+      const usageByProvider = {};
+      for (const id of backupProviderIds) {
+        const usage = await readUsage({ ...config, flightProvider: id }, true);
+        if (!isUsageSnapshot(usage)) throw Error(`Contador de uso inválido para ${id}.`);
+        usageByProvider[id] = usage;
+      }
       const historyLines = await readHistoryRecords(base);
       return {
         exportedAt: new Date().toISOString(),
-        version: 1,
+        version: 2,
         config,
-        usage,
+        usage: usageByProvider[providerSettings(config, { overview: true }).id],
+        usageByProvider,
         history: historyLines
       };
     },
@@ -614,15 +757,51 @@ export function localControl(base, customLaunch, customTelegram) {
       busy = true;
       let release;
       try {
+        const version = payload.version ?? 1;
+        if (version !== 1 && version !== 2) throw Error('Versão de backup não suportada.');
         const validatedConfig = cleanConfig(payload.config);
+        const usageByProvider = {};
+        if (version === 1) {
+          if (payload.usage !== undefined) {
+            if (!isUsageSnapshot(payload.usage)) throw Error('Contador de uso inválido no backup.');
+            usageByProvider[providerSettings(validatedConfig, { overview: true }).id] = payload.usage;
+          }
+        } else {
+          if (!payload.usageByProvider || typeof payload.usageByProvider !== 'object' || Array.isArray(payload.usageByProvider) ||
+              backupProviderIds.some(id => !Object.hasOwn(payload.usageByProvider, id)) ||
+              Object.keys(payload.usageByProvider).some(id => !backupProviderIds.includes(id))) {
+            throw Error('Contadores por provedor ausentes ou inválidos no backup.');
+          }
+          for (const id of backupProviderIds) {
+            if (!isUsageSnapshot(payload.usageByProvider[id])) throw Error(`Contador de uso inválido para ${id}.`);
+            usageByProvider[id] = payload.usageByProvider[id];
+          }
+        }
+        if (payload.history !== undefined && !Array.isArray(payload.history)) throw Error('Histórico inválido no backup.');
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
-        await writeConfigAtomic(validatedConfig);
         let restoredHistory = 0;
+        const writes = [{
+          target: new URL('config.json', base),
+          contents: Buffer.from(JSON.stringify(validatedConfig, null, 2) + '\n')
+        }];
         if (Array.isArray(payload.history)) {
-          restoredHistory = await restoreHistory(base, payload.history);
+          const history = prepareHistoryRestore(payload.history);
+          restoredHistory = history.records.length;
+          writes.push({ target: new URL('data/history.jsonl', base), contents: Buffer.from(history.contents) });
         }
-        return { ok: true, routes: validatedConfig.routes?.length ?? 1, restoredHistory };
+        for (const [id, usage] of Object.entries(usageByProvider)) {
+          const target = new URL(providerSettings({ ...validatedConfig, flightProvider: id }, { overview: true }).usage, base);
+          writes.push({ target, contents: Buffer.from(JSON.stringify(usage, null, 2)) });
+        }
+        await restoreFilesAtomically(writes, renameFile);
+        return {
+          ok: true,
+          routes: validatedConfig.routes?.length ?? 1,
+          restoredHistory,
+          restoredUsageProviders: Object.keys(usageByProvider),
+          preservedUsageProviders: backupProviderIds.filter(id => !Object.hasOwn(usageByProvider, id))
+        };
       } finally { if (release) await release(); busy = false; }
     },
     async clearHistory() {

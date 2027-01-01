@@ -130,6 +130,10 @@ test('rotação automática de logs remove registros expirados, linhas corrompid
     const rot = await rotateDataLogs(pathToFileURL(dir + '/'), { now });
     assert.equal(rot.history.pruned, 0);
     assert.equal(rot.sentAlerts.skipped, true);
+    await rm(histPath, { force: true });
+    await mkdir(histPath);
+    const failedRotation = await rotateDataLogs(pathToFileURL(dir + '/'), { now });
+    assert.equal(failedRotation.history.error, true);
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

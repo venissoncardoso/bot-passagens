@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, rm, readdir, rename as fsRename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,10 +25,125 @@ test('salva configuração validada sem campos extras e bloqueia monitor ativo',
  await assert.rejects(c.save(f.config),/monitor ativo/);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
+test('backup restaura cotas de todos os provedores e mantém contadores ausentes em backups v1',async()=>{
+ const f=await fixture();
+ try{
+  const config={...f.config,flightProvider:'auto',economyEnabled:true,searchApiBudget:100};
+  await writeFile(join(f.dir,'config.json'),JSON.stringify(config));
+  await mkdir(join(f.dir,'data'),{recursive:true});
+  const c=localControl(f.base);
+  const backup=await c.exportBackup();
+  assert.equal(backup.version,2);
+  assert.deepEqual(Object.keys(backup.usageByProvider).sort(),['flightpowers','searchapi','serpapi']);
+
+  backup.usageByProvider={
+   serpapi:{requests:11,account:{used:18,limit:120}},
+   flightpowers:{requests:2,remaining:40},
+   searchapi:{requests:7}
+  };
+  const restored=await c.restoreBackup(backup);
+  assert.deepEqual(restored.restoredUsageProviders.sort(),['flightpowers','searchapi','serpapi']);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage.json'),'utf8')).requests,11);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage-flightpowers.json'),'utf8')).remaining,40);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage-searchapi.json'),'utf8')).requests,7);
+
+  const legacyRestore=await c.restoreBackup({version:1,config,usage:{requests:5},history:[]});
+  assert.deepEqual(legacyRestore.restoredUsageProviders,['serpapi']);
+  assert.deepEqual(legacyRestore.preservedUsageProviders,['flightpowers','searchapi']);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage.json'),'utf8')).requests,5);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage-flightpowers.json'),'utf8')).requests,2);
+  assert.equal(JSON.parse(await readFile(join(f.dir,'data/usage-searchapi.json'),'utf8')).requests,7);
+
+  const invalid={...backup,usageByProvider:{...backup.usageByProvider,searchapi:{requests:-1}}};
+  await assert.rejects(c.restoreBackup(invalid),/Contador de uso inválido para searchapi/);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+test('falha no meio da restauração reverte todos os arquivos já substituídos',async()=>{
+ const f=await fixture();
+ try{
+  await mkdir(join(f.dir,'data'),{recursive:true});
+  await writeFile(join(f.dir,'data/history.jsonl'),'histórico anterior\n');
+  await writeFile(join(f.dir,'data/usage.json'),'{"requests":10}');
+  await writeFile(join(f.dir,'data/usage-flightpowers.json'),'{"requests":20}');
+  await writeFile(join(f.dir,'data/usage-searchapi.json'),'{"requests":30}');
+  let renames=0;
+  const c=localControl(f.base,undefined,undefined,{renameFile:async(source,target)=>{
+   renames++;
+   if(renames===3){const error=new Error('falha de gravação injetada');error.code='EIO';throw error;}
+   await fsRename(source,target);
+  }});
+  const backup={
+   version:2,
+   config:{...f.config,origin:'SSA',origins:['SSA']},
+   usageByProvider:{serpapi:{requests:1},flightpowers:{requests:2},searchapi:{requests:3}},
+   history:[]
+  };
+  await assert.rejects(c.restoreBackup(backup),/falha de gravação injetada/);
+  assert.deepEqual(JSON.parse(await readFile(join(f.dir,'config.json'),'utf8')),f.config);
+  assert.equal(await readFile(join(f.dir,'data/history.jsonl'),'utf8'),'histórico anterior\n');
+  assert.deepEqual(JSON.parse(await readFile(join(f.dir,'data/usage.json'),'utf8')),{requests:10});
+  assert.deepEqual(JSON.parse(await readFile(join(f.dir,'data/usage-flightpowers.json'),'utf8')),{requests:20});
+  assert.deepEqual(JSON.parse(await readFile(join(f.dir,'data/usage-searchapi.json'),'utf8')),{requests:30});
+  assert.equal((await readdir(join(f.dir,'data'))).some(name=>name.endsWith('.tmp')||name.endsWith('.rollback')),false);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
 test('busca manual impede duplicação e respeita orçamento sem rede',async()=>{
  const f=await fixture();let launched=0;const child=new EventEmitter();
  try{const c=localControl(f.base,()=>{launched++;return child;});await c.search();assert.equal(launched,1);await assert.rejects(c.search(),/andamento/);child.emit('exit',1);assert.equal((await c.get()).job.state,'error');await writeFile(join(f.dir,'data/usage.json'),'{"requests":240}');await assert.rejects(c.search(),/esgotado/);assert.equal(launched,1);}
  finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+test('busca individual falha fechada quando o arquivo de cooldown está corrompido ou ilegível',async()=>{
+ const f=await fixture();let launched=0;
+ try{
+  await mkdir(join(f.dir,'data'),{recursive:true});
+  const limitsPath=join(f.dir,'data/user-search-limits.json');
+  await writeFile(limitsPath,'{');
+  const c=localControl(f.base,()=>{launched++;return new EventEmitter();});
+  await assert.rejects(c.getUserSearchStatus('8936308502'),/Arquivo de limite de buscas inválido/);
+  await assert.rejects(c.searchUserRoutes('8936308502',{includeDefault:true}),/Arquivo de limite de buscas inválido/);
+  await rm(limitsPath,{force:true});
+  await mkdir(limitsPath);
+  await assert.rejects(c.searchUserRoutes('8936308502',{includeDefault:true}),{code:'EISDIR'});
+  assert.equal(launched,0);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+test('busca individual restaura o cooldown após falhas síncronas e assíncronas do launcher',async()=>{
+ const f=await fixture();
+ try{
+  await mkdir(join(f.dir,'data'),{recursive:true});
+  const limitsPath=join(f.dir,'data/user-search-limits.json');
+  const prior=Date.now()-13*60*60*1000;
+  await writeFile(limitsPath,JSON.stringify({'8936308502':prior}));
+  const syncFailure=localControl(f.base,()=>{throw new Error('spawn falhou');});
+  await assert.rejects(syncFailure.searchUserRoutes('8936308502',{includeDefault:true}),/spawn falhou/);
+  assert.deepEqual(JSON.parse(await readFile(limitsPath,'utf8')),{ '8936308502': prior });
+
+  const child=new EventEmitter();
+  const asyncFailure=localControl(f.base,()=>child);
+  await asyncFailure.searchUserRoutes('8936308502',{includeDefault:true});
+  assert.notEqual(JSON.parse(await readFile(limitsPath,'utf8'))['8936308502'],prior);
+  child.emit('error',new Error('spawn assíncrono falhou'));
+  let status;
+  for(let attempt=0;attempt<50;attempt++){
+   status=await asyncFailure.getUserSearchStatus('8936308502');
+   if(status.lastResult==='error')break;
+   await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.equal(status.lastResult,'error');
+  assert.deepEqual(JSON.parse(await readFile(limitsPath,'utf8')),{ '8936308502': prior });
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+test('ativação de rascunho com a mesma chave não duplica a viagem após uma repetição',async()=>{
+ const f=await fixture();
+ try{
+  const c=localControl(f.base);
+  const route={origin:'AJU',origins:['AJU'],destinations:['REC'],startDate:f.config.startDate,endDate:f.config.endDate,adults:1};
+  const first=await c.addUserRoute('12345678',route,{idempotencyKey:'pending-code'});
+  const retry=await c.addUserRoute('12345678',route,{idempotencyKey:'pending-code'});
+  assert.equal(retry.id,first.id);
+  const saved=await c.get();
+  assert.equal(saved.routes.filter(item=>item.telegramChatId==='12345678').length,1);
+ }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });
 test('API exige origem e token local e modo demo não permite mutações',async()=>{
  const f=await fixture();let saves=0;
@@ -229,6 +344,17 @@ test('monitor contínuo retoma automaticamente após reinício mas respeita para
   assert.equal(await c3.resumeMonitorIfWanted(),false);
   assert.equal(starts,2);
  }finally{await rm(f.dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
+});
+
+test('auto-retomada não trata estado de monitor corrompido como parada manual', async () => {
+ const f = await fixture();
+ try {
+  const c = localControl(f.base);
+  assert.equal(await c.resumeMonitorIfWanted(), false);
+  await mkdir(join(f.dir, 'data'), { recursive: true });
+  await writeFile(join(f.dir, 'data/monitor-state.json'), '{invalid');
+  await assert.rejects(c.resumeMonitorIfWanted(), SyntaxError);
+ } finally { await rm(f.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('primeiro cadastro parte do modelo vazio sem criar viagem padrão inválida', async t => {

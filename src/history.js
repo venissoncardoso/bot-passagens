@@ -44,11 +44,16 @@ export function appendQuote(base, record) {
   return appendFile(historyPath(base), JSON.stringify(record) + '\n');
 }
 
-export async function restoreHistory(base, items) {
+export function prepareHistoryRestore(items) {
   const records = items.slice(-HISTORY_LIMIT).filter(validHistoryRecord);
+  return { records, contents: records.map(o => JSON.stringify(o) + '\n').join('') };
+}
+
+export async function restoreHistory(base, items) {
+  const { records, contents } = prepareHistoryRestore(items);
   const path = historyPath(base);
   const temp = new URL(path.href + '.' + process.pid + '.tmp');
-  await writeFile(temp, records.map(o => JSON.stringify(o) + '\n').join(''));
+  await writeFile(temp, contents);
   await rename(temp, path);
   return records.length;
 }

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { evaluateAdminHealthAlerts } from '../src/health-alerts.js';
 
 test('alerta admin ao atingir 80% e 95% da cota sem repetir e rearma ao zerar', () => {
@@ -54,4 +58,50 @@ test('alerta admin uma única vez por viagem ativa expirada e ignora pausadas', 
   // Não repete no ciclo seguinte para a mesma data
   const e2 = evaluateAdminHealthAlerts({ routes, prevState: e1.nextState });
   assert.equal(e2.alerts.length, 0);
+});
+
+test('um alerta administrativo que falha é tentado novamente mesmo se outro foi enviado', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'radar-admin-alert-delivery-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await cp(new URL('../src/', import.meta.url), join(dir, 'src'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+  await writeFile(join(dir, 'config.json'), JSON.stringify({
+    flightProvider: 'serpapi',
+    economyEnabled: false,
+    timezone: 'America/Sao_Paulo',
+    intervalMinutes: 720,
+    maxDetailsPerCycle: 3,
+    requestBudget: 240,
+    routes: [
+      { id: 'expired-a', name: 'Rota com falha', enabled: true, origin: 'AJU', destinations: ['GRU'], startDate: '2020-01-01', endDate: '2020-01-01' },
+      { id: 'expired-b', name: 'Rota enviada', enabled: true, origin: 'SSA', destinations: ['REC'], startDate: '2020-01-01', endDate: '2020-01-01' }
+    ]
+  }));
+  await writeFile(join(dir, 'mock.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    global.fetch = async (url, options) => {
+      const text = JSON.parse(options.body).text;
+      appendFileSync('calls', text + '\\\\n');
+      if (process.env.FAIL_ALERT === '1' && text.includes('Rota com falha')) return Response.json({ ok: false, description: 'injected failure' });
+      return Response.json({ ok: true, result: { message_id: 1 } });
+    };`);
+  const run = fail => execFileSync(process.execPath, ['--import', './mock.mjs', 'src/cli.js', '--once'], {
+    cwd: dir,
+    timeout: 10000,
+    env: {
+      SystemRoot: process.env.SystemRoot ?? '',
+      SERPAPI_API_KEY: 'mock',
+      TELEGRAM_BOT_TOKEN: '123456:token',
+      TELEGRAM_CHAT_ID: '12345678',
+      FAIL_ALERT: fail ? '1' : '0'
+    },
+    stdio: 'pipe'
+  });
+
+  run(true);
+  run(false);
+  const calls = await readFile(join(dir, 'calls'), 'utf8');
+  assert.equal(calls.match(/Rota com falha/g)?.length, 2);
+  assert.equal(calls.match(/Rota enviada/g)?.length, 2);
+  assert.ok(JSON.parse(await readFile(join(dir, 'data/admin-alerts.json'), 'utf8')).notifiedExpired['expired-a']);
 });
