@@ -125,6 +125,21 @@ export function shiftIsoDate(iso, days) {
   return toIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
 }
 
+export function calendarDateForKey(iso, key) {
+  const parsed = parseIsoDate(iso);
+  if (!parsed) return null;
+  const weekday = new Date(parsed.year, parsed.month, parsed.day).getDay();
+  const offsets = {
+    ArrowLeft: -1,
+    ArrowRight: 1,
+    ArrowUp: -7,
+    ArrowDown: 7,
+    Home: -weekday,
+    End: 6 - weekday
+  };
+  return Object.hasOwn(offsets, key) ? shiftIsoDate(iso, offsets[key]) : null;
+}
+
 export function computePresetRange(preset, { startDate = '', isRoundTrip = false, now = new Date() } = {}) {
   const today = todayIso(now);
   const tomorrow = shiftIsoDate(today, 1);
@@ -201,6 +216,7 @@ export function dateRangePicker({
   let activeField = 'start';
   let pickedInSession = new Set();
   let hoverIso = '';
+  let focusIso = '';
   const initialNow = new Date();
   let viewYear = initialNow.getFullYear();
   let viewMonth = initialNow.getMonth();
@@ -210,7 +226,7 @@ export function dateRangePicker({
   popover.hidden = true;
   popover.setAttribute('role', 'dialog');
   popover.setAttribute('aria-label', 'Selecionar datas da viagem');
-  container.append(popover);
+  document.body.append(popover);
 
   function setViewToIso(iso) {
     const parsed = parseIsoDate(iso);
@@ -243,6 +259,12 @@ export function dateRangePicker({
     endTrigger.setAttribute('aria-expanded', String(open && activeField === 'end'));
   }
 
+  function focusCurrentDate() {
+    const button = [...popover.querySelectorAll('.date-day[data-iso]')]
+      .find(day => day.dataset.iso === focusIso);
+    button?.focus();
+  }
+
   function close({ focusTrigger = false } = {}) {
     if (!open) return;
     open = false;
@@ -250,6 +272,33 @@ export function dateRangePicker({
     popover.hidden = true;
     updateTriggers();
     if (focusTrigger) (activeField === 'end' ? endTrigger : startTrigger).focus();
+  }
+
+  function positionPopover() {
+    if (!open || popover.hidden) return;
+    const trigger = activeField === 'end' ? endTrigger : startTrigger;
+    const rect = trigger.getBoundingClientRect();
+    const margin = 12;
+    const gap = 8;
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const width = Math.min(410, viewportWidth - margin * 2);
+
+    popover.style.width = `${width}px`;
+    popover.style.maxHeight = `${viewportHeight - margin * 2}px`;
+    const height = popover.getBoundingClientRect().height;
+    const spaceBelow = viewportHeight - rect.bottom - gap - margin;
+    const spaceAbove = rect.top - gap - margin;
+    const overflows = popover.scrollHeight > height;
+    let top;
+    if (height <= spaceBelow) top = rect.bottom + gap;
+    else if (height <= spaceAbove) top = rect.top - height - gap;
+    else if (!overflows) top = (viewportHeight - height) / 2;
+    else top = margin;
+
+    const left = Math.max(margin, Math.min(rect.left, viewportWidth - width - margin));
+    popover.style.left = `${left}px`;
+    popover.style.top = `${Math.max(margin, Math.min(top, viewportHeight - height - margin))}px`;
   }
 
   function openFor(which) {
@@ -264,16 +313,26 @@ export function dateRangePicker({
     if (!wasOpen) pickedInSession = new Set();
     const anchorIso = which === 'end' ? (endInput.value || startInput.value) : (startInput.value || endInput.value);
     setViewToIso(anchorIso);
+    focusIso = anchorIso && anchorIso >= todayIso() ? anchorIso : todayIso();
     popover.hidden = false;
     render();
     updateTriggers();
+    focusCurrentDate();
   }
 
   function stepMonth(delta) {
+    const focusedNavLabel = document.activeElement?.classList?.contains('date-nav-btn')
+      ? document.activeElement.getAttribute('aria-label')
+      : '';
     const d = new Date(viewYear, viewMonth + delta, 1);
     viewYear = d.getFullYear();
     viewMonth = d.getMonth();
     render();
+    if (focusedNavLabel) {
+      [...popover.querySelectorAll('.date-nav-btn')]
+        .find(button => button.getAttribute('aria-label') === focusedNavLabel)
+        ?.focus();
+    }
   }
 
   function selectDay(iso) {
@@ -288,9 +347,13 @@ export function dateRangePicker({
     hoverIso = '';
     onChange?.({ startDate: result.startDate, endDate: result.endDate });
     const nextAnchor = activeField === 'end' ? (result.endDate || result.startDate) : (result.startDate || result.endDate);
-    if (nextAnchor) setViewToIso(nextAnchor);
+    if (nextAnchor) {
+      setViewToIso(nextAnchor);
+      focusIso = nextAnchor;
+    }
     render();
     updateTriggers();
+    focusCurrentDate();
   }
 
   function rangeState() {
@@ -348,6 +411,9 @@ export function dateRangePicker({
     const readyToConfirm = Boolean(sVal && eVal && (labels.isRoundTrip ? eVal > sVal : eVal >= sVal));
     const rs = rangeState();
     const cells = monthMatrix(viewYear, viewMonth);
+    const visibleFocus = cells.find(iso => iso === focusIso && iso >= today) ||
+      cells.find(iso => iso && iso >= today);
+    if (visibleFocus) focusIso = visibleFocus;
 
     popover.replaceChildren();
 
@@ -357,6 +423,7 @@ export function dateRangePicker({
       const stepBtn = document.createElement('button');
       stepBtn.type = 'button';
       stepBtn.className = 'date-step-btn' + (activeField === key ? ' is-current' : '');
+      stepBtn.dataset.field = key;
       const cap = document.createElement('span');
       cap.textContent = label;
       const val = document.createElement('strong');
@@ -368,6 +435,9 @@ export function dateRangePicker({
         if (targetIso) setViewToIso(targetIso);
         render();
         updateTriggers();
+        [...popover.querySelectorAll('.date-step-btn')]
+          .find(button => button.dataset.field === key)
+          ?.focus();
       });
       steps.append(stepBtn);
     }
@@ -387,10 +457,12 @@ export function dateRangePicker({
         activeField = 'end';
         pickedInSession = new Set(['start', 'end']);
         hoverIso = '';
+        focusIso = next.startDate;
         onChange?.({ startDate: next.startDate, endDate: next.endDate });
         setViewToIso(next.startDate);
         render();
         updateTriggers();
+        focusCurrentDate();
       });
       presets.append(pBtn);
     }
@@ -406,6 +478,7 @@ export function dateRangePicker({
 
     const monthTitle = document.createElement('strong');
     monthTitle.className = 'date-month-title';
+    monthTitle.setAttribute('aria-live', 'polite');
     monthTitle.textContent = `${MONTHS[viewMonth]} de ${viewYear}`;
 
     const nextBtn = document.createElement('button');
@@ -442,11 +515,15 @@ export function dateRangePicker({
       btn.type = 'button';
       btn.className = 'date-day';
       btn.dataset.iso = iso;
+      btn.tabIndex = iso === focusIso ? 0 : -1;
       btn.textContent = String(Number(iso.slice(-2)));
       const isPast = iso < today;
       const hName = holidayName(iso);
       if (isPast) btn.disabled = true;
-      if (iso === today) btn.classList.add('is-today');
+      if (iso === today) {
+        btn.classList.add('is-today');
+        btn.setAttribute('aria-current', 'date');
+      }
       if (hName) {
         btn.classList.add('is-holiday');
         btn.title = `${formatBrDate(iso)} — ${hName}`;
@@ -467,6 +544,7 @@ export function dateRangePicker({
     foot.className = 'date-popover-footer';
     const guide = document.createElement('span');
     guide.className = readyToConfirm ? 'date-range-summary' : 'hint';
+    guide.setAttribute('aria-live', 'polite');
     guide.textContent = rangeSummaryText(labels, sVal, eVal);
 
     const actions = document.createElement('div');
@@ -482,7 +560,7 @@ export function dateRangePicker({
     okBtn.className = 'date-ok-btn';
     okBtn.textContent = 'OK';
     okBtn.disabled = !readyToConfirm;
-    okBtn.addEventListener('click', () => close({ focusTrigger: false }));
+    okBtn.addEventListener('click', () => close({ focusTrigger: true }));
 
     actions.append(closeBtn, okBtn);
     foot.append(guide, actions);
@@ -497,7 +575,21 @@ export function dateRangePicker({
     } else {
       popover.append(steps, presets, nav, weekdaysRow, grid, foot);
     }
+    positionPopover();
   }
+
+  popover.addEventListener('keydown', event => {
+    const day = event.target.closest?.('.date-day[data-iso]');
+    if (!day) return;
+    const target = calendarDateForKey(day.dataset.iso, event.key);
+    if (!target) return;
+    event.preventDefault();
+    focusIso = target < todayIso() ? todayIso() : target;
+    setViewToIso(focusIso);
+    render();
+    updateTriggers();
+    focusCurrentDate();
+  });
 
   startTrigger.addEventListener('click', () => openFor('start'));
   endTrigger.addEventListener('click', () => openFor('end'));
@@ -515,6 +607,8 @@ export function dateRangePicker({
       close({ focusTrigger: true });
     }
   });
+  window.addEventListener('resize', positionPopover);
+  window.addEventListener('scroll', positionPopover, true);
 
   updateTriggers();
 
@@ -529,8 +623,10 @@ export function dateRangePicker({
         activeField = which;
         const targetIso = which === 'end' ? (endInput.value || startInput.value) : (startInput.value || endInput.value);
         if (targetIso) setViewToIso(targetIso);
+        focusIso = targetIso && targetIso >= todayIso() ? targetIso : todayIso();
         render();
         updateTriggers();
+        focusCurrentDate();
       }
     },
     close() {

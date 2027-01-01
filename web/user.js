@@ -1,6 +1,7 @@
 import { airportPicker } from './airport-search.js';
 import { offerTools } from './offer-tools.js';
 import { dateRangePicker, monthMatrix } from './date-range-picker.js';
+import { getTabNavigationTarget } from './tab-navigation.js';
 import { buildPriceStats, fareAdvice, adviceText, adviceResults, priceInsightFor, bestDayOffer, buildPriceCalendar, marketHighlights, departurePatterns } from './price-insights.js';
 
 const $ = id => document.getElementById(id);
@@ -346,6 +347,7 @@ function renderRouteTabs() {
     btn.className = 'route-tab' + (route.enabled === false ? ' paused' : '');
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', String(index === activeRouteIndex));
+    btn.tabIndex = index === activeRouteIndex ? 0 : -1;
     const title = document.createElement('strong');
     title.textContent = (route.enabled === false ? '○ ' : '● ') + (route.customName?.trim() || autoTripTitle(route, index));
     const meta = document.createElement('small');
@@ -354,6 +356,17 @@ function renderRouteTabs() {
     meta.textContent = `${origs} ${route.tripType === 'round_trip' ? '⇄' : '→'} ${dests} · ${route.adults ?? 1} ad.${route.enabled === false ? ' · Pausada' : ''}`;
     btn.append(title, meta);
     btn.addEventListener('click', () => switchRoute(index));
+    btn.addEventListener('keydown', event => {
+      const targetIndex = getTabNavigationTarget(event.key, index, routesDraft.length);
+      if (targetIndex === null) return;
+      event.preventDefault();
+      switchRoute(targetIndex)
+        .then(() => routeTabs.querySelector('[role="tab"][aria-selected="true"]')?.focus())
+        .catch(error => {
+          setFeedback(error.message, 'error');
+          routeTabs.querySelector('[role="tab"][aria-selected="true"]')?.focus();
+        });
+    });
     routeTabs.append(btn);
   });
   if (!busy) {
@@ -1532,6 +1545,12 @@ $('u-refresh').addEventListener('click', () => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  try {
+    await captureActiveRoute(true);
+  } catch (err) {
+    setFeedback(err.message, 'error');
+    return;
+  }
   if (!field('startDate').value) {
     datePicker.open('start');
     setFeedback(`Escolha ${(startDateLabel?.textContent || 'a data inicial').toLowerCase()} antes de continuar.`, 'error');
@@ -1545,7 +1564,6 @@ form.addEventListener('submit', async event => {
   datePicker.close();
   setBusy(true);
   try {
-    await captureActiveRoute(true);
     if (!session?.chatId) {
       const { customName, ...clean } = routesDraft[0];
       const draft = { ...clean, name: customName?.trim() || autoTripTitle(routesDraft[0], 0) };
