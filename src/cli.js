@@ -59,7 +59,13 @@ if (demo) {
   const pidTag = process.pid;
   const scopedQuickSearch = Boolean(routeChatArg);
   let runtime = { provider: backend.id, phase: 'starting', nextRunAt: null, lastCycle: null, lastError: null };
+  let progress = Date.now();
+  const heartbeat = setInterval(() => {
+    if (process.connected) process.send?.({ type:'heartbeat', phase:runtime.phase, nextRunAt:runtime.nextRunAt, progress }, () => {});
+  }, 20000);
+  heartbeat.unref();
   const saveRuntime = async () => {
+    progress = Date.now();
     if (scopedQuickSearch) return;
     await writeJsonAtomic(new URL(`data/runtime.${pidTag}.tmp`, root), new URL('data/runtime.json', root), runtime);
   };
@@ -104,10 +110,12 @@ if (demo) {
     };
     const makeAdapter = () => provider(process.env, () => reserveUsage(usage, limit(), async value => {
       if (config.economyEnabled && usage.daily) usage.daily.spent++;
+      progress = Date.now();
       await saveUsage(value);
       meter.reserve();
     }), {
       getLimit: limit, onUsage: (state, reservedNow) => {
+        progress = Date.now();
         if (reservedNow) meter.reserve();
         usage = state;
         ceiling = Math.min(ceiling, state.requests + flightPowersBalance(state).available);
@@ -631,6 +639,7 @@ if (demo) {
     runtime = { ...runtime, phase: runtime.phase === 'error' ? 'error' : 'stopped', nextRunAt: null };
     try { await saveRuntime(); } catch { console.error('Falha ao salvar status do monitor.'); process.exitCode = 1; }
     try { await releaseCycle?.(); } finally { await release(); }
+    clearInterval(heartbeat);
     if (process.connected) process.disconnect();
   }
   }

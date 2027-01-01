@@ -228,7 +228,14 @@ export function localControl(base, customLaunch, customTelegram) {
   };
   const monitorStatePath = new URL('data/monitor-state.json', base);
   const readMonitorAutoStart = async () => {
-    try { return Boolean(JSON.parse(await readFile(monitorStatePath, 'utf8')).autoStart); } catch { return false; }
+    try {
+      const { autoStart } = JSON.parse(await readFile(monitorStatePath, 'utf8'));
+      if (typeof autoStart !== 'boolean') throw Error('Estado de inicialização inválido.');
+      return autoStart;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw Error('Não foi possível verificar a inicialização automática.');
+    }
   };
   const saveMonitorAutoStart = async autoStart => {
     await mkdir(new URL('data/', base), { recursive: true });
@@ -413,7 +420,21 @@ export function localControl(base, customLaunch, customTelegram) {
         return { job };
       } finally { if (release) await release(); busy = false; }
     },
-    async startMonitor({ resume = false } = {}) {
+    async supervision() {
+      return { ...await monitorSnapshot(), wanted:await readMonitorAutoStart(),
+        busy:busy || job?.state === 'running' || userSearchJob?.state === 'running' };
+    },
+    async recoverMonitor(pid, cancelled) {
+      if (cancelled() || !await readMonitorAutoStart() || (monitorProc?.pid ?? null) !== pid) return;
+      if (monitorProc) {
+        await this.stopMonitor({persistStop:false});
+        if (!monitorProc) monitorInfo = {...monitorInfo,state:'error',exitCode:null};
+      }
+      if (!cancelled() && !monitorProc && await readMonitorAutoStart()) {
+        await this.startMonitor({resume:true,cancelled});
+      }
+    },
+    async startMonitor({ resume = false, cancelled } = {}) {
       if (busy || job?.state === 'running' || userSearchJob?.state === 'running' || monitorProc) throw Error(monitorProc ? 'O monitor já está em execução pelo painel.' : 'Há uma operação em andamento. Aguarde o término.');
       busy = true;
       let release;
@@ -426,22 +447,30 @@ export function localControl(base, customLaunch, customTelegram) {
         assertAvailable(config, usage);
         if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
         await release(); release = null;
+        if (cancelled && (!await readMonitorAutoStart() || cancelled())) return;
         const child = launch(config, resume ? ['--resume'] : []);
         monitorProc = child;
         stoppingMonitor = false;
         monitorInfo = { state: 'running', managed: true, pid: child.pid ?? null, startedAt: new Date().toISOString(), stoppedAt: null, exitCode: null };
-        await saveMonitorAutoStart(true);
+        child.on('message', msg => {
+          if (monitorProc !== child || msg?.type !== 'heartbeat') return;
+          monitorInfo = { ...monitorInfo, heartbeat:Date.now(), phase:msg.phase,
+            nextRunAt:msg.nextRunAt, progress:msg.progress };
+        });
         child.once('error', () => {
-          if (monitorProc === child) monitorProc = null;
+          if (monitorProc !== child) return;
+          monitorProc = null;
           stoppingMonitor = false;
           monitorInfo = { ...monitorInfo, state: 'error', managed: false, pid: null, stoppedAt: new Date().toISOString(), exitCode: null };
         });
         child.once('exit', code => {
           const wasStopping = stoppingMonitor;
-          if (monitorProc === child) monitorProc = null;
+          if (monitorProc !== child) return;
+          monitorProc = null;
           stoppingMonitor = false;
           monitorInfo = { ...monitorInfo, state: wasStopping || code === 0 ? 'stopped' : 'error', managed: false, pid: null, stoppedAt: new Date().toISOString(), exitCode: code };
         });
+        if (!cancelled) await saveMonitorAutoStart(true);
         return { monitor: await monitorSnapshot() };
       } finally { if (release) await release(); busy = false; }
     },

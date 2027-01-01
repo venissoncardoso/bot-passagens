@@ -39,6 +39,10 @@ A agenda fica em `data/schedule.json`. O monitor verifica as viagens no interval
 
 **Reutilização.** O monitor reúne pesquisas equivalentes no mesmo ciclo e aplica filtros e destinatários individualmente. O cache local mantém até 16 respostas válidas de até 1 MB cada por até uma hora na memória do processo. Não compartilha memória com buscas manuais em processos separados e é descartado ao reiniciar. A [SerpAPI também pode reaproveitar respostas idênticas](https://serpapi.com/google-flights-api). O painel conta chamadas evitadas localmente, não créditos garantidos. A sincronização não aumenta a franquia contratada.
 
+## Saúde operacional e recuperação
+
+Em configurações avançadas, consulte o estado do monitor, os incidentes e as últimas verificações de backup. A [documentação da Fase 11](docs/fase-11.md) explica os limites de reinício, o endpoint `/ready`, a verificação externa opcional e o teste de restauração.
+
 ## Consumo e previsão de cotas
 
 Nas configurações avançadas do painel administrativo, compare o custo das viagens, as consultas evitadas e o rendimento de cada provedor. Após três dias completos de coleta, simule mudanças de volume antes de ajustar a agenda. Consulte as [regras de cálculo e limitações](docs/fase-10.md).

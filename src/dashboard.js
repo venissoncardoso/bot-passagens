@@ -2,6 +2,8 @@ import { providerSettings, reportedProvider } from './provider-settings.js';
 import { publicEconomy } from './economy.js';
 import { monitorPerformance } from './alerts.js';
 import { estimatedCoverage } from './planner.js';
+import { supervisor } from './supervisor.js';
+import { channels } from './services.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { history } from './dashboard-history.js';
@@ -114,6 +116,7 @@ export function dashboardServer({
   demonstration = false,
   readOnly = false,
   controller = localControl(base),
+  operations = null,
   allowLan = process.env.DASHBOARD_ALLOW_LAN === 'true',
   allowTailscaleNoAuth = process.env.DASHBOARD_ALLOW_TAILSCALE_NOAUTH === 'true',
   username = process.env.DASHBOARD_USER || 'admin',
@@ -220,6 +223,12 @@ export function dashboardServer({
         res.end(req.method === 'HEAD' ? undefined : body);
       };
 
+      if (path === '/ready' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const ok = demonstration || Boolean(operations?.status().ok);
+        res.writeHead(ok ? 200 : 503, { 'Content-Type':'application/json; charset=utf-8' });
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ok}));
+        return;
+      }
       if (path === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
         if (reqUrl.searchParams.get('details') === '1') {
           const lock = await json(new URL('data/monitor.lock', base), null).catch(() => ({}));
@@ -532,7 +541,7 @@ export function dashboardServer({
 
       if (path === '/api/control' && req.method === 'GET') {
         if (splitMode && !isAdmin) { respond(401, { error: 'Acesso restrito ao administrador.' }); return; }
-        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), token, adminMode: splitMode });
+        respond(200, demonstration ? { disabled: true } : readOnly ? { disabled: true, readOnly: true } : { ...await controller.get(), operations:operations?.status(), token, adminMode: splitMode });
         return;
       }
 
@@ -647,9 +656,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const adminChatId = String(envValues.TELEGRAM_CHAT_ID ?? '').trim();
   const botUsername = String(envValues.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, '');
   const controller = localControl(root);
+  const operations = isDemo ? null : supervisor(root,controller,{notify:channels(envValues).telegram});
   const pendingTrips = createPendingTripStore();
   const server = dashboardServer({
     demonstration: isDemo,
+    operations,
     controller,
     adminPassword,
     botToken: botToken || null,
@@ -659,12 +670,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     pendingTrips
   });
   const publicPort = !isDemo && Number(process.env.PUBLIC_READONLY_PORT) > 0 ? Number(process.env.PUBLIC_READONLY_PORT) : 0;
-  const publicServer = publicPort ? dashboardServer({ readOnly: true, controller }) : null;
+  const publicServer = publicPort ? dashboardServer({ readOnly: true, controller, operations }) : null;
   const botAbort = new AbortController();
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    operations?.stop();
     botAbort.abort();
     server.close();
     server.closeIdleConnections?.();
@@ -687,7 +699,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!isDemo) {
       controller.resumeMonitorIfWanted?.()
         .then(resumed => { if (resumed) console.log('Monitor contínuo retomado automaticamente após reinício.'); })
-        .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message));
+        .catch(err => console.error('Não foi possível retomar o monitor automaticamente:', err.message))
+        .finally(() => { if (!shuttingDown) operations.start(); });
       if (botToken && envValues.DASHBOARD_PUBLIC_URL) {
         const adminSecret = adminPassword ? `${adminPassword}:${botToken}` : '';
         startTelegramBot({
