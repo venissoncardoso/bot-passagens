@@ -16,6 +16,11 @@ test('valida configuração e rejeita datas inexistentes', () => {
   assert.throws(() => validate({ ...config, startDate: '2026-02-30' }));
   assert.throws(() => validate({ ...config, intervalMinutes: 0 }));
 });
+test('CLI rejeita limites de aeroportos inconsistentes com o painel', () => {
+  assert.throws(() => validate({ ...config, destinations: Array.from({ length: 11 }, (_, i) => `A${String.fromCharCode(65 + i)}A`) }), /Aeroportos/);
+  assert.throws(() => validate({ ...config, origins: ['AJU', 'AJU'] }), /Aeroportos/);
+  assert.throws(() => validate({ ...config, destinations: ['AJU'] }), /Aeroportos/);
+});
 test('normaliza preço, aeroportos e horários SerpApi', () => {
  const offer = { price: 800, flights: [{ flight_number: 'G3 1234', airline: 'GOL', departure_airport: { id: 'AJU', time: '2026-12-01 10:00' }, arrival_airport: { id: 'GRU', time: '2026-12-01 13:00' } }] };
  assert.equal(normalize(offer).price, 800);

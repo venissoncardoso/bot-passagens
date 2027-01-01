@@ -160,13 +160,21 @@ if (demo) {
         routes: routesList.map(r => ({ id: r.id, name: r.name, enabled: r.enabled, endDate: r.endDate, isExpired: dates(r).length === 0 })),
         prevState: adminAlertState
       });
-      let anySent = false;
+      let allSent = true;
       for (const alertText of evaluated.alerts) {
-        try { await available.telegram(automatic ? backend.label + ' · ' + alertText : alertText, null); anySent = true; } catch { console.error('Falha ao enviar alerta administrativo ao Telegram.'); }
+        try { await available.telegram(automatic ? backend.label + ' · ' + alertText : alertText, null); }
+        catch (error) {
+          allSent = false;
+          console.error('Falha ao enviar alerta administrativo ao Telegram:', error.message);
+        }
       }
-      if (!evaluated.alerts.length || anySent) {
-        adminAlertState = evaluated.nextState;
-        try { await saveAdminAlertState(adminAlertState); } catch {}
+      if (!evaluated.alerts.length || allSent) {
+        try {
+          await saveAdminAlertState(evaluated.nextState);
+          adminAlertState = evaluated.nextState;
+        } catch (error) {
+          console.error('Falha ao salvar estado dos alertas administrativos:', error.message);
+        }
       }
     };
     const sendForecast = async history => {
@@ -209,12 +217,16 @@ if (demo) {
                 price: item.price ?? null,
                 recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
               }) + '\n');
-            } catch {}
+            } catch (error) { console.error('Falha ao registrar resumo diário enviado:', error.message); }
           } catch { console.error('Falha ao enviar resumo diário ao Telegram.'); }
         }
         if (digestSentAny) {
-          digestState = deliveredDigestState;
-          try { await saveDigestState(digestState); } catch {}
+          try {
+            await saveDigestState(deliveredDigestState);
+            digestState = deliveredDigestState;
+          } catch (error) {
+            console.error('Falha ao salvar estado dos resumos diários:', error.message);
+          }
         }
       }
     };
@@ -606,7 +618,7 @@ if (demo) {
                         price: item.price,
                         recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
                       }) + '\n');
-                    } catch {}
+                    } catch (error) { console.error('Falha ao registrar alerta enviado:', error.message); }
                   }
                 } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
               }
@@ -618,7 +630,14 @@ if (demo) {
       await sendDigests();
       if (!routeChatArg) await sendAdminHealthAlerts({ queryFailures: failures, found, routesList: configuredRoutes });
       if (!testAlert && !routeChatArg) {
-        try { await rotateDataLogs(root); } catch {}
+        try {
+          const rotation = await rotateDataLogs(root);
+          for (const [name, result] of Object.entries(rotation)) {
+            if (result.error) console.error(`Falha ao compactar o log ${name}.`);
+          }
+        } catch (error) {
+          console.error('Falha ao compactar os logs de dados:', error.message);
+        }
       }
       if (retryDelay) {
         routing.until = { ...routing.until, [backend.id]: Date.now() + retryDelay };

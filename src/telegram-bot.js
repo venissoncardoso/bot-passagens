@@ -1,4 +1,4 @@
-import { writeFile, rename, mkdir, appendFile } from 'node:fs/promises';
+import { writeFile, rename, mkdir, appendFile, readFile, unlink } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildSetupUrl, buildAdminUrl } from './telegram-links.js';
 import { belongsToChat, isQuietHours } from './core.js';
@@ -9,6 +9,36 @@ import { shouldSendWeeklyBackup } from './weekly-backup.js';
 import { evaluateWeeklySummaries } from './weekly-summary.js';
 
 export { syncBotCommands, createBotDataProvider, welcomeMessage };
+
+export function createTelegramRateLimiter({ maxEntries = 5000, clock = Date.now } = {}) {
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || typeof clock !== 'function') {
+    throw new Error('Configuração inválida para o limite de mensagens do Telegram.');
+  }
+  const windowMs = 30000;
+  const maxHits = 12;
+  const hits = new Map();
+  let lastPruneAt = 0;
+  return chatId => {
+    const now = clock();
+    if (now - lastPruneAt >= windowMs) {
+      for (const [key, timestamps] of hits) {
+        if (!timestamps.some(timestamp => now - timestamp < windowMs)) hits.delete(key);
+      }
+      lastPruneAt = now;
+    }
+    const key = String(chatId);
+    const recent = (hits.get(key) ?? []).filter(timestamp => now - timestamp < windowMs);
+    hits.delete(key);
+    if (recent.length >= maxHits) {
+      hits.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    if (!hits.has(key) && hits.size >= maxEntries) hits.delete(hits.keys().next().value);
+    hits.set(key, recent);
+    return true;
+  };
+}
 
 function parseCommand(text) {
   const clean = String(text ?? '').trim();
@@ -64,11 +94,12 @@ export async function handleTelegramUpdate(update, {
   // Determine intent from callback_data or slash command
   const action = callback?.data ? String(callback.data) : '';
   const { cmd, arg } = callback ? { cmd: '', arg: '' } : parseCommand(msg?.text);
+  const updateId = Number.isSafeInteger(update?.update_id) && update.update_id >= 0 ? update.update_id : null;
 
   // Pending trip activation from website draft: show trip summary and require explicit confirmation tap (prevents 1-click login CSRF)
   if (cmd === 'start' && arg.startsWith('v_') && pendingTrips) {
     const code = arg.slice(2).trim();
-    const pending = pendingTrips.get(code);
+    const pending = await pendingTrips.get(code);
     if (!pending || pending.status !== 'pending') {
       const keyboard = buildMainKeyboard({ url, isAdmin, adminUrl });
       return sendReply('⏳ Esse link de ativação já foi usado ou expirou (valem por 30 minutos).\n\nUse os botões abaixo para abrir o painel já vinculado ao seu Telegram:', keyboard);
@@ -88,22 +119,22 @@ export async function handleTelegramUpdate(update, {
 
   if (action.startsWith('pending:cancel:') && pendingTrips) {
     const code = action.slice('pending:cancel:'.length).trim();
-    pendingTrips.cancel(code);
+    await pendingTrips.cancel(code);
     return sendReply('Operação cancelada. Nenhuma viagem foi adicionada e nenhum navegador foi vinculado.');
   }
 
   if (action.startsWith('pending:confirm:') && pendingTrips) {
     const code = action.slice('pending:confirm:'.length).trim();
-    const pending = pendingTrips.get(code);
+    const pending = await pendingTrips.get(code);
     if (!pending || pending.status !== 'pending') {
       const keyboard = buildMainKeyboard({ url, isAdmin, adminUrl });
       return sendReply('⏳ Esse link de ativação já foi usado ou expirou (valem por 30 minutos).\n\nUse os botões abaixo para abrir o painel já vinculado ao seu Telegram:', keyboard);
     }
     try {
       const saved = dataProvider?.addUserRoute
-        ? await dataProvider.addUserRoute(chatId, pending.route, { includeDefault: isAdmin })
+        ? await dataProvider.addUserRoute(chatId, pending.route, { includeDefault: isAdmin, idempotencyKey: code })
         : pending.route;
-      pendingTrips.confirm(code, { chatId, name: fullName, savedRoute: saved });
+      await pendingTrips.confirm(code, { chatId, name: fullName, savedRoute: saved });
       const r = saved || pending.route;
       const origs = (r.originSelection?.length ? r.originSelection : r.origins ?? []).join(', ');
       const dests = (r.destinationSelection?.length ? r.destinationSelection : r.destinations ?? []).join(', ');
@@ -256,13 +287,17 @@ export async function handleTelegramUpdate(update, {
       return sendReply('Abra o painel abaixo para ajustar o valor ideal desta viagem.', keyboard);
     }
     try {
-      const res = await dataProvider.lowerRouteTargetPrice(chatId, routeId, { includeDefault: isAdmin });
+      const res = await dataProvider.lowerRouteTargetPrice(chatId, routeId, { includeDefault: isAdmin, updateId });
       if (!res.found) return sendReply('Essa viagem não foi encontrada na sua conta (pode ter sido removida).');
       const label = res.route.name || routeId;
       const keyboard = [
         [{ text: '🗓️ Melhores ofertas desta viagem', callback_data: `alert:best:${routeId}` }],
         ...(url.startsWith('https://') ? [[{ text: '✈️ Ajustar no painel', url }]] : [])
       ];
+      if (res.duplicate) {
+        const current = Number.isFinite(res.maxPrice) ? ` Valor ideal atual: ${brMoney(res.maxPrice)}.` : '';
+        return sendReply(`Esse ajuste para "${label}" já foi aplicado.${current}`, keyboard);
+      }
       if (res.noBasePrice) return sendReply(`Defina um valor ideal inicial para "${label}" no painel para usar o ajuste rápido.`, keyboard);
       if (res.alreadyMinimum) return sendReply(`💰 "${label}" já está no valor ideal mínimo (${brMoney(res.maxPrice)}).`, keyboard);
       return sendReply(
@@ -325,9 +360,10 @@ export async function handleTelegramUpdate(update, {
       return sendReply('Use o painel pelo botão abaixo para pausar ou reativar suas viagens.', keyboard);
     }
     try {
-      const result = await dataProvider.toggleUserRoutes(chatId, { includeDefault: isAdmin });
+      const result = await dataProvider.toggleUserRoutes(chatId, { includeDefault: isAdmin, updateId });
       const keyboard = url.startsWith('https://') ? [[{ text: '✈️ Abrir minhas viagens', url }], [{ text: '📋 Minhas viagens', callback_data: 'user:trips' }]] : [];
       if (result.empty) return sendReply('Você ainda não tem viagens cadastradas para pausar ou reativar.', keyboard);
+      if (result.duplicate) return sendReply('Essa ação já foi aplicada e não será repetida.', keyboard);
       const statusMsg = result.paused
         ? `⏸️ Suas viagens (${result.count}) foram pausadas. Você pode reativar quando quiser usando /pausar ou pelo painel.`
         : `▶️ Suas viagens (${result.count}) foram reativadas! Você voltará a receber alertas automáticos aqui.`;
@@ -365,15 +401,7 @@ export function startTelegramBot({
   const cleanUrl = String(publicUrl ?? '').trim().replace(/\/+$/, '');
   if (!cleanToken || !/^https?:\/\/.+/.test(cleanUrl)) return null;
 
-  const hits = new Map();
-  const rateLimiter = chatId => {
-    const now = Date.now();
-    const recent = (hits.get(chatId) ?? []).filter(ts => now - ts < 30000);
-    if (recent.length >= 12) { hits.set(chatId, recent); return false; }
-    recent.push(now);
-    hits.set(chatId, recent);
-    return true;
-  };
+  const rateLimiter = createTelegramRateLimiter();
 
   const maybeSendWeeklyBackup = async (dataProvider) => {
     const cleanAdmin = String(adminChatId ?? '').trim();
@@ -455,6 +483,28 @@ export function startTelegramBot({
   const loop = (async () => {
     const dataProvider = base ? await createBotDataProvider(base, controller) : null;
     await syncBotCommands({ token: cleanToken, adminChatId, fetchImpl, logger });
+    const offsetPath = base ? new URL('data/telegram-update-offset.json', base) : null;
+    const loadOffset = async () => {
+      if (!offsetPath) return 0;
+      let state;
+      try { state = JSON.parse(await readFile(offsetPath, 'utf8')); }
+      catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
+      if (state?.version !== 1 || !Number.isSafeInteger(state.offset) || state.offset < 0) {
+        throw Error('Arquivo de posição do Telegram inválido.');
+      }
+      return state.offset;
+    };
+    const saveOffset = async offset => {
+      if (!offsetPath) return;
+      await mkdir(new URL('data/', base), { recursive: true });
+      const tempPath = new URL(`data/telegram-update-offset.${process.pid}.tmp`, base);
+      await writeFile(tempPath, JSON.stringify({ version: 1, offset }, null, 2));
+      try { await rename(tempPath, offsetPath); }
+      catch (error) {
+        try { await unlink(tempPath); } catch (cleanupError) { if (cleanupError.code !== 'ENOENT') throw cleanupError; }
+        throw error;
+      }
+    };
     let lastBackupCheckAt = 0;
     const checkWeeklyBackup = async () => {
       const now = Date.now();
@@ -463,24 +513,17 @@ export function startTelegramBot({
       await maybeSendWeeklyBackup(dataProvider);
       await maybeSendWeeklySummaries(dataProvider);
     };
-    await checkWeeklyBackup();
-    let offset = 0;
+    const safeCheckWeeklyBackup = async () => {
+      try { await checkWeeklyBackup(); }
+      catch (error) { logger.error('Bot Telegram: falha ao verificar backup/resumo semanal:', error.message); }
+    };
+    await safeCheckWeeklyBackup();
+    let offset = await loadOffset();
     let backoffMs = 3000;
-    try {
-      const initRes = await fetchImpl(`https://api.telegram.org/bot${cleanToken}/getUpdates?offset=-1&limit=1&timeout=0`, { signal });
-      if (initRes.ok) {
-        const initData = await initRes.json();
-        const last = initData.result?.at(-1);
-        if (last?.update_id !== undefined) offset = last.update_id + 1;
-      }
-    } catch (error) {
-      if (signal?.aborted) return;
-      logger.error('Bot Telegram: falha inicial ao sincronizar atualizações:', error.message);
-    }
     logger.log('Bot Telegram ativo: comandos interativos e links seguros habilitados.');
     while (!signal?.aborted) {
       try {
-        await checkWeeklyBackup();
+        await safeCheckWeeklyBackup();
         const params = new URLSearchParams({
           offset: String(offset),
           timeout: '25',
@@ -490,9 +533,11 @@ export function startTelegramBot({
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (!data.ok || !Array.isArray(data.result)) throw new Error('Resposta inválida do Telegram.');
-        backoffMs = 3000;
         for (const update of data.result) {
-          if (typeof update.update_id === 'number' && update.update_id >= offset) offset = update.update_id + 1;
+          if (!Number.isSafeInteger(update?.update_id) || update.update_id < 0 || update.update_id === Number.MAX_SAFE_INTEGER) {
+            throw Error('Atualização do Telegram sem identificador válido.');
+          }
+          if (update.update_id < offset) continue;
           try {
             await handleTelegramUpdate(update, {
               token: cleanToken,
@@ -505,9 +550,14 @@ export function startTelegramBot({
               fetchImpl
             });
           } catch (err) {
-            logger.error('Bot Telegram: falha ao responder mensagem:', err.message);
+            logger.error(`Bot Telegram: falha ao processar atualização ${update.update_id}; será tentada novamente:`, err.message);
+            throw err;
           }
+          const nextOffset = update.update_id + 1;
+          await saveOffset(nextOffset);
+          offset = nextOffset;
         }
+        backoffMs = 3000;
       } catch (error) {
         if (signal?.aborted || error.name === 'AbortError') break;
         logger.error('Bot Telegram: erro no polling, tentando novamente:', error.message);

@@ -195,6 +195,7 @@ Pare o monitor antes de testar o alerta. O modo test:alert não altera o estado 
 - data/monitor-state.json: registra se o monitor iniciado pelo painel estava ativo para retomá-lo automaticamente após reinício do container ou servidor.
 - data/sent-alerts.jsonl: registro auditável dos alertas e resumos diários entregues no Telegram (com destinatário mascarado).
 - data/admin-alerts.json, data/digest-state.json e data/user-search-limits.json: controle de deduplicação de alertas de saúde do admin, resumos diários e trava de 12h da busca rápida de usuários.
+- data/telegram-update-offset.json: posição confirmada do polling para retomar atualizações pendentes após reinício.
 
 As gravações de estado usam arquivo temporário e renomeação. A trava é criada de forma exclusiva. Quando um PID anterior comprovadamente não existe, a trava pode ser recuperada automaticamente. Travas antigas vazias ou processos sem permissão de inspeção exigem verificação manual. Reutilização de PID pode exigir intervenção, de forma conservadora.
 
@@ -321,7 +322,7 @@ O monitor (`src/cli.js`), o servidor (`src/dashboard.js`) e o bot (`src/telegram
 | `dashboard-history.js` | Seleção dos campos públicos e indicadores de atualização. |
 | `telegram-api.js`, `telegram-data.js`, `telegram-messages.js` | Chamadas ao Telegram, acesso aos dados e formatação das respostas. |
 
-O histórico usa `data/history.jsonl`. O painel, o monitor, o Telegram e o backup leem até 5.000 cotações válidas mais recentes na ordem de gravação. Linhas truncadas ou inválidas são ignoradas. A compactação após ciclos gerais também limita a retenção a 180 dias. A restauração grava um arquivo temporário antes de substituir o histórico. A configuração e o histórico são gravados separadamente.
+O histórico usa `data/history.jsonl`. O painel, o monitor, o Telegram e o backup leem até 5.000 cotações válidas mais recentes na ordem de gravação. Linhas truncadas ou inválidas são ignoradas. A compactação após ciclos gerais também limita a retenção a 180 dias. Backups v2 incluem os contadores dos três provedores; backups v1 continuam compatíveis e restauram apenas o contador que contêm, preservando os demais. A restauração prepara a configuração, o histórico e os contadores antes de aplicá-los e tenta reverter os arquivos já substituídos se uma gravação falhar; uma falha de reversão é reportada explicitamente. O polling do Telegram retoma a partir de `data/telegram-update-offset.json` e só confirma a posição após processar cada atualização. Se o processo cair entre um envio ao Telegram e a persistência da posição, a resposta pode ser reenviada; ações de pausar/reativar e redução do valor ideal guardam o identificador da atualização junto à rota para não repetir a mutação. Rascunhos de ativação ficam em `data/pending-trips.json`, com segredos de resgate armazenados como hash e expiração de 30 minutos.
 
 ### Avaliação de SQLite
 
@@ -334,6 +335,7 @@ Para repetir a comparação local, execute `node scripts/benchmark-history.js` c
 
 Resultados de uma execução local no Windows com Node 26.15.1. O teste mede leitura, conversão do JSON e validação. Não mede concorrência, escrita, tempo de resposta do painel nem impacto das consultas síncronas sobre o servidor.
 
+**Decisão atual** — manter JSONL e o formato JSON versionado de backup. O índice trouxe ganho expressivo ao consultar uma única rota, mas a leitura completa foi rápida no volume testado. Reavaliar a migração se aumentarem a retenção ou a frequência das consultas por usuário. Antes da troca, medir a latência com acessos simultâneos, testar a importação e a restauração de um backup e verificar o isolamento das rotas entre chats.
 **Decisão atual** — manter JSONL e o formato de backup existente. O índice trouxe ganho expressivo ao consultar uma única rota, mas a leitura completa foi rápida no volume testado. Reavaliar a migração se aumentarem a retenção ou a frequência das consultas por usuário. Antes da troca, medir a latência com acessos simultâneos, testar a importação e a restauração de um backup e verificar o isolamento das rotas entre chats.
 
 Veja como o Radar [recomenda comprar, aguardar ou acompanhar cada tarifa](docs/fase-12.md).

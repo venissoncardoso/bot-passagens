@@ -4,7 +4,8 @@ import { belongsToChat, currentOffers, resolveRoutes } from './core.js';
 import { readHistoryRecords } from './history.js';
 
 export async function readJsonSafe(url, fallback) {
-  try { return JSON.parse(await readFile(url, 'utf8')); } catch { return fallback; }
+  try { return JSON.parse(await readFile(url, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
 }
 
 export async function createBotDataProvider(base, controller = null) {
@@ -31,14 +32,21 @@ export async function createBotDataProvider(base, controller = null) {
         records
       };
     },
-    async toggleUserRoutes(chatId, { includeDefault = false } = {}) {
+    async toggleUserRoutes(chatId, { includeDefault = false, updateId = null } = {}) {
       if (!controller?.saveUserRoutes || !base) throw new Error('Alteração rápida indisponível no momento.');
       const config = await readJsonSafe(new URL('config.json', base), {});
       const routes = resolveRoutes(config);
       const owned = routes.filter(r => belongsToChat(r, chatId, includeDefault));
       if (!owned.length) return { changed: false, empty: true };
+      if (Number.isSafeInteger(updateId) && owned.some(r => Number.isSafeInteger(r.telegramUpdateId) && r.telegramUpdateId >= updateId)) {
+        return { changed: false, duplicate: true, paused: owned.every(r => r.enabled === false), count: owned.length };
+      }
       const anyActive = owned.some(r => r.enabled !== false);
-      const updated = owned.map(r => ({ ...r, enabled: !anyActive }));
+      const updated = owned.map(r => ({
+        ...r,
+        enabled: !anyActive,
+        ...(Number.isSafeInteger(updateId) ? { telegramUpdateId: updateId } : {})
+      }));
       await controller.saveUserRoutes(chatId, updated, { includeDefault });
       return { changed: true, paused: anyActive, count: updated.length };
     },
@@ -53,13 +61,16 @@ export async function createBotDataProvider(base, controller = null) {
       await controller.saveUserRoutes(chatId, updated, { includeDefault });
       return { found: true, route: { ...target, enabled: Boolean(enabled) } };
     },
-    async lowerRouteTargetPrice(chatId, routeId, { includeDefault = false, factor = 0.9 } = {}) {
+    async lowerRouteTargetPrice(chatId, routeId, { includeDefault = false, factor = 0.9, updateId = null } = {}) {
       if (!controller?.saveUserRoutes || !base) throw new Error('Alteração rápida indisponível no momento.');
       const config = await readJsonSafe(new URL('config.json', base), {});
       const routes = resolveRoutes(config);
       const owned = routes.filter(r => belongsToChat(r, chatId, includeDefault));
       const target = owned.find(r => r.id === routeId);
       if (!target) return { found: false };
+      if (Number.isSafeInteger(updateId) && Number.isSafeInteger(target.telegramUpdateId) && target.telegramUpdateId >= updateId) {
+        return { found: true, duplicate: true, route: target, maxPrice: target.maxPrice };
+      }
       let basePrice = Number.isFinite(target.maxPrice) && target.maxPrice > 0 ? target.maxPrice : null;
       if (basePrice === null) {
         const records = await readHistoryRecords(base);
@@ -72,7 +83,11 @@ export async function createBotDataProvider(base, controller = null) {
         ? Math.max(50, Math.min(Math.floor(basePrice - 1), Math.floor(raw / 10) * 10))
         : Math.max(50, Math.floor(raw));
       if (nextPrice >= basePrice) return { found: true, alreadyMinimum: true, route: target, maxPrice: basePrice };
-      const updated = owned.map(r => (r.id === routeId ? { ...r, maxPrice: nextPrice } : r));
+      const updated = owned.map(r => (r.id === routeId ? {
+        ...r,
+        maxPrice: nextPrice,
+        ...(Number.isSafeInteger(updateId) ? { telegramUpdateId: updateId } : {})
+      } : r));
       await controller.saveUserRoutes(chatId, updated, { includeDefault });
       return { found: true, route: { ...target, maxPrice: nextPrice }, previousPrice: basePrice, nextPrice };
     },

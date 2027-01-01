@@ -95,8 +95,16 @@ function validateRoute(r, fallbackTimezone) {
   if (r.name !== undefined && r.name !== null && (typeof r.name !== 'string' || !r.name.trim() || r.name.trim().length > 80)) throw new Error('Nome da rota inválido.');
   if (r.enabled !== undefined && typeof r.enabled !== 'boolean') throw new Error('Status da rota inválido.');
   const origins = r.origins !== undefined ? r.origins : (r.origin !== undefined ? [r.origin] : []);
-  if (!Array.isArray(origins) || !origins.length || origins.length > 10 || origins.some(o => !/^[A-Z]{3}$/.test(o)) || !Array.isArray(r.destinations) || !r.destinations.length || r.destinations.some(d => !/^[A-Z]{3}$/.test(d))) throw new Error('Aeroportos inválidos.');
+  if (!Array.isArray(origins) || !origins.length || origins.length > 10 || new Set(origins).size !== origins.length ||
+      origins.some(o => !/^[A-Z]{3}$/.test(o)) || !Array.isArray(r.destinations) || !r.destinations.length ||
+      r.destinations.length > 10 || new Set(r.destinations).size !== r.destinations.length ||
+      r.destinations.some(d => !/^[A-Z]{3}$/.test(d)) || origins.some(o => r.destinations.includes(o))) {
+    throw new Error('Aeroportos inválidos.');
+  }
   if (r.origin !== undefined && !/^[A-Z]{3}$/.test(r.origin)) throw new Error('Aeroportos inválidos.');
+  if (r.telegramUpdateId !== undefined && (!Number.isSafeInteger(r.telegramUpdateId) || r.telegramUpdateId < 0)) {
+    throw new Error('Identificador de atualização do Telegram inválido.');
+  }
   for (const key of ['startDate', 'endDate']) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(r[key]) || !Number.isFinite(Date.parse(r[key])) || new Date(r[key]).toISOString().slice(0, 10) !== r[key]) throw new Error('Data inválida.');
   }
@@ -139,6 +147,7 @@ export function resolveRoutes(c) {
         enabled: r.enabled !== false,
         origin,
         origins,
+        ...(Number.isSafeInteger(r.telegramUpdateId) ? { telegramUpdateId: r.telegramUpdateId } : {}),
         ...(r.originSelection ? { originSelection: [...r.originSelection] } : {}),
         destinations: [...(r.destinations ?? [])],
         ...(r.destinationSelection ? { destinationSelection: [...r.destinationSelection] } : {}),
@@ -178,6 +187,7 @@ export function resolveRoutes(c) {
     enabled: true,
     origin,
     origins,
+    ...(Number.isSafeInteger(c.telegramUpdateId) ? { telegramUpdateId: c.telegramUpdateId } : {}),
     ...(c.originSelection ? { originSelection: [...c.originSelection] } : {}),
     destinations: [...(c.destinations ?? [])],
     ...(c.destinationSelection ? { destinationSelection: [...c.destinationSelection] } : {}),

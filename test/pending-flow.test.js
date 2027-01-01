@@ -29,7 +29,7 @@ test('fluxo direto sem vai-e-volta: usuário monta viagem em /, ativa em 1 toque
 
   const baseUrl = pathToFileURL(dir + '/');
   const controller = localControl(baseUrl);
-  const pendingTrips = createPendingTripStore();
+  const pendingTrips = createPendingTripStore({ storagePath: new URL('data/pending-trips.json', baseUrl) });
   const botToken = '123456:segredo-pending';
   const server = dashboardServer({
     base: baseUrl,
@@ -126,6 +126,10 @@ test('fluxo direto sem vai-e-volta: usuário monta viagem em /, ativa em 1 toque
     assert.equal(claimData.user.chatId, '8936308502');
     const userCookie = (claimRes.headers.get('set-cookie') || '').split(';')[0];
     assert.match(userCookie, /^radar_tg=/);
+    const retryClaim = await fetch(`${origin}/api/user/pending-status?code=${encodeURIComponent(created.code)}&secret=${encodeURIComponent(created.claimSecret)}`);
+    assert.equal(retryClaim.status, 200);
+    assert.equal((await retryClaim.json()).status, 'claimed');
+    assert.match(retryClaim.headers.get('set-cookie') || '', /^radar_tg=/);
 
     // 5. Estado do usuário já mostra a viagem salva vinculada a ela
     const stateRes = await fetch(`${origin}/api/user/state`, { headers: { Cookie: userCookie } });

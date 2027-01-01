@@ -225,9 +225,10 @@ test('busca rápida de usuário respeita trava de 12h e proteção de 85% da cot
     const backupRes = await fetch(`${origin}/api/admin/backup`, { headers: { Cookie: adminCookie } });
     assert.equal(backupRes.status, 200);
     const backup = await backupRes.json();
-    assert.equal(backup.version, 1);
+    assert.equal(backup.version, 2);
     assert.equal(backup.config.routes.length, 3);
     assert.equal(backup.history.length, 2);
+    assert.deepEqual(Object.keys(backup.usageByProvider).sort(), ['flightpowers', 'searchapi', 'serpapi']);
 
     // Limpar viagens expiradas remove r-expirada e preserva as 2 ativas
     const pruneRes = await fetch(`${origin}/api/admin/prune-expired`, { method: 'POST', headers: adminHeaders, body: '{}' });
@@ -242,6 +243,7 @@ test('busca rápida de usuário respeita trava de 12h e proteção de 85% da cot
     const restored = await restoreRes.json();
     assert.equal(restored.routes, 3);
     assert.equal(restored.restoredHistory, 2);
+    assert.deepEqual(restored.restoredUsageProviders.sort(), ['flightpowers', 'searchapi', 'serpapi']);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
