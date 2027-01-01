@@ -11,6 +11,7 @@
     "demo": "node src/cli.js --demo",
     "test": "node --test",
     "test:alert": "node --env-file-if-exists=.env src/cli.js --test-alert",
+    "pilot:flightpowers": "node --env-file-if-exists=.env src/pilot-flightpowers.js",
     "doctor": "node --env-file-if-exists=.env src/doctor.js",
     "dashboard": "node --env-file-if-exists=.env src/dashboard.js",
     "dashboard:demo": "node src/dashboard.js --demo",

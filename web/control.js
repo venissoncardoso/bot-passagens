@@ -542,6 +542,23 @@ async function getControl(fill = false) {
     return;
   }
   localToken = result.token; lastConfig = result.config;
+  const quotas = document.getElementById('provider-quotas');
+  if (quotas && result.quotas) {
+    quotas.replaceChildren(...result.quotas.map(q => {
+      const row = document.createElement('p');
+      row.className = 'hint quiet-note';
+      const status = q.remaining === null ? 'contador indisponível' : !q.budget ? 'limite desativado'
+        : q.remaining ? q.remaining + ' de ' + q.budget + ' consultas locais restantes' : 'limite local esgotado';
+      row.textContent = q.label + (q.active ? ' (selecionado)' : '') + ' · ' + status +
+        (q.configured ? '' : ' · chave ausente');
+      if (q.pilot) {
+        const remote = q.pilot.provider ?? 'sem leitura recente';
+        row.textContent += ' · Saldo estimado na RapidAPI: ' + remote +
+          (q.pilot.blocked ? ' · Bloqueado após HTTP 429' : ' · Disponíveis na FlightPowers: ' + q.pilot.available);
+      }
+      return row;
+    }));
+  }
   if (result.adminMode) {
     const tag = document.getElementById('header-tag');
     if (tag) tag.textContent = 'PAINEL ADMIN';

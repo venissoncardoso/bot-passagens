@@ -176,7 +176,7 @@ export function formatAdminStatusReply(snapshot, adminUrl) {
     '📊 Status do Radar (Admin)',
     '',
     `• Monitor contínuo: ${status}`,
-    `• Cota local usada: ${snapshot.usage.requests} / ${snapshot.usage.budget} tentativas (${snapshot.config?.flightProvider === 'searchapi' ? 'SearchApi' : 'SerpAPI'})`,
+    `• Cota local usada: ${snapshot.usage.requests} / ${snapshot.usage.budget} tentativas (${snapshot.config?.flightProvider === 'flightpowers' ? 'FlightPowers' : snapshot.config?.flightProvider === 'searchapi' ? 'SearchApi' : 'SerpAPI'})`,
     `• Viagens: ${activeRoutes.length} ativa(s)${pausedRoutes ? `, ${pausedRoutes} pausada(s)` : ''} · ${distinctUsers} usuário(s)`,
     `• Cotações no histórico: ${snapshot.records.length}`
   ];

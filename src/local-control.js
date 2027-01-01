@@ -1,3 +1,5 @@
+import { flightPowersBalance } from './flightpowers-quota.js';
+import { quotaOverview } from './quotas.js';
 import { providerSettings } from './provider-settings.js';
 import { readHistoryRecords, restoreHistory } from './history.js';
 import { requestLimit } from './planner.js';
@@ -194,9 +196,14 @@ export function localControl(base, customLaunch, customTelegram) {
       }
     }
   };
-  const readUsage = async config => {
-    try { return JSON.parse(await readFile(new URL(providerSettings(config).usage, base), 'utf8')); }
+  const readUsage = async (config, overview = false) => {
+    try { return JSON.parse(await readFile(new URL(providerSettings(config, { overview }).usage, base), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return { requests: 0 }; throw error; }
+  };
+  const assertAvailable = (config, usage) => {
+    if (config.flightProvider === 'flightpowers' && !flightPowersBalance(usage).available) {
+      throw Error('FlightPowers sem saldo operacional. Confira a cota na RapidAPI.');
+    }
   };
   const readExternalLock = async () => {
     try {
@@ -293,9 +300,11 @@ export function localControl(base, customLaunch, customTelegram) {
         .reduce((sum, r) => sum + r.origins.length * r.destinations.length, 0);
       const returns = roundTripPairs ? 3 * (direct ? roundTripPairs : confirmations) : 0;
       // Estimativa antes de repetições por resposta vazia, como no painel.
-      const maxCalls = !calendarCalls ? 0 : (direct ? 0 : calendarCalls) + confirmations + returns;
+      const maxCalls = config.flightProvider === 'flightpowers' ? Math.min(calendarCalls, details) : !calendarCalls ? 0 : (direct ? 0 : calendarCalls) + confirmations + returns;
       return {
         config, routes, job,
+        quotas: await quotaOverview(config, await readEnvValues(base), candidate =>
+          candidate.flightProvider === providerSettings(config).id ? usage : readUsage(candidate, true)),
         monitor: await monitorSnapshot(),
         usage: { requests: usage.requests ?? 0, budget: providerSettings(config).budget },
         maxCalls
@@ -384,7 +393,8 @@ export function localControl(base, customLaunch, customTelegram) {
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
         const usage = await readUsage(config);
-        if ((!config.economyEnabled || config.flightProvider === 'searchapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
+        assertAvailable(config, usage);
+        if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de ajustar o limite.');
         await release(); release = null;
         const child = launch(config, ['--once']);
         job = { state: 'running', startedAt: new Date().toISOString(), exitCode: null };
@@ -403,7 +413,8 @@ export function localControl(base, customLaunch, customTelegram) {
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
         const usage = await readUsage(config);
-        if ((!config.economyEnabled || config.flightProvider === 'searchapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
+        assertAvailable(config, usage);
+        if ((!config.economyEnabled || providerSettings(config).id !== 'serpapi') && usage.requests >= (providerSettings(config).budget)) throw Error('Orçamento local esgotado. Confira sua cota antes de iniciar o monitor.');
         await release(); release = null;
         const child = launch(config, resume ? ['--resume'] : []);
         monitorProc = child;
@@ -465,6 +476,7 @@ export function localControl(base, customLaunch, customTelegram) {
         const config = await read();
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
+        if (config.flightProvider === 'flightpowers') throw Error('Confira a renovação na RapidAPI antes de redefinir a cota da FlightPowers.');
         const next = { requests: 0, resetAt: new Date().toISOString() };
         const tempPath = new URL('data/usage.tmp', base);
         const usagePath = new URL(providerSettings(config).usage, base);
@@ -518,6 +530,7 @@ export function localControl(base, customLaunch, customTelegram) {
         const ownedActive = routes.filter(r => belongsToChat(r, cleanChatId, includeDefault) && r.enabled && dates(r).length > 0);
         if (!ownedActive.length) throw Error('Configure e salve pelo menos uma viagem ativa com datas futuras antes de buscar.');
         const usage = await readUsage(config);
+        assertAvailable(config, usage);
         const budget = providerSettings(config).budget;
         const todayUtc = new Date().toISOString().slice(0, 10);
         const needsSync = config.flightProvider === 'serpapi' && config.economyEnabled && (!usage.account || !usage.account.renewal ||

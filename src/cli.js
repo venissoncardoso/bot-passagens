@@ -1,3 +1,4 @@
+import { flightPowersBalance } from './flightpowers-quota.js';
 import { providerSettings } from './provider-settings.js';
 import { syncAccount, cycleLimit, dueRoutes, groupRoutes, scheduleKey } from './economy.js';
 import { confirmReturns } from './return-search.js';
@@ -89,10 +90,15 @@ if (demo) {
     const saved = (count = 1) => { usage.saved = (usage.saved ?? 0) + count; };
     let reserved = 0;
     const remaining = () => limit() - usage.requests;
+    const bundled = backend.id === 'flightpowers';
     const search = provider(process.env, () => reserveUsage(usage, limit(), value => {
       if (config.economyEnabled && usage.daily) usage.daily.spent++;
       return saveUsage(value);
     }), {
+      getLimit: limit, onUsage: state => {
+        usage = state;
+        ceiling = Math.min(ceiling, state.requests + flightPowersBalance(state).available);
+      },
       providerName: backend.id, signal: abort.signal, canRetry: () => remaining() > reserved,
       cacheEnabled: () => config.economyEnabled && !testAlert,
       onHit: saved
@@ -100,7 +106,7 @@ if (demo) {
     const statePath = new URL('data/alerts.json', root);
     let state;
     const save = value => writeJsonAtomic(new URL(`data/alerts.${pidTag}.tmp`, root), statePath, value);
-    const adminAlertsPath = new URL(backend.id === 'serpapi' ? 'data/admin-alerts.json' : 'data/admin-alerts-searchapi.json', root);
+    const adminAlertsPath = new URL(backend.id === 'serpapi' ? 'data/admin-alerts.json' : 'data/admin-alerts-' + backend.id + '.json', root);
     let adminAlertState;
     const saveAdminAlertState = value => writeJsonAtomic(new URL(`data/admin-alerts.${pidTag}.tmp`, root), adminAlertsPath, value);
     const digestStatePath = new URL('data/digest-state.json', root);
@@ -252,9 +258,10 @@ if (demo) {
         if (!await syncAccount(usage, search.account)) console.warn('Saldo remoto indisponível. Mantendo o contador local.');
       }
       ceiling = cycleLimit(usage, { ...config, requestBudget: providerSettings(config).budget }, { quick: scopedQuickSearch, manual: once });
+      if (bundled) ceiling = Math.min(ceiling, usage.requests + flightPowersBalance(usage).available);
       const baseline = usage.requests;
       const savedBefore = usage.saved ?? 0;
-      if (config.economyEnabled) await saveUsage(usage);
+      if (config.economyEnabled && !bundled) await saveUsage(usage);
       if (config.economyEnabled && (!due.length || (search.account && remaining() <= 0)) && !once) {
         if (remaining() <= 0) await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
         await sendDigests();
@@ -286,7 +293,7 @@ if (demo) {
       const eligible = [];
       const detailsLimit = testAlert ? 1 : (config.maxDetailsPerCycle ?? 3);
       const totalPairs = activeRoutes.reduce((sum, { route }) => sum + route.origins.reduce((acc, o) => acc + route.destinations.filter(d => d !== o).length, 0), 0);
-      const skipCalendar = !testAlert && activeRoutes.every(({ days }) => days.length === 1) && (economy || totalPairs <= detailsLimit);
+      const skipCalendar = bundled || !testAlert && activeRoutes.every(({ days }) => days.length === 1) && (economy || totalPairs <= detailsLimit);
       const orderPath = new URL('data/route-order.json', root);
       const rotate = !testAlert && !scopedQuickSearch && activeRoutes.length > detailsLimit;
       const order = rotate ? await readJsonFile(orderPath, []) : [];
@@ -306,7 +313,7 @@ if (demo) {
             }
           }
         }
-        if (economy && selected.length > detailsLimit) {
+        if ((economy || bundled) && selected.length > detailsLimit) {
           selected = prioritize(selected.map(item => ({ ...item, price: 0 })), detailsLimit, order);
         }
         console.log(`Busca direta (data única): ${selected.length} combinações previstas sem consulta prévia de calendário.`);
@@ -341,8 +348,8 @@ if (demo) {
         selected = prioritize(eligible.filter(item => testAlert || confirmationCost(item) <= remaining()), detailsLimit, order);
         console.log(`Calendário: ${eligible.length} combinações elegíveis; ${selected.length} candidatas à confirmação.`);
       }
-      if (!testAlert) selected = fitConfirmations(selected, remaining());
-      reserved = testAlert ? 0 : selected.reduce((sum, item) => sum + confirmationCost(item), 0);
+      if (!testAlert) selected = bundled ? selected.slice(0, remaining()) : fitConfirmations(selected, remaining());
+      reserved = testAlert ? 0 : bundled ? selected.length : selected.reduce((sum, item) => sum + confirmationCost(item), 0);
       for (const { route, members, origin, day, destination, returnDate } of selected) {
         if (!testAlert) reserved--;
         if (abort.signal.aborted || usage.requests >= limit()) break;
@@ -352,7 +359,7 @@ if (demo) {
           try {
             offers = await search(route, destination, day, returnDate ?? null, searchOrigin);
           } finally {
-            if (returnDate && !testAlert) reserved--;
+            if (returnDate && !testAlert && !bundled) reserved--;
           }
           const sharedReturns = new Map();
           if (members?.length > 1) saved(members.length - 1);
@@ -361,7 +368,7 @@ if (demo) {
             attempted.add(route.id);
             const validOffers = [];
             for (const raw of offers) {
-              const offer = normalize(raw);
+              const offer = bundled ? raw : normalize(raw);
               if (!offer || offer.origin !== searchOrigin || offer.destination !== destination || offer.departure.slice(0, 10) !== day || !isFutureDeparture(offer.departure, route.timezone)) continue;
               validOffers.push({ raw, offer });
             }
@@ -502,7 +509,7 @@ if (demo) {
       }
       const spent = usage.requests - baseline;
       if (economy) {
-        await saveUsage(usage);
+        if (!bundled) await saveUsage(usage);
         if (!once && !abort.signal.aborted) {
           const next = {};
           for (const route of configuredRoutes) {

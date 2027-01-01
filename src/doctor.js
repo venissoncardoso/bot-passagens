@@ -1,3 +1,4 @@
+import { quotaOverview } from './quotas.js';
 import { providerSettings } from './provider-settings.js';
 import { readFile } from 'node:fs/promises';
 import { validate, dates, resolveRoutes } from './core.js';
@@ -24,9 +25,19 @@ try {
     console.log(`${key}: ${ok ? 'configurado' : 'ausente'}`);
     missing ||= !ok;
   }
-  let usage = { requests: 0 };
-  try { usage = JSON.parse(await readFile(new URL(backend.usage, root), 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  console.log(`Tentativas locais: ${usage.requests}/${backend.budget}`);
+  const quotas = await quotaOverview(config, process.env, async candidate => {
+    const path = providerSettings(candidate, { overview: true }).usage;
+    try { return JSON.parse(await readFile(new URL(path, root), 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') return { requests: 0 }; throw error; }
+  });
+  for (const q of quotas) {
+    const status = !q.budget ? 'desativado' : q.remaining === null ? 'contador inválido' :
+      q.remaining + ' de ' + q.budget + ' tentativas locais restantes';
+    console.log(q.label, status, q.configured ? '· chave configurada' : '· chave ausente');
+    if (q.pilot) console.log('FlightPowers disponível pela cota:', q.pilot.available,
+      '· saldo remoto estimado:', q.pilot.provider ?? 'indisponível');
+    if (q.active && (q.remaining === null || !q.remaining)) process.exitCode = 1;
+  }
   console.log('Diagnóstico local: nenhuma chamada externa ou mensagem enviada.');
   if (missing || !activeWithDays) process.exitCode = 1;
 } catch (error) { console.error(error.message); process.exitCode = 1; }

@@ -4,6 +4,8 @@ Monitor de tarifas aéreas em Node.js com alertas no Telegram, histórico local 
 
 O projeto resolve uma tarefa concreta: acompanhar preços em um intervalo de datas sem pesquisar manualmente todos os dias. Um calendário identifica as datas mais baratas; somente algumas passam por uma busca detalhada antes do envio do alerta.
 
+Consulte o [plano de operação e evolução](docs/plano-operacao.md) para acompanhar os provedores, limites e critérios de implantação.
+
 ## Funcionalidades
 
 - Viagens só de ida ou ida e volta para 1 a 9 adultos, com preços em reais.
@@ -36,6 +38,20 @@ A configuração inicial inclui `"economyEnabled": true`. Em instalações anter
 A agenda fica em `data/schedule.json`. O monitor verifica as viagens no intervalo configurado, limitado a seis horas entre verificações. A cota e o rodízio podem adiar consultas. Alterações na viagem permitem nova verificação. Buscas manuais ignoram a agenda. Cotações com mais de 24 horas ficam no histórico e podem aparecer identificadas como desatualizadas, fora das recomendações.
 
 **Reutilização.** O monitor reúne pesquisas equivalentes no mesmo ciclo e aplica filtros e destinatários individualmente. O cache local mantém até 16 respostas válidas de até 1 MB cada por até uma hora na memória do processo. Não compartilha memória com buscas manuais em processos separados e é descartado ao reiniciar. A [SerpAPI também pode reaproveitar respostas idênticas](https://serpapi.com/google-flights-api). O painel conta chamadas evitadas localmente, não créditos garantidos. A sincronização não aumenta a franquia contratada.
+
+## FlightPowers no monitor
+
+Selecione FlightPowers nas configurações avançadas com o monitor parado. Ative apenas viagens com data fixa, um adulto e classe econômica. Para ida e volta, informe as duas datas sem flexibilidade. Cada par de aeroportos usa uma consulta, incluindo a volta. O monitor aplica os filtros aos dois trechos e ignora respostas sem horários, paradas ou tarifas válidas. O piloto e o monitor compartilham o contador local. A troca de provedor é manual.
+
+Veja o [relatório da Fase 8](docs/fase-8.md) para o comparativo e limites de uso.
+
+### Piloto local da FlightPowers
+
+Use a chave X-RapidAPI-Key da Google Flights Live API em `FLIGHTPOWERS_API_KEY` no arquivo `.env`. Confira a assinatura BASIC e o saldo na RapidAPI antes de consultar. A chave da SearchApi é independente e vai em `SEARCHAPI_API_KEY`.
+
+Execute `npm run pilot:flightpowers -- AJU GRU 2027-02-26 2027-03-04` substituindo as datas por datas futuras. Omita a última data para buscar apenas ida. Cada execução válida faz um POST e reserva uma tentativa local antes do envio, inclusive em caso de erro. O limite cumulativo de 45 tentativas em `data/usage-flightpowers.json` aparece no painel administrativo. O piloto lê o saldo nos cabeçalhos de resposta e preserva cinco consultas quando essa informação está disponível. O contador local não reinicia automaticamente.
+
+O piloto informa o menor preço com datas e moeda BRL confirmadas e os nomes dos campos de voo disponíveis. Não envia alertas nem altera o monitor. Consulte os [exemplos da FlightPowers](https://flightpowers.com/guides/google-flights-prices-python).
 
 ## Usar a SearchApi como alternativa
 

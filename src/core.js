@@ -223,6 +223,13 @@ export function isQuietHours(config, now = new Date()) {
 
 export function validate(c) {
   providerSettings(c);
+  if (c.flightProvider === 'flightpowers') {
+    for (const route of resolveRoutes(c)) {
+      if (route.enabled && ((route.adults ?? 1) !== 1 || (route.travelClass ?? 1) !== 1 ||
+          route.flexDays > 0 || ((route.tripType !== 'round_trip' || route.roundTripDays) &&
+          route.startDate !== route.endDate))) throw Error('FlightPowers exige uma data de ida fixa, um adulto e classe econômica.');
+    }
+  }
   if (c.economyEnabled !== undefined && typeof c.economyEnabled !== 'boolean') throw Error('Modo econômico inválido.');
   if (!Number.isFinite(c.intervalMinutes) || c.intervalMinutes < 1) throw new Error('Configuração inválida; intervalo deve ser de pelo menos 1 minuto.');
   today(c.timezone);

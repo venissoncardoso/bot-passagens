@@ -73,8 +73,9 @@ export function message(o) {
   if (roundTrip) {
     const rl = o.returnLeg;
     if (rl && Number.isInteger(rl.stops)) {
-      const retTime = rl.departure ? `${brDateTime(rl.departure)}${rl.arrival ? ' → ' + String(rl.arrival).slice(11, 16) : ''}` : brDate(o.returnDate);
-      returnLine = `\nVolta: ${retTime} | ${formatLayoverSummary(rl.stops, rl.layovers, rl.durationMinutes)}`;
+      const retTime = rl.departure ? `${brDateTime(rl.departure)}${rl.arrival ? ' → ' + (rl.arrival.slice(0, 10) === rl.departure.slice(0, 10) ? rl.arrival.slice(11, 16) : brDateTime(rl.arrival)) : ''}` : brDate(o.returnDate);
+      const returnCarrier = rl.carrier && rl.carrier !== o.carrier ? ' | ' + rl.carrier : '';
+      returnLine = `\nVolta: ${retTime} | ${formatLayoverSummary(rl.stops, rl.layovers, rl.durationMinutes)}${returnCarrier}`;
     } else {
       returnLine = `\nVolta: ${brDate(o.returnDate)}`;
     }
@@ -90,7 +91,7 @@ export function message(o) {
     : '';
   const baggageLine = o.baggageNote ? `\nBagagem: ${o.baggageNote}` : '';
   const outboundLayovers = Array.isArray(o.layovers) && o.layovers.length
-    ? `\n${o.layovers.every(l => l.kind === 'escala') ? (o.layovers.length === 1 ? 'Escala na ida' : 'Escalas na ida') : (o.layovers.length === 1 ? 'Conexão na ida' : 'Conexões na ida')}: ${o.layovers.map(formatLayoverItem).join(', ')}`
+    ? `\n${o.layovers.some(l => !l.kind) ? 'Paradas na ida' : o.layovers.every(l => l.kind === 'escala') ? (o.layovers.length === 1 ? 'Escala na ida' : 'Escalas na ida') : (o.layovers.length === 1 ? 'Conexão na ida' : 'Conexões na ida')}: ${o.layovers.map(formatLayoverItem).join(', ')}`
     : '';
   return `${targetBanner}${routeHeader}${title}\n${priceLine}${dropLine}${insightLine}\nSaída: ${brDateTime(o.departure)}\nChegada: ${brDateTime(o.arrival)}${returnLine}\nCompanhia: ${o.carrier} | Escalas: ${o.stops}${durationPart}${classPart}${baggageLine}${outboundLayovers}\n${linkLabel}\n${flightLink(o, adults)}\nHorários locais dos aeroportos. Bagagem depende da tarifa. Confirme preço e disponibilidade na companhia antes de comprar.`;
 }

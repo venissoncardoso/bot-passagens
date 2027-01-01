@@ -1,3 +1,4 @@
+import { flightPowers } from './flightpowers.js';
 import { searchApi } from './searchapi.js';
 import { addDays, diffDays } from './core.js';
 
@@ -23,7 +24,7 @@ function shouldRetryNoCache(data) {
 }
 
 export function provider(env, beforeRequest = async () => {}, options = {}) {
-  const adapters = { serpapi: serpApi, searchapi: searchApi, ...options.adapters };
+  const adapters = { serpapi: serpApi, flightpowers: flightPowers, searchapi: searchApi, ...options.adapters };
   const name = options.providerName ?? 'serpapi';
   if (!Object.hasOwn(adapters, name)) throw new Error('Provedor de voos não configurado.');
   return adapters[name](env, beforeRequest, options);
