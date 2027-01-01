@@ -13,7 +13,7 @@ import { dates, today, addDays, diffDays, validate, normalize, message, flightLi
 import { deliverAlert, cycleResult, significantDrop } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage, confirmationCost, fitConfirmations } from './planner.js';
-import { evaluateAdminHealthAlerts } from './health-alerts.js';
+import { evaluateAdminHealthAlerts, notifyQuotaRisk } from './health-alerts.js';
 import { buildPriceStats, priceInsightFor, fareAdvice } from './price-insights.js';
 import { evaluateDailyDigests } from './daily-digest.js';
 import { rotateDataLogs } from './log-rotation.js';
@@ -167,6 +167,18 @@ if (demo) {
         adminAlertState = evaluated.nextState;
         try { await saveAdminAlertState(adminAlertState); } catch {}
       }
+    };
+    const sendForecast = async history => {
+      if (once || scopedQuickSearch || abort.signal.aborted || isQuietHours(config) || backend.id === 'searchapi') return;
+      try {
+        const quotas = await quotaOverview(config, process.env, async () => usage, [backend.id]);
+        const report = consumptionReport(history ?? await readConsumption(root), quotas, [], config.timezone);
+        const next = await notifyQuotaRisk(report, adminAlertState, text => available.telegram(text, null));
+        if (next !== adminAlertState) {
+          adminAlertState = next;
+          await saveAdminAlertState(next);
+        }
+      } catch { console.warn('Não foi possível concluir o aviso preventivo de cota.'); }
     };
     const sendDigests = async () => {
       if (!testAlert && !routeChatArg && !isQuietHours(config)) {
@@ -346,6 +358,7 @@ if (demo) {
       if (automatic && due.length && !scopedQuickSearch && remaining() <= 0) runtime.selectedProvider = 'waiting';
       if (config.economyEnabled && (!due.length || (search.account && remaining() <= 0)) && !once) {
         if (remaining() <= 0) await sendAdminHealthAlerts({ queryFailures: 0, found: 0, routesList: configuredRoutes });
+        await sendForecast();
         await sendDigests();
         switches = 0;
         const wait = nextWait(active, schedule, Math.min(tickMinutes(), remaining() <= 0 ? 60 : 360) * 60000);
@@ -615,6 +628,7 @@ if (demo) {
           const history = await readConsumption(root);
           const updated = mergeConsumption(history, today(config.timezone, new Date(startedAt)), backend.id, sample);
           await writeJsonAtomic(new URL(`data/consumption.${pidTag}.tmp`, root), new URL('data/consumption.json', root), updated);
+          await sendForecast(updated);
         } catch { console.warn('Falha ao registrar o consumo do ciclo. Os contadores de cota continuam independentes.'); }
       }
       if (economy) {

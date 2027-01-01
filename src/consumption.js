@@ -65,6 +65,21 @@ export function intervalFactor(q) {
   return demand > q.balance * 1.25 ? 1.5 : 1.25;
 }
 
+function weeklyStats(rows, day) {
+  const start = addDays(day,-7);
+  const priorStart = addDays(day,-14);
+  // O primeiro dia de coleta pode estar incompleto.
+  if (!rows.some(r => r.day < start)) return null;
+  function summarize(from,to) {
+    const period = rows.filter(r => r.day >= from && r.day < to);
+    const totals = Object.fromEntries(fields.map(k => [k, period.reduce((sum,r) => sum + r[k],0)]));
+    return { from, to:addDays(to,-1), ...totals };
+  }
+  const current = summarize(start,day);
+  const previous = rows.some(r => r.day < priorStart) ? summarize(priorStart,start) : null;
+  return { current, previous };
+}
+
 export function consumptionReport(history, quotas, routes, timezone, now = new Date()) {
   const day = today(timezone, now);
   const rows = history.filter(r => r.day >= addDays(day,-29) && r.day <= day);
@@ -86,12 +101,12 @@ export function consumptionReport(history, quotas, routes, timezone, now = new D
     const balance = q.configured ? q.operational : null;
     const until = q.renewal && q.renewal > day ? diffDays(day, q.renewal) : null;
     const todaySpent = list.find(r => r.day === day)?.requests ?? 0;
-    const provider = { ...totals, id:q.id, label:q.label, balance, days, rate, todaySpent,
+    const provider = { ...totals, id:q.id, label:q.label, balance, days, rate, todaySpent, weekly:weeklyStats(list,day),
       renewal:q.renewal, until, stale:q.stale, disabled:q.budget === 0, blocked:Boolean(q.pilot?.blocked),
       efficiency: totals.requests ? totals.offers / totals.requests : null,
       dailyBudget: until && balance != null ? Math.floor(balance / until) : null };
     provider.intervalFactor = intervalFactor({ ...provider, active:q.active });
     return provider;
   });
-  return { providers, trips, from: rows.map(r=>r.day).sort()[0] ?? null, day };
+  return { providers, trips, weekly:weeklyStats(rows,day), from: rows.map(r=>r.day).sort()[0] ?? null, day };
 }

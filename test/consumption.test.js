@@ -99,6 +99,17 @@ test('primeiro dia de déficit considera o gasto de hoje e a virada do ano', () 
   assert.equal(shortfallDay({...p,stale:true},'2027-12-30'),null);
 });
 
+test('semanas completas excluem hoje e o primeiro dia parcial, incluindo dias sem uso', () => {
+  const rows = ['2026-12-26','2026-12-27','2027-01-02','2027-01-03','2027-01-09','2027-01-10']
+    .map((day,i)=>({...cycle(i+1),day,provider:'serpapi'}));
+  const {weekly,providers} = report(rows);
+  assert.deepEqual(weekly,providers[0].weekly);
+  assert.deepEqual([weekly.current.from,weekly.current.to,weekly.current.requests],['2027-01-03','2027-01-09',9]);
+  assert.deepEqual([weekly.previous.from,weekly.previous.to,weekly.previous.requests],['2026-12-27','2027-01-02',5]);
+  assert.equal(report(rows.slice(1)).weekly.previous,null);
+  assert.equal(report(rows.slice(3)).weekly,null);
+});
+
 test('simulador exibe déficit e mantém o ajuste real e a reserva intactos', t => {
   class Element {
     children = [];
@@ -127,6 +138,17 @@ test('simulador exibe déficit e mantém o ajuste real e a reserva intactos', t 
   assert.match(root.text(),/intervalo até 25% maior/);
   assert.match(root.text(),/Reserva de emergência sem renovação/);
   assert.deepEqual(data,snapshot);
+  const week = {requests:10,offers:0,failures:0,saved:2,from:'2027-01-03',to:'2027-01-09'};
+  data.weekly = data.providers[0].weekly = {current:week,previous:{...week,requests:0}};
+  data.trips = [{name:'Viagem A',requests:8}];
+  renderConsumption(root,data);
+  assert.match(root.text(),/sem base percentual/);
+  assert.match(root.text(),/Nenhuma oferta/);
+  assert.match(root.text(),/1\. Viagem A · 50%/);
+  week.failures = 2;
+  renderConsumption(root,data);
+  assert.match(root.text(),/2 falhas em 10 tentativas/);
+  assert.doesNotMatch(root.text(),/Nenhuma oferta/);
 });
 
 test('saldo operacional considera uso externo, margem e chave ausente',async()=>{

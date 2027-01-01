@@ -602,8 +602,8 @@ export function dashboardServer({
         return;
       }
 
-      if (path === '/price-insights.js') {
-        const body = await readFile(new URL('src/price-insights.js', root));
+      if (path === '/price-insights.js' || path === '/src/quota-forecast.js') {
+        const body = await readFile(new URL(path === '/price-insights.js' ? 'src/price-insights.js' : 'src/quota-forecast.js', root));
         res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': String(body.length) });
         res.end(req.method === 'HEAD' ? undefined : body);
         return;

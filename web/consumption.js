@@ -1,14 +1,9 @@
+import { forecast, shortfallDay } from '../src/quota-forecast.js';
+export { forecast, shortfallDay };
+
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const fmt = n => decimal.format(n);
 const date = iso => iso.split('-').reverse().join('/');
-
-export function forecast(q, factor = 1) {
-  if (q.blocked || q.balance == null || !q.rate || q.stale || (q.renewal && !q.until)) return null;
-  const pace = q.rate * factor;
-  const coverage = Math.floor(q.balance / pace);
-  const demand = q.until ? Math.ceil(Math.max(0, pace - q.todaySpent) + (q.until - 1) * pace - 1e-9) : null;
-  return { coverage, demand, margin: demand == null ? null : q.balance - demand };
-}
 
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -17,13 +12,13 @@ function node(tag, text, className) {
   return el;
 }
 
-// Primeiro dia em que o saldo não cobriria toda a demanda projetada.
-export function shortfallDay(q, day, factor = 1) {
-  const estimate = forecast(q, factor);
-  if (!estimate || !(estimate.margin < 0) || q.id === 'searchapi') return null;
-  const pace = q.rate * factor;
-  const offset = Math.floor((q.balance + Math.min(q.todaySpent, pace)) / pace + 1e-9);
-  return new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10);
+function weeklyChange(weekly) {
+  const { current, previous } = weekly;
+  if (!previous) return current.requests + ' tentativas nos últimos 7 dias completos';
+  const delta = current.requests - previous.requests;
+  const change = previous.requests ? (delta > 0 ? '+' : '') + fmt(100 * delta / previous.requests) + '%' :
+    delta ? 'sem base percentual' : 'sem consumo';
+  return current.requests + ' tentativas contra ' + previous.requests + ' na semana anterior (' + change + ')';
 }
 
 function providerCard(q, factor, day) {
@@ -38,6 +33,15 @@ function providerCard(q, factor, day) {
       (legacy ? ' · ' + legacy + ' sem classificação' : '')));
   }
   if (q.efficiency != null) card.append(node('p', fmt(q.efficiency) + ' ofertas por tentativa'));
+  if (q.weekly) {
+    card.append(node('p', 'Últimos 7 dias completos · ' + weeklyChange(q.weekly)));
+    const w = q.weekly.current;
+    if (w.requests >= 5 && w.failures >= 2 && w.failures >= w.requests * 0.2) {
+      card.append(node('p', w.failures + ' falhas em ' + w.requests + ' tentativas. Verifique o provedor antes de aumentar a frequência.', 'usage-warning'));
+    } else if (w.requests >= 5 && !w.offers && !w.failures) {
+      card.append(node('p', 'Nenhuma oferta passou pelos filtros nesta semana. Revise datas, escalas e horários.', 'usage-warning'));
+    }
+  }
   if (q.id === 'searchapi') {
     card.append(node('p', 'Reserva de emergência sem renovação. Fora da simulação.'));
     return card;
@@ -96,6 +100,15 @@ export function renderConsumption(root, report) {
     'Desde ' + date(report.from) + ' · ' + total + ' tentativas · ' + saved + ' consultas evitadas' +
       (total + saved ? ' (' + fmt(100 * saved / (total + saved)) + '%)' : '') :
     'O histórico começa na próxima busca do monitor. Os saldos atuais já estão disponíveis.'));
+  if (report.weekly) {
+    const { current, previous } = report.weekly;
+    root.append(node('strong', date(current.from) + ' a ' + date(current.to) + ' · ' + weeklyChange(report.weekly)));
+    const compare = (field, label) => label + ' ' + current[field] + (previous ? ' (antes ' + previous[field] + ')' : '');
+    root.append(node('p', [compare('saved','Evitadas'), compare('offers','Ofertas'), compare('failures','Falhas')].join(' · ')));
+    if (previous) root.append(node('p','Período anterior de ' + date(previous.from) + ' a ' + date(previous.to) + '.', 'hint'));
+  } else {
+    root.append(node('p','A comparação semanal usa dois períodos de sete dias completos.', 'hint'));
+  }
   const cards = node('div', null, 'usage-grid');
   const options = node('div', null, 'usage-options');
   options.append(node('span','Simular volume de consultas'));
@@ -119,15 +132,15 @@ export function renderConsumption(root, report) {
   root.append(cards);
   simulate(root.factor ?? 1);
   if (report.trips.length) {
-    root.append(node('strong','Tentativas por viagem'));
+    root.append(node('strong','Custo por viagem · participação nas tentativas dos últimos 30 dias'));
     const list = node('ol',null,'usage-trips');
-    for (const trip of report.trips) {
+    for (const [index,trip] of report.trips.entries()) {
       const entry = node('li');
       const bar = node('progress');
       bar.max = report.trips[0].requests;
       bar.value = trip.requests;
       bar.setAttribute('aria-label',trip.name);
-      entry.append(node('span',trip.name),bar,node('b',fmt(trip.requests)));
+      entry.append(node('span',(index+1) + '. ' + trip.name + (total ? ' · ' + fmt(100 * trip.requests / total) + '%' : '')),bar,node('b',fmt(trip.requests)));
       list.append(entry);
     }
     root.append(list);

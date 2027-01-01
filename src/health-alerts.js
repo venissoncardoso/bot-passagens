@@ -1,3 +1,18 @@
+import { forecast, shortfallDay } from './quota-forecast.js';
+
+export async function notifyQuotaRisk(report, state, send) {
+  const q = report.providers[0];
+  if (!q || !q.renewal || !(q.balance > 0)) return state;
+  const first = shortfallDay(q, report.day);
+  if (!first) return state;
+  const level = Date.parse(first) - Date.parse(report.day) <= 2 * 86400000 ? 2 : 1;
+  if (state.forecast?.renewal === q.renewal && state.forecast.level >= level) return state;
+  const missing = -forecast(q).margin;
+  await send(`⚠️ ${q.label} · Risco de saldo insuficiente a partir de ${formatBr(first)}. ` +
+    `Saldo operacional de ${q.balance}. Ao ritmo dos últimos ${q.days} dias completos, faltariam ${missing} tentativas até a renovação em ${formatBr(q.renewal)}. Revise a agenda no /admin.`);
+  return { ...state, forecast:{ renewal:q.renewal, level } };
+}
+
 function formatBr(iso) {
   return typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? iso.split('-').reverse().join('/')
@@ -53,6 +68,7 @@ export function evaluateAdminHealthAlerts({
   return {
     alerts,
     nextState: {
+      ...(prevState.forecast ? { forecast:prevState.forecast } : {}),
       lastQuotaLevel,
       consecutiveFailures,
       notifiedExpired

@@ -45,6 +45,8 @@ Em configurações avançadas, consulte o estado do monitor, os incidentes e as 
 
 ## Consumo e previsão de cotas
 
+O [relatório semanal e os avisos preventivos](docs/fase-13c.md) ajudam a identificar as viagens que mais consomem consultas e os provedores com falhas ou sem ofertas compatíveis.
+
 Nas configurações avançadas do painel administrativo, compare o custo das viagens, o uso do cache e as consultas compartilhadas. Após três dias completos, simule mudanças de volume e consulte o primeiro dia previsto de saldo insuficiente. Veja as [regras da agenda adaptativa](docs/fase-13b.md) e o [cálculo do consumo](docs/fase-10.md).
 
 ## Seleção automática opcional
