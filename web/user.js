@@ -1,4 +1,5 @@
 import { airportPicker } from './airport-search.js';
+import { offerTools } from './offer-tools.js';
 import { dateRangePicker, monthMatrix } from './date-range-picker.js';
 import { buildPriceStats, fareAdvice, adviceText, adviceResults, priceInsightFor, bestDayOffer, buildPriceCalendar, marketHighlights, departurePatterns } from './price-insights.js';
 
@@ -89,6 +90,7 @@ $('user-explore-presets')?.addEventListener('click', async event => {
 });
 
 let session = null;
+let toolsOwner, toolsPanel;
 let demoPreview = false;
 let guestEnteredSetup = false;
 let knownBotUsername = '';
@@ -674,6 +676,13 @@ function renderPriceCalendar(records, targetPrice = null) {
   nextBtn.disabled = monthIdx >= cal.months.length - 1;
   nextBtn.addEventListener('click', () => { calMonthKey = cal.months[monthIdx + 1]; renderPriceCalendar(records, targetPrice); });
   nav.append(prevBtn, title, nextBtn);
+  prevBtn.setAttribute('aria-label','Mês anterior com preços');
+  nextBtn.setAttribute('aria-label','Próximo mês com preços');
+  const monthly = [...cal.days.values()].filter(d=>d.day.startsWith(calMonthKey)).sort((a,b)=>a.minPrice-b.minPrice || a.day.localeCompare(b.day));
+  const summary = document.createElement('div');
+  summary.className = 'month-summary';
+  summary.textContent = `Menor preço em ${brDate(monthly[0].day)} · ${money(monthly[0].minPrice)} · ${monthly.length} ${monthly.length===1?'data disponível':'datas disponíveis'}`;
+  host.append(summary);
 
   const wdRow = document.createElement('div');
   wdRow.className = 'pcal-weekdays';
@@ -702,6 +711,7 @@ function renderPriceCalendar(records, targetPrice = null) {
     const price = document.createElement('strong');
     price.className = 'pcal-price';
     price.textContent = moneyCompact(info.minPrice);
+    btn.setAttribute('aria-label',btn.title);
     btn.append(num, price);
     btn.addEventListener('click', () => {
       selectedDateFilter = iso;
@@ -839,6 +849,11 @@ function renderOffers() {
     return adviceCache.get(o);
   };
   renderMarket(records,adviceFor,routeFilter ? buildPriceStats(historyRecords,{timeZone:zone,byDate:true}) : dateStats);
+  if (!toolsPanel || toolsOwner !== session?.chatId) {
+    toolsOwner = session?.chatId;
+    toolsPanel = offerTools(toolsOwner,()=>window.localStorage,renderOffers);
+  }
+  toolsPanel.render($('u-offer-tools'),records,{adviceFor,targetFor,money,dateTime:brDateTime,link:flightSearchUrl});
   const allStats = buildPriceStats(offersData, { timeZone: zone });
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
@@ -964,7 +979,7 @@ function renderOffers() {
     shareBtn.textContent = 'Compartilhar';
     shareBtn.title = 'Copiar resumo desta oferta para enviar no WhatsApp ou Telegram';
     shareBtn.addEventListener('click', () => shareOfferText(o, shareBtn));
-    actionsWrap.append(a, shareBtn);
+    actionsWrap.append(a, shareBtn,...toolsPanel.controls(o,startIndex+tbody.children.length));
     cell(row, '', 'Consulta').append(actionsWrap);
     tbody.append(row);
   }
@@ -1303,6 +1318,15 @@ function closeUserHistoryModal() {
   (lastUserModalTrigger || $('u-open-full-history'))?.focus?.();
 }
 $('u-open-full-history')?.addEventListener('click', e => openUserHistoryModal('table', e.currentTarget));
+for (const [id,mode] of [['u-favorites','favorites'],['u-notices','alerts']]) {
+  $(id)?.addEventListener('click',e=>{
+    toolsPanel?.open(mode);
+    selectedDateFilter = '';
+    renderOffers();
+    openUserHistoryModal('table',e.currentTarget);
+    $('u-offer-tools').scrollIntoView({block:'nearest'});
+  });
+}
 $('u-open-full-chart')?.addEventListener('click', e => openUserHistoryModal('chart', e.currentTarget));
 $('u-open-full-calendar')?.addEventListener('click', e => openUserHistoryModal('calendar', e.currentTarget));
 $('u-summary-sparkline')?.addEventListener('click', e => openUserHistoryModal('chart', e.currentTarget));
@@ -1374,6 +1398,9 @@ async function showGuestForm(botUsername = '', message = '', { enterSetup = fals
   stopSearchPoll();
   if (botUsername) knownBotUsername = botUsername;
   session = null;
+  toolsPanel = null;
+  toolsOwner = null;
+  $('u-offer-tools')?.replaceChildren();
   if (enterSetup) guestEnteredSetup = true;
   offersData = [];
   $('u-advice-results')?.replaceChildren();

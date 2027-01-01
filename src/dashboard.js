@@ -47,13 +47,15 @@ async function sentAlertsLog(path, limit = 30) {
   return items.slice(-limit).reverse();
 }
 function demo() {
+  const now = Date.now();
+  const dateIn = days => new Date(now + days * 86400000).toISOString().slice(0,10);
   const records = [];
   for (let day = 0; day < 7; day++) for (const [i, destination] of ['GRU', 'CGH', 'VCP'].entries()) {
     const checkedAt = new Date(Date.now() - (6 - day) * 86400000).toISOString();
-    records.push({ current: day === 6, origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `2026-12-05T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
+    records.push({ current: day === 6, origin: 'AJU', destination, price: 1050 + i * 130 - day * 27 + (day % 3) * 45, departure: `${dateIn(28)}T${['07:15:00', '13:40:00', '21:20:00'][i]}`, checkedAt, carrier: ['GOL', 'LATAM', 'Azul'][i], stops: i, adults: 1, tripType: 'one_way', returnDate: null, routeId: 'aju-sao', routeName: 'Aracaju → São Paulo' });
   }
-  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
-  return { mode: 'demo', economy: { saved: 18, remaining: 208, checkedAt: new Date().toISOString(), daily: { allowance: 8, spent: 3, date: new Date().toISOString().slice(0,10) } }, performance: { cycles: 7, successful: 7, requests: 42, offers: 21, alerts: 4, failures: 0, averageSeconds: 8 }, config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: '2026-11-21', endDate: '2026-12-08', adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
+  const routes = [{ id: 'aju-sao', name: 'Aracaju → São Paulo', enabled: true, origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: dateIn(14), endDate: dateIn(31), adults: 1, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [] }];
+  return { mode: 'demo', economy: { saved: 18, remaining: 208, checkedAt: new Date().toISOString(), daily: { allowance: 8, spent: 3, date: new Date().toISOString().slice(0,10) } }, performance: { cycles: 7, successful: 7, requests: 42, offers: 21, alerts: 4, failures: 0, averageSeconds: 8 }, config: { origin: 'AJU', origins: ['AJU'], destinations: ['GRU', 'CGH', 'VCP'], tripType: 'one_way', roundTripDays: null, startDate: dateIn(14), endDate: dateIn(31), adults: 1, intervalMinutes: 720, maxPrice: 1100, maxStops: null, departureTimeStart: null, departureTimeEnd: null, airlines: [], routes }, usage: { requests: 42, budget: 240 }, monitor: 'Demonstração', records, skipped: 0, truncated: false };
 }
 function isTailscaleHost(host) {
   if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/i.test(host)) return true;
@@ -615,6 +617,7 @@ export function dashboardServer({
         '/consumption.js': ['consumption.js', 'text/javascript'],
         '/control.js': ['control.js', 'text/javascript'],
         '/user.js': ['user.js', 'text/javascript'],
+        '/offer-tools.js': ['offer-tools.js', 'text/javascript'],
         '/admin-login.js': ['admin-login.js', 'text/javascript'],
         '/airport-search.js': ['airport-search.js', 'text/javascript'],
         '/airport-groups.js': ['airport-groups.js', 'text/javascript'],

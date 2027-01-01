@@ -341,3 +341,5 @@ Veja como o Radar [recomenda comprar, aguardar ou acompanhar cada tarifa](docs/f
 No painel pessoal, escolha **Maior oportunidade** e abra **Como interpretar a nota e conferir as recomendações**. Consulte os [critérios da nota e da avaliação em 24, 48 e 72 horas](docs/fase-14.md).
 
 Confira também os [destaques, aeroportos alternativos e padrões por data de partida](docs/fase-14b.md). O Radar usa as cotações já registradas para essas comparações.
+
+Veja como usar os [favoritos, o comparador e os avisos da fase 15](docs/fase-15.md).
