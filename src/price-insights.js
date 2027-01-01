@@ -23,12 +23,18 @@ function observationDay(o, formatter) {
   return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
 }
 
-export function buildPriceStats(records, { timeZone = null } = {}) {
+function dateKey(o) {
+  const date = o.departure?.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (o.tripType === 'round_trip' && !o.returnDate)) return null;
+  return `date|${insightGroupKey(o)}|${date}|${o.returnDate || ''}`;
+}
+
+export function buildPriceStats(records, { timeZone = null, byDate = false } = {}) {
   const groups = new Map();
   const formatter = dayFormatter(timeZone);
   for (const o of (Array.isArray(records) ? records : [])) {
     if (!o || o.comparable === false || !Number.isFinite(o.price) || o.price <= 0) continue;
-    const key = insightGroupKey(o);
+    const key = byDate ? dateKey(o) : insightGroupKey(o);
     const day = observationDay(o, formatter);
     if (!key || !day) continue;
     let g = groups.get(key);
@@ -108,6 +114,47 @@ export function priceInsightFor(offer, stats, { strictLowerThanHistory = false, 
     minPrice: g.minPrice,
     days: g.days
   };
+}
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const i = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
+}
+
+export function fareAdvice(offer, dateStats, target, timeZone) {
+  if (!offer || offer.comparable === false || !Number.isFinite(offer.price) || offer.price <= 0) return null;
+  const group = dateStats?.get(dateKey(offer));
+  if (!group) return null;
+  const day = observationDay(offer, dayFormatter(timeZone));
+  const now = Date.parse(day);
+  const lead = (Date.parse(offer.departure.slice(0, 10)) - now) / 86400000;
+  if (!Number.isFinite(lead) || lead < 0) return null;
+  const rows = [...group.dailyMin].filter(([d]) => d < day && now - Date.parse(d) <= 30 * 86400000)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (rows.length < 3 || now - Date.parse(rows.at(-1)[0]) > 3 * 86400000) return null;
+  const prices = rows.map(([, price]) => price);
+  const reference = median(prices);
+  const ratio = offer.price / reference;
+  const tier = ratio <= 0.9 ? 'baixa' : ratio >= 1.1 ? 'alta' : 'típica';
+  let trend = null;
+  if (prices.length >= 6) {
+    const change = median(prices.slice(-3)) / median(prices.slice(-6, -3));
+    trend = change >= 1.05 ? 'alta' : change <= 0.95 ? 'queda' : 'estável';
+  }
+  const confidence = prices.length < 6 ? 'baixa' :
+    prices.length >= 10 && median(prices.map(p => Math.abs(p - reference))) <= reference * 0.1 ? 'alta' : 'média';
+  const hasTarget = Number.isFinite(target) && target > 0;
+  let action = 'Acompanhar';
+  if (hasTarget ? offer.price <= target : tier === 'baixa') action = 'Considerar compra';
+  else if (lead > 7 && trend && (tier === 'alta' || trend === 'queda') && trend !== 'alta') action = 'Aguardar';
+  return { action, tier, trend, confidence, days: prices.length, reference, saving: Math.max(0, reference - offer.price) };
+}
+
+export function adviceText(a, money) {
+  const trend = a.trend === 'estável' ? ' · tendência estável' : a.trend ? ` · tendência de ${a.trend}` : '';
+  const saving = a.saving > 0 ? ` · economia estimada de ${money(a.saving)}` : '';
+  return `${a.action} · tarifa ${a.tier}${trend} · confiança ${a.confidence} · mediana de ${money(a.reference)} em ${a.days} dias para estas datas${saving}`;
 }
 
 export function bestDayOffer(records) {

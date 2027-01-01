@@ -340,3 +340,5 @@ Para repetir a comparação local, execute `node scripts/benchmark-history.js` c
 Resultados de uma execução local no Windows com Node 26.15.1. O teste mede leitura, conversão do JSON e validação. Não mede concorrência, escrita, tempo de resposta do painel nem impacto das consultas síncronas sobre o servidor.
 
 **Decisão atual** — manter JSONL e o formato de backup existente. O índice trouxe ganho expressivo ao consultar uma única rota, mas a leitura completa foi rápida no volume testado. Reavaliar a migração se aumentarem a retenção ou a frequência das consultas por usuário. Antes da troca, medir a latência com acessos simultâneos, testar a importação e a restauração de um backup e verificar o isolamento das rotas entre chats.
+
+Veja como o Radar [recomenda comprar, aguardar ou acompanhar cada tarifa](docs/fase-12.md).

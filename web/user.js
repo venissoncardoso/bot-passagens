@@ -1,6 +1,6 @@
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker, monthMatrix } from './date-range-picker.js';
-import { buildPriceStats, priceInsightFor, bestDayOffer, buildPriceCalendar } from './price-insights.js';
+import { buildPriceStats, fareAdvice, adviceText, priceInsightFor, bestDayOffer, buildPriceCalendar } from './price-insights.js';
 
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -749,6 +749,8 @@ function renderOffers() {
   $('u-latest').textContent = latest ? new Date(latest).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 
   const deduped = Boolean($('u-dedupe')?.checked);
+  const zone = session?.timezone ?? 'America/Sao_Paulo';
+  const dateStats = buildPriceStats(offersData, { timeZone: zone, byDate: true });
   const allStats = buildPriceStats(offersData, { timeZone: session?.timezone ?? 'America/Sao_Paulo' });
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
@@ -849,6 +851,16 @@ function renderOffers() {
       avgTag.className = 'price-badge below-avg';
       avgTag.textContent = `-${ins.discountPct}% da média`;
       priceTd.append(avgTag);
+    }
+    if (o.current && o.ageBand !== 'older') {
+      const advice = fareAdvice(o, dateStats, target, zone);
+      if (advice) {
+        const note = document.createElement('small');
+        note.style.display = 'block';
+        note.style.whiteSpace = 'normal';
+        note.textContent = adviceText(advice, money);
+        priceTd.append(note);
+      }
     }
     const actionsWrap = document.createElement('div');
     actionsWrap.className = 'offer-actions-cell';

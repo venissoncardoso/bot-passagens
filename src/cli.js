@@ -13,7 +13,7 @@ import { deliverAlert, cycleResult, significantDrop } from './alerts.js';
 import { provider, channels } from './services.js';
 import { candidates, prioritize, reserveUsage, confirmationCost, fitConfirmations } from './planner.js';
 import { evaluateAdminHealthAlerts } from './health-alerts.js';
-import { buildPriceStats, priceInsightFor } from './price-insights.js';
+import { buildPriceStats, priceInsightFor, fareAdvice } from './price-insights.js';
 import { evaluateDailyDigests } from './daily-digest.js';
 import { rotateDataLogs } from './log-rotation.js';
 
@@ -144,7 +144,7 @@ if (demo) {
         if (!route || !confirmedTrip(o)) return false;
         return offerMatchesRoute(o, route) && matchesFilters(o, route);
       });
-      return buildPriceStats(filtered, { timeZone: tz });
+      return { priorPriceStats: buildPriceStats(filtered, { timeZone: tz }), dateStats: buildPriceStats(filtered, { timeZone: tz, byDate: true }) };
     };
     const sendAdminHealthAlerts = async ({ queryFailures = 0, found = 0, routesList = [] }) => {
       if (testAlert || scopedQuickSearch) return;
@@ -350,7 +350,7 @@ if (demo) {
         console.log('Limite local de consultas atingido. Monitor encerrado.');
         break;
       }
-      const priorPriceStats = await loadHistoryStats(configuredRoutes, config.timezone);
+      const { priorPriceStats, dateStats } = await loadHistoryStats(configuredRoutes, config.timezone);
       meter = cycleMeter();
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
@@ -473,8 +473,10 @@ if (demo) {
               if (!testAlert && !matchesFilters(offer, route)) continue;
               meter.offer(JSON.stringify([offer.key, offer.returnLeg?.departure, route.adults, route.travelClass]));
               found++;
-              const priceInsight = priceInsightFor({ ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) }, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
-              const quoted = { ...offer, adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
+              const sample = { ...offer, checkedAt, adults: route.adults, ...tcField, routeId: route.id, tripType: route.tripType, ...(returnDate ? { returnDate } : {}) };
+              const advice = fareAdvice(sample, dateStats, route.maxPrice, config.timezone);
+              const priceInsight = priceInsightFor(sample, priorPriceStats, { strictLowerThanHistory: true, currentDay: today(route.timezone), timeZone: route.timezone });
+              const quoted = { ...offer, ...(advice ? { advice } : {}), adults: route.adults, ...tcField, ...(returnDate ? { returnDate } : {}), ...(showRouteHeader ? { routeName: route.name } : {}), ...(Number.isFinite(route.maxPrice) ? { targetPrice: route.maxPrice } : {}), ...(priceInsight ? { priceInsight } : {}) };
               if (testAlert) {
                 try {
                   await available.telegram('[TESTE — QUALQUER PREÇO]\n' + message(quoted), route.telegramChatId ?? null);
