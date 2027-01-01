@@ -63,6 +63,11 @@ export async function recoveryDrill(base, day, env = {}, request = fetch) {
   if (!['true','false',''].includes(env.BACKUP_WEBDAV_ENABLED ?? '')) throw Error('Opção WebDAV inválida.');
   const remote = env.BACKUP_WEBDAV_ENABLED === 'true';
   const bytes = remote ? await mirror(source,day,env,request) : source;
+  return {day,remote,count:await verifyRestoration(bytes,expected)};
+}
+
+export async function verifyRestoration(bytes, expected) {
+  expected ??= await unpackBackup(bytes);
   const dir = await mkdtemp(join(tmpdir(),'radar-drill-'));
   try {
     const dest = pathToFileURL(join(dir,'restore') + sep);
@@ -70,6 +75,6 @@ export async function recoveryDrill(base, day, env = {}, request = fetch) {
     for (const [file,text] of Object.entries(expected)) {
       if (await readFile(new URL(file,dest),'utf8') !== text) throw Error('Restauração divergente.');
     }
-    return {day,remote,count};
+    return count;
   } finally { await rm(dir,{recursive:true,force:true}); }
 }

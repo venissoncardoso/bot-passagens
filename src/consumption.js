@@ -100,8 +100,11 @@ export function consumptionReport(history, quotas, routes, timezone, now = new D
     const rate = days >= 3 && attempts > 0 ? attempts / days : null;
     const balance = q.configured ? q.operational : null;
     const until = q.renewal && q.renewal > day ? diffDays(day, q.renewal) : null;
-    const todaySpent = list.find(r => r.day === day)?.requests ?? 0;
-    const provider = { ...totals, id:q.id, label:q.label, balance, days, rate, todaySpent, weekly:weeklyStats(list,day),
+    const todayRecorded = list.find(r => r.day === day)?.requests ?? 0;
+    // O contador diário inclui tentativas anteriores ao início da série detalhada.
+    const todayCounter = q.daily?.date === day ? q.daily.spent : null;
+    const todaySpent = Math.max(todayRecorded, todayCounter ?? 0);
+    const provider = { ...totals, id:q.id, label:q.label, balance, days, rate, todaySpent, todayRecorded, todayCounter, weekly:weeklyStats(list,day),
       renewal:q.renewal, until, stale:q.stale, disabled:q.budget === 0, blocked:Boolean(q.pilot?.blocked),
       efficiency: totals.requests ? totals.offers / totals.requests : null,
       dailyBudget: until && balance != null ? Math.floor(balance / until) : null };

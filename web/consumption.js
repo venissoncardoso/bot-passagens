@@ -25,7 +25,14 @@ function providerCard(q, factor, day) {
   const card = node('article', null, 'usage-card');
   card.append(node('strong', q.label), node('p', q.balance == null ? (q.disabled ? 'Limite desativado' : 'Saldo indisponível') :
     fmt(q.balance) + ' tentativas disponíveis', 'usage-balance'));
-  card.append(node('p', q.requests + ' tentativas · ' + q.saved + ' evitadas · ' + q.failures + ' falhas'));
+  card.append(node('p', q.requests + ' tentativas no histórico · ' + q.saved + ' evitadas · ' + q.failures + ' falhas'));
+  if (q.todayCounter != null) {
+    card.append(node('p', 'Hoje · ' + q.todayCounter + ' no contador diário · ' + q.todayRecorded + ' no histórico'));
+    const gap = q.todayCounter - q.todayRecorded;
+    if (gap) card.append(node('p', gap > 0
+      ? 'Histórico parcial. Tentativas sem detalhamento por viagem hoje · ' + gap
+      : 'O histórico supera o contador diário. Confira a última sincronização.', 'usage-warning'));
+  }
   if (q.saved) {
     const legacy = q.saved - (q.cacheHits ?? 0) - (q.shared ?? 0);
     card.append(node('p', fmt(100 * q.saved / (q.requests + q.saved)) + '% de economia · ' +
@@ -97,7 +104,7 @@ export function renderConsumption(root, report) {
   const sum = key => report.providers.reduce((n,p) => n + p[key], 0);
   const total = sum('requests'), saved = sum('saved');
   root.append(node('p', report.from ?
-    'Desde ' + date(report.from) + ' · ' + total + ' tentativas · ' + saved + ' consultas evitadas' +
+    'Histórico desde ' + date(report.from) + ' (primeiro dia possivelmente parcial) · ' + total + ' tentativas · ' + saved + ' consultas evitadas' +
       (total + saved ? ' (' + fmt(100 * saved / (total + saved)) + '%)' : '') :
     'O histórico começa na próxima busca do monitor. Os saldos atuais já estão disponíveis.'));
   if (report.weekly) {

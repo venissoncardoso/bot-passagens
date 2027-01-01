@@ -173,3 +173,17 @@ test('falha no arquivo analítico não interrompe a leitura do painel nem reescr
   assert.equal((await controller.get()).consumption,null);
   assert.equal(await readFile(file,'utf8'),'[{}]');
 });
+
+test('concilia contador diário 6 e histórico parcial 4 sem inventar custos por viagem',async()=>{
+  const [quota]=await quotaOverview({economyEnabled:true,timezone:zone},{SERPAPI_API_KEY:'test'},
+    async()=>({requests:136,daily:{date:'2027-01-10',spent:6}}),['serpapi']);
+  const history=mergeConsumption([], '2027-01-10','serpapi',cycle(4));
+  const result=report(history,quota);
+  const p=result.providers[0];
+  assert.deepEqual([p.requests,p.todayRecorded,p.todayCounter,p.todaySpent,p.balance],[4,4,6,6,104]);
+  assert.deepEqual(result.trips,[]);
+  const next=consumptionReport(history,[quota],[],zone,new Date('2027-01-11T04:00:00Z')).providers[0];
+  assert.deepEqual([next.todayCounter,next.todaySpent],[null,0]);
+  const ahead=report(history,{...quota,daily:{date:'2027-01-10',spent:2}}).providers[0];
+  assert.equal(ahead.todaySpent,4);
+});

@@ -4,30 +4,74 @@ export function flightId(o) {
     o.returnDate,o.returnLeg?.departure,o.returnLeg?.arrival,o.adults ?? 1,o.travelClass ?? 1]);
 }
 
-export function offerTools(account, storage, redraw) {
+export function offerTools(account, storage, redraw, locks) {
   const key = 'radar.offers.v1.' + account;
-  let saved = {};
-  try { saved = JSON.parse(storage()?.getItem(key) || '{}') ?? {}; } catch {}
-  const strings = a => Array.isArray(a) ? a.filter(x=>typeof x === 'string') : [];
-  const favorites = new Set(strings(saved.favorites));
-  const read = new Set(strings(saved.read));
-  const selected = new Set();
-  let view = '';
-  let message = '';
-  function persist() {
-    try { storage().setItem(key,JSON.stringify({favorites:[...favorites],read:[...read].slice(-500)})); }
-    catch { message = 'Armazenamento indisponível. Alterações válidas apenas nesta sessão.'; }
+  const favorites = new Set(), read = new Map(), selected = new Set();
+  const retention = 30 * 86400000;
+  let view = '', message = '', pending = 0, memoryOnly = false;
+  function load() {
+    const saved = JSON.parse(storage().getItem(key) || '{}') ?? {};
+    const now = Date.now();
+    favorites.clear();
+    read.clear();
+    if (Array.isArray(saved.favorites)) {
+      for (const id of saved.favorites) if (typeof id === 'string') favorites.add(id);
+    }
+    if (Array.isArray(saved.read)) {
+      for (const [index,id] of saved.read.entries()) {
+        if (typeof id !== 'string') continue;
+        const at = saved.readAt?.[index] ?? now;
+        if (Number.isFinite(at) && at > now - retention) read.set(id,at);
+      }
+    }
+  }
+  function fallback() {
+    memoryOnly = true;
+    message = 'Armazenamento indisponível. Alterações válidas apenas nesta sessão.';
+  }
+  try { load(); } catch { fallback(); }
+
+  function sync(changedKey) {
+    if (memoryOnly || pending || (changedKey !== key && changedKey !== null)) return;
+    try { load(); } catch { fallback(); }
+    redraw?.();
+  }
+  function persist(change) {
+    // Reaplica só a ação desta aba sobre a versão mais recente, sob o bloqueio da conta.
+    change();
+    if (memoryOnly) return fallback();
+    function commit() {
+      try {
+        load();
+        change();
+        storage().setItem(key,JSON.stringify({
+          favorites:[...favorites],read:[...read.keys()],readAt:[...read.values()]
+        }));
+      } catch { change(); fallback(); }
+    }
+    if (!locks) return commit();
+    pending++;
+    return locks.request(key,commit).catch(commit).finally(()=>{
+      pending--;
+      if (!pending) {
+        if (memoryOnly) redraw?.();
+        else sync(key);
+      }
+    });
   }
   function toggle(o, mode) {
     const id = flightId(o), set = mode === 'favorites' ? favorites : selected;
     message = '';
+    if (set === favorites) {
+      const add = !favorites.has(id);
+      return persist(()=>add ? favorites.add(id) : favorites.delete(id));
+    }
     if (set.has(id)) set.delete(id);
     else if (set === selected && set.size === 3) message = 'Remova um voo antes de comparar outro.';
     else set.add(id);
-    if (set === favorites) persist();
-    else view = selected.size ? 'compare' : '';
+    view = selected.size ? 'compare' : '';
   }
-  function collect(records, adviceFor, targetFor) {
+  function collect(records, adviceFor, targetFor, history = records) {
     const latest = new Map();
     for (const o of records) {
       if (o.current === false || o.comparable === false) continue;
@@ -48,12 +92,19 @@ export function offerTools(account, storage, redraw) {
         alerts.push({o,id,reason,unread:!read.has(id)});
       }
     }
-    return {favorites:all.filter(o=>favorites.has(flightId(o))),compare:all.filter(o=>selected.has(flightId(o))),
+    const expired = new Map();
+    for (const o of history) {
+      if (o.current !== false || o.comparable === false) continue;
+      const id = flightId(o);
+      if (!favorites.has(id) || latest.has(id)) continue;
+      if (!expired.has(id) || expired.get(id).checkedAt < o.checkedAt) expired.set(id,o);
+    }
+    return {expired:[...expired.values()],favorites:all.filter(o=>favorites.has(flightId(o))),compare:all.filter(o=>selected.has(flightId(o))),
       alerts:alerts.sort((a,b)=>Number(b.unread)-Number(a.unread))};
   }
   function markRead(alerts) {
-    for (const a of alerts) read.add(a.id);
-    persist();
+    const at = Date.now();
+    return persist(()=>{ for (const a of alerts) read.set(a.id,at); });
   }
   const node = (tag,text,cls) => {
     const n = document.createElement(tag);
@@ -84,13 +135,14 @@ export function offerTools(account, storage, redraw) {
     compare.dataset.focus = 'compare-'+index;
     return [fav,compare];
   }
-  function render(root,records,{adviceFor,targetFor,money,dateTime,link}) {
-    const data = collect(records,adviceFor,targetFor);
+  function render(root,records,{adviceFor,targetFor,money,dateTime,link,history}) {
+    const data = collect(records,adviceFor,targetFor,history);
+    const count = data.favorites.length + data.expired.length;
     const unread = data.alerts.filter(a=>a.unread).length;
-    document.getElementById('u-favorites').textContent = '★ Favoritos · '+ data.favorites.length;
+    document.getElementById('u-favorites').textContent = '★ Favoritos · '+ count;
     document.getElementById('u-notices').textContent = 'Avisos · '+unread+(unread===1?' novo':' novos');
     const bar = node('div',null,'radar-bar');
-    for (const [mode,text] of [['favorites','★ Favoritos · '+data.favorites.length],
+    for (const [mode,text] of [['favorites','★ Favoritos · '+count],
       ['compare','Comparar · '+data.compare.length+'/3'],['alerts','Avisos · '+unread+(unread===1?' novo':' novos')]]) {
       const b = button(text,()=>{view=view===mode?'':mode;message='';},view===mode);
       b.dataset.focus = mode;
@@ -99,8 +151,8 @@ export function offerTools(account, storage, redraw) {
     root.replaceChildren(bar);
     if (message) root.append(node('p',message,'hint'));
     if (!view) return;
-    const items = data[view];
-    const guide = view === 'favorites' ? 'Favoritos com cotação atual neste navegador.' :
+    const items = view === 'favorites' ? [...data.favorites,...data.expired] : data[view];
+    const guide = view === 'favorites' ? 'Neste navegador, as cotações atuais aparecem primeiro.' :
       view === 'compare' ? 'Selecione até três voos na tabela. Confira as datas e o total de passageiros.' :
       'Metas atingidas e oportunidades recentes. Os avisos são locais e independentes do Telegram.';
     root.append(node('p',guide,'hint'));
@@ -121,6 +173,16 @@ export function offerTools(account, storage, redraw) {
       const o = view==='alerts'?item.o:item;
       const card = node('article');
       if (view==='alerts') card.append(node('small',(item.unread?'Novo · ':'')+item.reason));
+      if (o.current === false) {
+        card.className = 'expired-favorite';
+        card.append(node('strong','Cotação vencida'),node('b',o.origin+' → '+o.destination),
+          node('span',dateTime(o.departure)+' · '+o.carrier),
+          node('span','Último preço observado em '+new Date(o.checkedAt).toLocaleString('pt-BR')+' · '+money(o.price)),
+          node('small','Disponibilidade não confirmada. Aguarde nova consulta.'),
+          button('Remover',()=>toggle(o,'favorites')));
+        grid.append(card);
+        continue;
+      }
       card.append(node('strong',o.origin+(o.returnDate?' ⇄ ':' → ')+o.destination),
         node('b',money(o.price)),node('span',dateTime(o.departure)+(o.returnDate?' · Volta '+dateTime(o.returnLeg?.departure||o.returnDate):'')));
       const duration = o.durationMinutes ? ' · '+Math.floor(o.durationMinutes/60)+'h '+o.durationMinutes%60+'min' : '';
@@ -135,5 +197,5 @@ export function offerTools(account, storage, redraw) {
     }
     root.append(grid);
   }
-  return {toggle,collect,markRead,controls,render,open(mode){view=mode;message='';}};
+  return {key,sync,toggle,collect,markRead,controls,render,open(mode){view=mode;message='';}};
 }

@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { resolve, sep } from 'node:path';
 import { unpackBackup, restoreCopy } from './recovery-backup.js';
-import { openArchive } from './webdav-backup.js';
+import { openArchive, verifyRestoration } from './webdav-backup.js';
 import { readFile } from 'node:fs/promises';
 
 const [file, destination] = process.argv.slice(2);
@@ -11,7 +11,8 @@ if (!file) {
 } else {
   try {
     const source = file.endsWith('.radar') ? openArchive(await readFile(file),process.env.BACKUP_KEY_HEX) : file;
-    const count = destination ? await restoreCopy(source, pathToFileURL(resolve(destination) + sep))
+    const count = destination === '--drill' ? await verifyRestoration(source)
+      : destination ? await restoreCopy(source, pathToFileURL(resolve(destination) + sep))
       : Object.keys(await unpackBackup(source)).length;
     console.log('Backup verificado. Arquivos validados:',count);
   } catch (error) {

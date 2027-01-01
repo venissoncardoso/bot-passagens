@@ -92,6 +92,16 @@ $('user-explore-presets')?.addEventListener('click', async event => {
 
 let session = null;
 let toolsOwner, toolsPanel;
+let preferenceTimer;
+window.addEventListener('storage',event=>{
+  if (!toolsPanel || (event.key !== null && event.key !== toolsPanel.key)) return;
+  // Não substituir o botão da outra aba no meio de um clique.
+  clearTimeout(preferenceTimer);
+  const panel = toolsPanel;
+  preferenceTimer = setTimeout(()=>{
+    if (panel === toolsPanel) panel.sync(event.key);
+  },300);
+});
 let demoPreview = false;
 let guestEnteredSetup = false;
 let knownBotUsername = '';
@@ -864,9 +874,10 @@ function renderOffers() {
   renderMarket(records,adviceFor,routeFilter ? buildPriceStats(historyRecords,{timeZone:zone,byDate:true}) : dateStats);
   if (!toolsPanel || toolsOwner !== session?.chatId) {
     toolsOwner = session?.chatId;
-    toolsPanel = offerTools(toolsOwner,()=>window.localStorage,renderOffers);
+    toolsPanel = offerTools(toolsOwner,()=>window.localStorage,()=>{ if (toolsOwner === session?.chatId && toolsOwner != null) renderOffers(); },window.navigator?.locks);
   }
-  toolsPanel.render($('u-offer-tools'),records,{adviceFor,targetFor,money,dateTime:brDateTime,link:flightSearchUrl});
+  toolsPanel.render($('u-offer-tools'),records,{adviceFor,targetFor,money,dateTime:brDateTime,link:flightSearchUrl,
+    history:selectedDateFilter ? historyRecords.filter(o=>o.departure.slice(0,10)===selectedDateFilter) : historyRecords});
   const allStats = buildPriceStats(offersData, { timeZone: zone });
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
