@@ -1,6 +1,6 @@
 import { airportPicker } from './airport-search.js';
 import { dateRangePicker, monthMatrix } from './date-range-picker.js';
-import { buildPriceStats, fareAdvice, adviceText, adviceResults, priceInsightFor, bestDayOffer, buildPriceCalendar } from './price-insights.js';
+import { buildPriceStats, fareAdvice, adviceText, adviceResults, priceInsightFor, bestDayOffer, buildPriceCalendar, marketHighlights, departurePatterns } from './price-insights.js';
 
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
@@ -748,6 +748,65 @@ function renderAdviceResults(records, zone) {
   }
 }
 
+function renderMarket(records, adviceFor, stats) {
+  const rank = $('u-ranking'), airports = $('u-alternatives'), patterns = $('u-patterns');
+  if (!rank || !airports || !patterns) return;
+  const {ranking,alternatives} = marketHighlights(records,adviceFor);
+  const trip = o => o.origin + (o.returnDate ? ' ⇄ ' : ' → ') + o.destination;
+  const dates = o => [o.routeName,brDate(o.departure) + (o.returnDate ? ' a ' + brDate(o.returnDate) : ''),
+    o.adults > 1 ? o.adults + ' adultos' : '1 adulto', o.ageLabel].filter(Boolean).join(' · ');
+  function entry(parent, title, offer) {
+    const item = document.createElement('article');
+    item.className = 'market-entry';
+    const label = document.createElement(offer ? 'a' : 'strong');
+    label.textContent = title;
+    if (offer) {
+      label.href = flightSearchUrl(offer);
+      label.target = '_blank';
+      label.rel = 'noopener noreferrer';
+    }
+    item.append(label);
+    parent.append(item);
+    return item;
+  }
+  function line(parent,text) {
+    const el = document.createElement('small');
+    el.textContent = text;
+    parent.append(el);
+  }
+  rank.replaceChildren();
+  airports.replaceChildren();
+  patterns.replaceChildren();
+  $('u-market-title').textContent = ranking.length
+    ? `Melhor nota da seleção · ${ranking[0].advice.score}/100 · ${trip(ranking[0].offer)}`
+    : 'Oportunidades e aeroportos alternativos';
+  if (!ranking.length) line(rank,'Sem cotações recentes com nota de 65 ou mais nesta seleção.');
+  for (const [i,{offer:o,advice:a}] of ranking.entries()) {
+    const item = entry(rank,`${i+1}. ${trip(o)} · ${money(o.price)} · ${a.score}/100`,o);
+    line(item,dates(o) + ' · ' + (a.exceptional ? 'Tarifa excepcional · ' : '') + a.action);
+    line(item,`${money(a.saving)} abaixo da mediana · confiança ${a.confidence}`);
+  }
+  if (!alternatives.length) line(airports,'Sem diferença entre aeroportos comparáveis nas mesmas datas ou sem cotações próximas no tempo.');
+  for (const {best,other,difference} of alternatives) {
+    const item = entry(airports,`${trip(best)} · ${money(best.price)}`,best);
+    line(item,dates(best));
+    line(item,`${money(difference)} a menos que ${trip(other)} (${money(other.price)})`);
+  }
+  const groups = departurePatterns(stats);
+  if (!groups.length) line(patterns,'Ainda faltam partidas para comparar ao menos dois dias da semana ou três meses.');
+  const weekdays = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
+  const month = new Intl.DateTimeFormat('pt-BR',{month:'short',year:'numeric',timeZone:'UTC'});
+  for (const {offer:o,stay,week,months} of groups) {
+    const item = entry(patterns,[o.routeName,trip(o),o.returnDate ? stay + ' noites' : 'só ida'].filter(Boolean).join(' · '));
+    for (const [periods,format,empty] of [
+      [week,k=>weekdays[k],'Dias da semana ainda sem base suficiente.'],
+      [months,k=>month.format(new Date(k+'-01T00:00Z')),'Meses ainda sem base suficiente.']
+    ]) {
+      line(item,periods ? periods.map(p=>`${format(p.key)} · ${money(p.price)} (${p.dates} datas)`).join('  /  ') : empty);
+    }
+  }
+}
+
 function renderOffers() {
   const routeFilter = $('u-route-filter')?.value || '';
   const historyRecords = routeFilter ? offersData.filter(o => o.routeId === routeFilter) : offersData;
@@ -779,7 +838,8 @@ function renderOffers() {
     if (!adviceCache.has(o)) adviceCache.set(o, fareAdvice(o,dateStats,targetFor(o),zone));
     return adviceCache.get(o);
   };
-  const allStats = buildPriceStats(offersData, { timeZone: session?.timezone ?? 'America/Sao_Paulo' });
+  renderMarket(records,adviceFor,routeFilter ? buildPriceStats(historyRecords,{timeZone:zone,byDate:true}) : dateStats);
+  const allStats = buildPriceStats(offersData, { timeZone: zone });
   const bestBanner = $('u-best-day-banner');
   if (bestBanner) {
     const distinctDepDays = new Set(records.map(o => typeof o.departure === 'string' ? o.departure.slice(0, 10) : '').filter(Boolean));
@@ -1317,6 +1377,7 @@ async function showGuestForm(botUsername = '', message = '', { enterSetup = fals
   if (enterSetup) guestEnteredSetup = true;
   offersData = [];
   $('u-advice-results')?.replaceChildren();
+  for (const id of ['u-ranking','u-alternatives','u-patterns','u-market-title']) $(id)?.replaceChildren();
   selectedDateFilter = '';
   calMonthKey = '';
   currentPage = 1;

@@ -339,3 +339,5 @@ Resultados de uma execução local no Windows com Node 26.15.1. O teste mede lei
 Veja como o Radar [recomenda comprar, aguardar ou acompanhar cada tarifa](docs/fase-12.md).
 
 No painel pessoal, escolha **Maior oportunidade** e abra **Como interpretar a nota e conferir as recomendações**. Consulte os [critérios da nota e da avaliação em 24, 48 e 72 horas](docs/fase-14.md).
+
+Confira também os [destaques, aeroportos alternativos e padrões por data de partida](docs/fase-14b.md). O Radar usa as cotações já registradas para essas comparações.

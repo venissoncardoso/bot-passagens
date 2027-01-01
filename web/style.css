@@ -1932,6 +1932,11 @@ input, select {
 }
 .advice-review { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: .88rem; line-height: 1.5; }
 .advice-review summary { cursor: pointer; font-weight: 650; }
+.market-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 16px; margin-top: 12px; }
+.advice-review h4 { margin: 0 0 8px; font-size: .95rem; }
+.market-entry { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.market-entry a { color: var(--accent-text); font-weight: 650; text-decoration: underline; }
+.market-entry small { color: var(--text-muted); }
 #u-advice-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
 #u-advice-results article { background: var(--surface-subtle); padding: 10px; border-radius: 8px; }
 #u-advice-results strong, #u-advice-results small { display: block; }
