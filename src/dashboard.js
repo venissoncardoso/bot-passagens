@@ -11,7 +11,7 @@ export { history, publicOffer } from './dashboard-history.js';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { localControl, readEnvValues } from './local-control.js';
-import { resolveRoutes, resolveOrigins, belongsToChat, MAX_ROUTES_PER_USER, MAX_ROUTES_PER_ADMIN } from './core.js';
+import { resolveRoutes, resolveOrigins, belongsToChat, MAX_ROUTES_PER_USER, MAX_ROUTES_PER_ADMIN, MAX_TOTAL_ROUTES } from './core.js';
 import { verifyTelegramLink, signTelegramLink, signAdminToken, verifyAdminToken, parseCookies } from './telegram-links.js';
 import { startTelegramBot } from './telegram-bot.js';
 import { createPendingTripStore } from './pending-trips.js';
@@ -460,7 +460,7 @@ export function dashboardServer({
           intervalMinutes: c.intervalMinutes ?? 720,
           monitorActive: processPresent,
           nextRunAt: health.nextRunAt,
-          maxRoutes: includeDefault ? MAX_ROUTES_PER_ADMIN : MAX_ROUTES_PER_USER,
+          maxRoutes: includeDefault ? Math.min(MAX_ROUTES_PER_ADMIN,MAX_TOTAL_ROUTES-allRoutes.length+userRoutes.length) : MAX_ROUTES_PER_USER,
           searchStatus,
           ...(secrets.resolvedBotUsername ? { botUsername: secrets.resolvedBotUsername } : {})
         });
@@ -609,7 +609,11 @@ export function dashboardServer({
           const health = monitorStatus(runtime, processPresent);
           const origins = resolveOrigins(c);
           const routes = origins.length || Array.isArray(c.routes) ? resolveRoutes(c).map(r => ({ id: r.id, name: r.name, enabled: r.enabled, origin: r.origin, origins: r.origins, destinations: r.destinations, tripType: r.tripType, roundTripDays: r.roundTripDays, flexDays: r.flexDays ?? 0, travelClass: r.travelClass ?? 1, startDate: r.startDate, endDate: r.endDate, adults: r.adults, maxPrice: r.maxPrice, maxStops: r.maxStops, maxDurationHours: r.maxDurationHours, departureWeekdays: r.departureWeekdays, dailyDigestEnabled: r.dailyDigestEnabled, weeklySummaryEnabled: r.weeklySummaryEnabled, dailyDigestTime: r.dailyDigestTime, departureTimeStart: r.departureTimeStart, departureTimeEnd: r.departureTimeEnd, returnTimeStart: r.returnTimeStart, returnTimeEnd: r.returnTimeEnd, airlines: r.airlines })) : [];
-          data = { mode: 'live', provider: backend.label, economy: publicEconomy(u, c.economyEnabled), config: { timezone: c.timezone, origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: backend.budget, coverage: estimatedCoverage(samples, (backend.budget) - u.requests, c.intervalMinutes) }, monitor: health.label, health, performance: monitorPerformance(runtime?.recentCycles), sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base), routes, c.timezone) };
+          data = { mode: 'live', provider: backend.label, economy: publicEconomy(u, c.economyEnabled), config: { timezone: c.timezone, origin: origins[0] ?? c.origin, origins, destinations: c.destinations, tripType: c.tripType ?? 'one_way', roundTripDays: c.roundTripDays ?? null, startDate: c.startDate, endDate: c.endDate, adults: c.adults ?? 1, intervalMinutes: c.intervalMinutes, maxPrice: c.maxPrice, maxStops: c.maxStops ?? null, departureTimeStart: c.departureTimeStart ?? null, departureTimeEnd: c.departureTimeEnd ?? null, airlines: c.airlines ?? [], routes }, usage: { requests: u.requests, budget: backend.budget, coverage: estimatedCoverage(samples, (backend.budget) - u.requests, c.intervalMinutes) }, monitor: health.label, health, performance: monitorPerformance(runtime?.recentCycles),
+            scans:(runtime?.recentCycles ?? []).slice(-7).reverse().map(({startedAt,provider,requests,found,queryFailures,alertFailures,alertsSent,durationMs,routesChecked,deferredCount}) =>
+              ({startedAt,provider,requests,found,queryFailures,alertFailures,alertsSent,durationMs,routesChecked,deferredCount})),
+            pendingNight:(await json(new URL('data/deferred-alerts.json',base),[])).length,
+            lastDeferred:runtime?.lastDeferred ?? null, sentAlerts: await sentAlertsLog(new URL('data/sent-alerts.jsonl', base)), ...await history(new URL('data/history.jsonl', base), routes, c.timezone) };
         }
         res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return;
       }

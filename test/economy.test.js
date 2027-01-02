@@ -87,13 +87,14 @@ test('cache compartilha só consultas idênticas por uma hora e não altera o or
   assert.deepEqual([calls,hits], [3,1]);
 });
 
-test('três viagens com filtros diferentes usam uma busca e enviam alertas separados com saldo de uma consulta', async t => {
+for (const count of [3,10]) test(count+' viagens com filtros diferentes usam uma busca e enviam alertas separados com saldo de uma consulta', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'radar-economy-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
   await cp(new URL('../src/', import.meta.url), join(dir, 'src'), { recursive: true });
   await writeFile(join(dir, 'package.json'), '{"type":"module"}');
   const day = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-  const routes = ['123456','234567','345678'].map((telegramChatId, index) => ({
+  const owners = Array.from({length:count},(_,i)=>String(123456+i));
+  const routes = owners.map((telegramChatId, index) => ({
     id: 'r' + index, name: 'Viagem ' + index, telegramChatId, origin: 'AJU', destinations: ['GRU'],
     startDate: day, endDate: day, adults: 1, enabled: true, departureTimeStart: index === 2 ? '16:00' : null
   }));
@@ -119,11 +120,11 @@ test('três viagens com filtros diferentes usam uma busca e enviam alertas separ
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'x');
   const messages = (await readFile(join(dir, 'chats.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse).filter(m => String(m.chat_id) !== '99999');
-  assert.deepEqual(messages.map(m => String(m.chat_id)), ['123456','234567']);
+  assert.deepEqual(messages.map(m => String(m.chat_id)), owners.filter((_,i)=>i!==2));
   assert.doesNotMatch(messages[0].text, /Viagem 1/);
   const usage = JSON.parse(await readFile(join(dir, 'data/usage.json'), 'utf8'));
   assert.equal(usage.requests, 1);
-  assert.equal(usage.saved, 2);
+  assert.equal(usage.saved, count-1);
 });
 
 test('monitor respeita a agenda persistida ao reiniciar e volta a consultar após mudança', async t => {

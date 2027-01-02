@@ -792,7 +792,7 @@ async function load() {
     }
     if ($('active-provider')) $('active-provider').textContent = 'Uso · ' + (data.provider ?? 'SerpAPI');
     $('budget').textContent=`${data.usage.requests} / ${data.usage.budget}`;
-    globalThis.RadarReview?.performance(data.performance);
+    globalThis.RadarReview?.performance(data.performance,data.scans,data.pendingNight,data.lastDeferred,data.config?.timezone);
     globalThis.RadarReview?.economy(data.economy, data.provider, data.usage);
     const coverage = data.usage.coverage;
     const hint = $('coverage');

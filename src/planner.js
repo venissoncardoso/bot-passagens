@@ -17,7 +17,8 @@ export function prioritize(items, limit, previous = []) {
     const key = `${item.routeId ?? ''}:${item.origin ?? ''}:${item.destination}:${item.day}:${item.returnDate ?? ''}`;
     if (!unique.has(key) || unique.get(key).price > item.price) unique.set(key, item);
   }
-  const cmp = (a, b) => a.price - b.price || a.day.localeCompare(b.day) || (a.returnDate ?? '').localeCompare(b.returnDate ?? '') || (a.origin ?? '').localeCompare(b.origin ?? '') || a.destination.localeCompare(b.destination) || (a.routeId ?? '').localeCompare(b.routeId ?? '');
+  // Entre pares da mesma viagem com data fixa, reveze os aeroportos já cotados.
+  const cmp = (a, b) => (a.lastChecked ?? 0) - (b.lastChecked ?? 0) || a.price - b.price || a.day.localeCompare(b.day) || (a.returnDate ?? '').localeCompare(b.returnDate ?? '') || (a.origin ?? '').localeCompare(b.origin ?? '') || a.destination.localeCompare(b.destination) || (a.routeId ?? '').localeCompare(b.routeId ?? '');
   const sorted = [...unique.values()].sort(cmp);
   const byRoute = new Map();
   for (const item of sorted) {
@@ -28,8 +29,10 @@ export function prioritize(items, limit, previous = []) {
   if (byRoute.size <= 1) return sorted.slice(0, limit);
   // Rotas ainda não atendidas vêm primeiro, depois as menos recentes.
   const rank = new Map(previous.map((id, i) => [id, i]));
+  const ratio = o => o.route?.maxPrice > 0 && o.price > 0 ? o.price / o.route.maxPrice : Infinity;
   const queues = [...byRoute.values()].sort((a, b) =>
-    (rank.get(a[0].routeId) ?? -1) - (rank.get(b[0].routeId) ?? -1));
+    (rank.get(a[0].routeId) ?? -1) - (rank.get(b[0].routeId) ?? -1)
+    || ratio(a[0]) - ratio(b[0]));
   const result = [];
   while (result.length < limit) {
     let added = false;

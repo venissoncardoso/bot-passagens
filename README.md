@@ -9,7 +9,7 @@ Consulte o [plano de operação e evolução](docs/plano-operacao.md) para acomp
 ## Funcionalidades
 
 - Viagens só de ida ou ida e volta para 1 a 9 adultos, com preços em reais.
-- Suporte multiusuário (até 10 usuários simultâneos) com **versão limpa para usuários (`/`)** (1 viagem isolada por usuário comum, sem controles administrativos) e **suíte completa de administrador (`/admin`)** protegida por senha (cookie `HttpOnly` de 30 dias + limite contra força bruta), com múltiplas viagens simultâneas exclusivas do administrador e botão exclusivo no Telegram.
+- Suporte multiusuário com [10 vagas compartilhadas para viagens e fila de alertas noturnos](docs/fase-17.md) com **versão limpa para usuários (`/`)** (1 viagem isolada por usuário comum, sem controles administrativos) e **suíte completa de administrador (`/admin`)** protegida por senha (cookie `HttpOnly` de 30 dias + limite contra força bruta), com múltiplas viagens simultâneas exclusivas do administrador e botão exclusivo no Telegram.
 - Bot interativo no Telegram com menu `/` separado por perfil (`setMyCommands`), links assinados HMAC-SHA256 com expiração (nunca expostos no texto), `/viagens`, `/ofertas`, `/pausar`, `/ajuda` para usuários e `/admin`, `/status`, `/monitor`, `/buscar` e `/backup` exclusivos do administrador.
 - Inteligência de preço (custo zero de API): selos `🏆 Menor preço histórico`, `📉 -X% da média`, banner **Melhor dia encontrado** e **Calendário visual de preços** clicável no painel.
 - Filtros de voo: escalas, **duração máxima**, **dias da semana preferidos**, faixa de horário de partida e destaque visual por **valor ideal**.
@@ -151,7 +151,7 @@ O processo precisa permanecer aberto, com o computador ligado e conectado. Ctrl+
 | requestBudget | Limite total de tentativas locais compartilhado entre todas as rotas, padrão 240 |
 | maxAlertsPerCycle | Opcional: máximo de mensagens enviadas no Telegram por ciclo (`1` a `50`, padrão `5`), priorizando ofertas até o valor ideal e os menores preços; as demais seguem salvas no histórico |
 | minPriceDrop | Opcional: queda mínima em reais (ex.: `20`) para disparar novo alerta de redução no Telegram, evitando spam por variações pequenas; o primeiro alerta da oferta sempre é enviado |
-| quietHoursEnabled / quietHoursStart / quietHoursEnd | Opcional: ativa ou desativa o horário de silêncio no Telegram no formato `HH:MM` (ex.: `23:00` até `07:00`, no fuso de `timezone`); mantém o histórico salvo e adia alertas durante a janela |
+| quietHoursEnabled / quietHoursStart / quietHoursEnd | Opcional: ativa ou desativa o horário de silêncio no Telegram no formato `HH:MM` (ex.: `23:00` até `07:00`, no fuso de `timezone`); guarda alertas na fila e verifica o histórico no fim do silêncio, mesmo sem saldo para novas buscas |
 | routes | Opcional: lista de 1 a 10 perfis de rota independentes (`id`, `name`, `enabled`, `origin`, `destinations`, datas, tipo, adultos, teto e filtros); quando omitida, usa os campos da raiz |
 
 O arquivo `config.json` começa sem aeroportos ou datas pré-selecionados. Configure sua(s) rota(s) pelo painel local (`npm run dashboard` ou Docker) ou editando `config.json` diretamente. Viracopos (VCP) fica em Campinas: o transporte até São Paulo não está incluído.
@@ -300,7 +300,7 @@ Recrie o container (`npm run docker:up`), libere a porta `3210` na rede privada 
 
 Quando `DASHBOARD_ADMIN_PASSWORD` e `DASHBOARD_PUBLIC_URL` estão configurados no `.env` (opcionalmente com `TELEGRAM_BOT_USERNAME`):
 
-- **`/` (versão limpa para usuários comuns):** exibe a tela de boas-vindas com acesso ao bot, permite vincular o Telegram automaticamente via `/start` (sessão salva em cookie `HttpOnly` de 30 dias), acompanhar 1 viagem própria (com capacidade para até 10 usuários simultâneos; apenas o administrador configura múltiplas viagens simultâneas), rodar busca inicial rápida (1×/12h), consultar ofertas em tabela, gráfico ou **Calendário de preços** e instalar o painel como **PWA** no celular.
+- **`/` (versão limpa para usuários comuns):** exibe a tela de boas-vindas com acesso ao bot, permite vincular o Telegram automaticamente via `/start` (sessão salva em cookie `HttpOnly` de 30 dias), acompanhar 1 viagem própria (até 10 viagens no total, incluindo as pausadas, e apenas o administrador configura várias viagens), rodar busca inicial rápida (1×/12h), consultar ofertas em tabela, gráfico ou **Calendário de preços** e instalar o painel como **PWA** no celular.
 - **`/admin` (suíte completa de administrador):** exige senha de administrador ou toque no botão exclusivo **🛠️ Abrir Painel Admin** no `/start` do seu chat (`TELEGRAM_CHAT_ID`). Todas as rotas administrativas (`/api/control`, `/api/dashboard`, `/api/config`, `/api/search`, `/api/monitor/*`, `/api/admin/backup`, `/api/admin/restore`, `/api/admin/prune-expired`) retornam `401` sem autenticação.
 - **Comandos no Telegram:** todos os usuários têm `/start`, `/viagens`, `/ofertas`, `/pausar` e `/ajuda`; somente o `TELEGRAM_CHAT_ID` do administrador recebe também `/admin`, `/status`, `/monitor`, `/buscar` e `/backup` (arquivo JSON enviado direto no chat).
 

@@ -43,7 +43,9 @@ export function message(o) {
   const roundTrip = Boolean(o.returnDate);
   const hasTarget = Number.isFinite(o.targetPrice) && o.targetPrice > 0;
   const inTarget = hasTarget && o.price <= o.targetPrice;
-  const dropLine = o.drop
+  const dropLine = o.observedDrop && !o.drop
+    ? `\n📉 Queda de ${o.observedDrop.percent}% desde a última cotação de ${brMoney(o.observedDrop.previous)}.`
+    : o.drop
     ? `\n📉 Caiu ${o.drop.percent}% desde o último alerta de ${brMoney(o.drop.previous)}. Economia de ${brMoney(o.drop.saved)}.`
     : '';
   const ins = o.priceInsight;

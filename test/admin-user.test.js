@@ -237,11 +237,11 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
     assert.ok(allCtrl.routes.some(r => r.id === 'rota-admin' && r.name === 'Viagem Admin'));
     assert.ok(allCtrl.routes.some(r => r.id === 'u-8999-1' && r.telegramChatId === USER_B_CHAT));
 
-    // Admin no painel de usuário tem maxRoutes=10 e pode configurar mais de uma viagem simultânea
+    // Admin no painel de usuário dispõe das vagas não ocupadas por outras contas e pode configurar mais de uma viagem simultânea
     const adminTgToken = signTelegramLink(BOT_TOKEN, { chatId: ADMIN_CHAT, name: 'Admin' });
     const adminTgCookie = cookiePair(await fetch(`${ctx.origin}/api/telegram/session?tg=${encodeURIComponent(adminTgToken)}`));
     const adminState = await (await fetch(`${ctx.origin}/api/user/state`, { headers: { Cookie: adminTgCookie } })).json();
-    assert.equal(adminState.maxRoutes, 10);
+    assert.equal(adminState.maxRoutes, 8);
     const adminMultiRes = await fetch(`${ctx.origin}/api/user/routes`, {
       method: 'POST',
       headers: { Origin: ctx.origin, 'Content-Type': 'application/json', Cookie: adminTgCookie },
@@ -255,8 +255,8 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
     assert.equal(adminMultiRes.status, 200);
     assert.equal((await adminMultiRes.json()).routes.length, 2);
 
-    // Aceita até 10 usuários simultâneos (Admin + 9 usuários comuns = 11 rotas) e bloqueia o 11º usuário
-    for (let idx = 4; idx <= 10; idx++) {
+    // Duas viagens do admin e oito de usuários comuns ocupam as dez vagas
+    for (let idx = 4; idx <= 9; idx++) {
       const chatId = String(7000000 + idx);
       const c = cookiePair(await fetch(`${ctx.origin}/api/telegram/session?tg=${encodeURIComponent(signTelegramLink(BOT_TOKEN, { chatId, name: `U${idx}` }))}`));
       const r = await fetch(`${ctx.origin}/api/user/routes`, {
@@ -277,7 +277,7 @@ test('usuário comum vê e edita apenas suas próprias viagens e ofertas, sem af
       })
     });
     assert.equal(eleventh.status, 409);
-    assert.match((await eleventh.json()).error, /10 usuários simultâneos/);
+    assert.match((await eleventh.json()).error, /10 viagens/);
 
     // Teste de Telegram do usuário envia SOMENTE para o chatId autenticado (ignora tentativa de spoof)
     const testTg = await fetch(`${ctx.origin}/api/user/telegram/test`, {

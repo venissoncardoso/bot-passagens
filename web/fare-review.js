@@ -151,7 +151,7 @@ globalThis.RadarReview = (() => {
     draw(chart, history, options[0]);
   }
 
-  function performance(stats) {
+  function performance(stats, scans = [], pending = 0, last, timeZone) {
     const box = document.getElementById('monitor-performance');
     if (!box) return;
     box.hidden = !stats;
@@ -166,6 +166,27 @@ globalThis.RadarReview = (() => {
       grid.append(cell);
     }
     box.append(grid);
+    const stamp = value => new Date(value).toLocaleString('pt-BR',{timeZone});
+    if (pending || last) {
+      box.append(el('p','Fila noturna · ' + pending + ' pendentes' +
+        (last ? ' · Último processamento em ' + stamp(last.at) + ' · ' + last.sent + ' enviados · ' + last.failed + ' falhas' : ''),'hint'));
+    }
+    if (!scans.length) return;
+    const details = el('details');
+    details.append(el('summary','Últimas varreduras · ' + scans.length));
+    const list = el('div',null,'radar-cards');
+    for (const scan of scans) {
+      const card = el('article');
+      card.append(el('strong',stamp(scan.startedAt)),
+        el('span',(scan.provider || 'Provedor não registrado') + ' · ' + Math.round(scan.durationMs/1000) + ' s'),
+        el('span',scan.requests + ' consultas · ' + scan.found + ' ofertas'),
+        el('span',scan.alertsSent + ' alertas enviados no ciclo'),
+        el('small','Falhas de consulta · ' + scan.queryFailures + ' · de envio · ' + scan.alertFailures));
+      if (scan.routesChecked != null) card.append(el('small',scan.routesChecked + ' viagens consultadas · fila ao final · ' + scan.deferredCount));
+      list.append(card);
+    }
+    details.append(list);
+    box.append(details);
   }
 
   function economy(info, provider = 'SerpAPI', usage) {

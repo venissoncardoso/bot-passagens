@@ -355,8 +355,10 @@ function renderRouteTabs() {
     });
     routeTabs.append(btn);
   });
-  if (addRouteButton) addRouteButton.disabled = demoDisabled || controlsLocked || routesDraft.length >= 20;
+  if (addRouteButton) addRouteButton.disabled = demoDisabled || controlsLocked || routesDraft.length >= 10;
   if (removeRouteButton) removeRouteButton.disabled = demoDisabled || controlsLocked || routesDraft.length <= 1;
+  const capacity = document.getElementById('routes-bar-hint');
+  if (capacity) capacity.textContent = routesDraft.length + ' de 10 vagas ocupadas · As viagens pausadas também ocupam vaga.';
   renderAdminUsersOverview();
   updateCostEstimate();
 }
@@ -495,7 +497,7 @@ function syncControls(result) {
   if (pruneExpiredButton) pruneExpiredButton.disabled = controlsLocked;
   if (restoreBackupButton) restoreBackupButton.disabled = controlsLocked;
   if (testTelegramButton) testTelegramButton.disabled = demoDisabled || jobRunning;
-  if (addRouteButton) addRouteButton.disabled = controlsLocked || routesDraft.length >= 20;
+  if (addRouteButton) addRouteButton.disabled = controlsLocked || routesDraft.length >= 10;
   if (removeRouteButton) removeRouteButton.disabled = controlsLocked || routesDraft.length <= 1;
   if (startMonitorButton && stopMonitorButton) {
     startMonitorButton.hidden = monitorManaged;
@@ -660,7 +662,7 @@ async function getControl(fill = false) {
           routesDraft[0].telegramChatId = linkedTelegram.chatId;
           if (linkedTelegram.name) routesDraft[0].customName = `Viagem de ${linkedTelegram.name.split(' ')[0]}`;
           activeRouteIndex = 0;
-        } else if (routesDraft.length < 20) {
+        } else if (routesDraft.length < 10) {
           const id = nextRouteId();
           const firstName = linkedTelegram.name ? linkedTelegram.name.split(' ')[0] : '';
           routesDraft.push({
@@ -743,7 +745,7 @@ discardButton?.addEventListener('click', async () => {
   setControlFeedback('Alterações descartadas.', 'info');
 });
 addRouteButton?.addEventListener('click', async () => {
-  if (routesDraft.length >= 20) return;
+  if (routesDraft.length >= 10) return;
   await captureActiveRoute(false);
   const id = nextRouteId();
   const route = {

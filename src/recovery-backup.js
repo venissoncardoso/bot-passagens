@@ -11,7 +11,7 @@ const files = [
   'config.json', ...[
     'history.jsonl','calendar.jsonl','sent-alerts.jsonl','alerts.json','admin-alerts.json',
     'admin-alerts-flightpowers.json','admin-alerts-searchapi.json','usage.json','usage-flightpowers.json',
-    'usage-searchapi.json','provider-routing.json','schedule.json','route-order.json','consumption.json',
+    'deferred-alerts.json','usage-searchapi.json','provider-routing.json','schedule.json','route-order.json','consumption.json',
     'digest-state.json','weekly-summary-state.json','backup-state.json','user-search-limits.json','user-prefs.json','monitor-state.json'
   ].map(name => 'data/' + name)
 ];
@@ -29,7 +29,7 @@ function check(name, text) {
     return;
   }
   const data = JSON.parse(text);
-  const list = ['data/route-order.json','data/consumption.json'].includes(name);
+  const list = ['data/deferred-alerts.json','data/route-order.json','data/consumption.json'].includes(name);
   if (!data || typeof data !== 'object' || Array.isArray(data) !== list) throw Error('Formato inválido.');
   if (name === 'config.json') {
     if (!data.timezone || !Number.isFinite(data.intervalMinutes)) throw Error('Configuração incompleta.');

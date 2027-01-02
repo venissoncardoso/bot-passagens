@@ -7,7 +7,7 @@ export { message } from './offer-message.js';
 export const MAX_USERS = 10;
 export const MAX_ROUTES_PER_USER = 1;
 export const MAX_ROUTES_PER_ADMIN = 10;
-export const MAX_TOTAL_ROUTES = 20;
+export const MAX_TOTAL_ROUTES = 10;
 
 export function belongsToChat(route, chatId, includeDefault = false) {
   const owner = String(route?.telegramChatId ?? '').trim();

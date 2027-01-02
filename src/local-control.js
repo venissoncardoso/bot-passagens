@@ -431,6 +431,14 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
       let release;
       try {
         const config = cleanConfig(input);
+        const admin = String((await readEnvValues(base)).TELEGRAM_CHAT_ID ?? '').trim();
+        const owners = new Set();
+        for (const route of resolveRoutes(config)) {
+          const id = String(route.telegramChatId ?? '').trim();
+          if (!id || id === admin) continue;
+          if (owners.has(id)) throw Error('Cada usuário comum pode acompanhar apenas 1 viagem.');
+          owners.add(id);
+        }
         await mkdir(new URL('data/', base), { recursive: true });
         release = await acquireLock(new URL('data/monitor.lock', base));
         await writeConfigAtomic(config);
@@ -462,7 +470,7 @@ export function localControl(base, customLaunch, customTelegram, { renameFile = 
         const ownedIds = new Set(prevUserRoutes.map(r => r.id));
         const otherRoutes = existingRoutes.filter(r => !belongsToChat(r, cleanChatId, includeDefault));
         if (!userRoutes.length && !otherRoutes.length) throw Error('Mantenha pelo menos uma viagem configurada.');
-        if (otherRoutes.length + userRoutes.length > MAX_TOTAL_ROUTES) throw Error('Limite total de viagens do radar atingido. Fale com o administrador.');
+        if (otherRoutes.length + userRoutes.length > MAX_TOTAL_ROUTES) throw Error('Limite de 10 viagens do radar atingido. Fale com o administrador.');
         if (userRoutes.length && !prevUserRoutes.length) {
           const cleanAdmin = String(adminChatId ?? '').trim();
           const ownerKey = r => {

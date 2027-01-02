@@ -1,3 +1,4 @@
+import { alertPriority, deliverySignature, enqueue, flushDeferred, waitWithAlerts } from './deferred-alerts.js';
 import { flightPowersBalance } from './flightpowers-quota.js';
 import { cycleMeter, mergeConsumption, readConsumption, consumptionReport } from './consumption.js';
 import { quotaOverview } from './quotas.js';
@@ -82,6 +83,7 @@ if (demo) {
         previousRuntime = JSON.parse(await readFile(new URL('data/runtime.json', root), 'utf8'));
         if ((previousRuntime?.provider ?? 'serpapi') !== backend.id) previousRuntime = {};
         if (automatic) runtime.selectedProvider = previousRuntime.selectedProvider;
+        runtime.lastDeferred = previousRuntime.lastDeferred;
         runtime.lastCycle = previousRuntime.lastCycle ?? null;
         if (Array.isArray(previousRuntime.recentCycles)) runtime.recentCycles = previousRuntime.recentCycles.slice(-7);
         if (Array.isArray(previousRuntime.cycleCosts)) runtime.cycleCosts = previousRuntime.cycleCosts.slice(-7);
@@ -148,7 +150,13 @@ if (demo) {
         if (!route || !confirmedTrip(o)) return false;
         return offerMatchesRoute(o, route) && matchesFilters(o, route);
       });
-      return { priorPriceStats: buildPriceStats(filtered, { timeZone: tz }), dateStats: buildPriceStats(filtered, { timeZone: tz, byDate: true }) };
+      const previousPrices = new Map();
+      const lastChecks = new Map();
+      for (const o of filtered) {
+        previousPrices.set(itineraryKey(o,routeById.get(o.routeId)),o.price);
+        lastChecks.set(JSON.stringify([o.routeId,o.origin,o.destination]),Date.parse(o.checkedAt));
+      }
+      return { lastChecks, previousPrices, priorPriceStats: buildPriceStats(filtered, { timeZone: tz }), dateStats: buildPriceStats(filtered, { timeZone: tz, byDate: true }) };
     };
     const sendAdminHealthAlerts = async ({ queryFailures = 0, found = 0, routesList = [] }) => {
       if (testAlert || scopedQuickSearch) return;
@@ -245,6 +253,113 @@ if (demo) {
       console.log(`Monitor ${backend.label} com calendário ${prefix}(${tripLabel}): ${route.origins.join(', ')} ${isRoundTrip ? '⇄' : '→'} ${route.destinations.join(', ')} até ${route.endDate} (${passengers}); ${route.maxPrice === null ? 'sem valor ideal' : 'valor ideal R$ ' + route.maxPrice}${filters ? '; filtros: ' + filters : ''}.`);
     }
     if (testAlert) console.log('TESTE: qualquer preço, no máximo uma mensagem, sem alterar os alertas normais.');
+    const queuePath = new URL('data/deferred-alerts.json',root);
+    const readQueue = () => readJsonFile(queuePath,[]);
+    const saveQueue = entries => writeJsonAtomic(new URL('data/deferred-alerts.'+pidTag+'.tmp',root),queuePath,entries);
+    async function sendOffers(pendingAlerts,config,state) {
+      let alertsSent = 0, alertFailures = 0;
+      const retry = [];
+      const minDrop = config.minPriceDrop ?? 0;
+      const maxAlerts = config.maxAlertsPerCycle ?? 5;
+      const uniquePending = new Map();
+      for (const item of pendingAlerts) {
+        if (!uniquePending.has(item.key) || item.price < uniquePending.get(item.key).price) uniquePending.set(item.key, item);
+      }
+      const actionable = [...uniquePending.values()]
+        .filter(item => Object.keys(available).some(ch => shouldAlert(state[item.key]?.[ch], item.price, minDrop)))
+        .sort(alertPriority);
+      const byRecipient = new Map();
+      for (const item of actionable) {
+        const rk = item.chatId ?? '__default__';
+        if (!byRecipient.has(rk)) byRecipient.set(rk, []);
+        byRecipient.get(rk).push(item);
+      }
+      let totalOmitted = 0;
+      for (const [recipientKey, items] of byRecipient) {
+        if (abort.signal.aborted) break;
+        const toSend = items.slice(0, maxAlerts);
+        const omitted = items.length - toSend.length;
+        totalOmitted += omitted;
+        for (const [index, item] of toSend.entries()) {
+          if (abort.signal.aborted) break;
+          const panelWord = recipientKey === '__default__' ? 'no painel local' : 'no seu painel';
+          const suffix = omitted > 0 && index === toSend.length - 1
+            ? `\n\nℹ️ +${omitted} ${omitted === 1 ? 'outra oferta deste ciclo foi salva' : 'outras ofertas deste ciclo foram salvas'} ${panelWord}.`
+            : '';
+          const notice = item.deferred
+            ? '🌙 Oferta observada durante o silêncio em ' + new Date(item.checkedAt).toLocaleString('pt-BR',{timeZone:config.timezone}) + '. Preço sujeito a confirmação.\n\n'
+            : '';
+          const text = notice + message(item.quoted) + suffix;
+          const inlineRows = [];
+          if (item.searchUrl && item.searchUrl.startsWith('https://')) {
+            inlineRows.push([{ text: '✈️ Ver voos no Google Voos', url: item.searchUrl }]);
+          }
+          if (item.routeId && item.routeId.length <= 44) {
+            inlineRows.push([
+              { text: '🔕 Pausar viagem', callback_data: `alert:pause:${item.routeId}` },
+              { text: '💰 Baixar alvo (-10%)', callback_data: `alert:drop10:${item.routeId}` }
+            ]);
+            inlineRows.push([
+              { text: '🗓️ Melhores ofertas desta viagem', callback_data: `alert:best:${item.routeId}` }
+            ]);
+          }
+          const replyMarkup = inlineRows.length ? { inline_keyboard: inlineRows } : null;
+          for (const [name, send] of Object.entries(available)) {
+            try {
+              const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId, replyMarkup ? { replyMarkup } : null), persist: save, minPriceDrop: minDrop });
+              if (sent) {
+                alertsSent++;
+                console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`);
+                try {
+                  await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
+                    sentAt: new Date().toISOString(),
+                    kind: 'offer', deferred: Boolean(item.deferred),
+                    routeName: item.quoted.routeName || `${item.quoted.origin} ${item.quoted.returnDate ? '⇄' : '→'} ${item.quoted.destination}`,
+                    origin: item.quoted.origin,
+                    destination: item.quoted.destination,
+                    departure: item.quoted.departure,
+                    returnDate: item.quoted.returnDate ?? null,
+                    price: item.price,
+                    recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
+                  }) + '\n');
+                } catch (error) { console.error('Falha ao registrar alerta enviado:', error.message); }
+              }
+            } catch { retry.push(item); alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
+          }
+        }
+      }
+      if (totalOmitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${totalOmitted} ofertas adicionais mantidas apenas no painel.`);
+      return {alertsSent,alertFailures,retry};
+    }
+    async function inspectQueue(locked = false) {
+      let unlock;
+      try {
+        if (once || scopedQuickSearch || !(await readQueue()).length) return false;
+        if (!locked) {
+          unlock = await waitForCycle(new URL('data/cycle.lock',root),abort.signal);
+          if (!unlock) return false;
+        }
+        const latest = JSON.parse(await readFile(new URL('config.json',root),'utf8'));
+        validate(latest);
+        if (isQuietHours(latest)) return true;
+        const currentState = await readJsonFile(statePath,{});
+        await flushDeferred({
+          queue:await readQueue(),config:latest,routes:resolveRoutes(latest),
+          records:await readHistoryRecords(root),state:currentState,save:items=>abort.signal.aborted ? undefined : saveQueue(items),
+          send:async items=>{
+            const result = await sendOffers(items,latest,currentState);
+            runtime.lastDeferred = {at:new Date().toISOString(),sent:result.alertsSent,failed:result.alertFailures};
+            await saveRuntime();
+            return result.retry;
+          }
+        });
+        return (await readQueue()).length > 0;
+      } catch {
+        console.error('Falha ao conferir alertas noturnos. Fila preservada para nova tentativa.');
+        return true;
+      } finally { await unlock?.(); }
+    }
+    const waitMonitor = ms => waitWithAlerts(ms,{signal:abort.signal,sleep,flush:inspectQueue});
     let resumedAfterWait = false;
     if (resumeMode && !testAlert && !process.argv.includes('--once') && !scopedQuickSearch && previousRuntime) {
       const intervalMs = tickMinutes() * 60000;
@@ -263,7 +378,7 @@ if (demo) {
         runtime.lastError = null;
         await saveRuntime();
         console.log(`Monitor retomado em espera; próxima consulta agendada para ${runtime.nextRunAt}.`);
-        try { await sleep(waitMs, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
+        try { await waitMonitor(waitMs); } catch (error) { if (error.name !== 'AbortError') throw error; }
         resumedAfterWait = true;
       }
     }
@@ -287,6 +402,7 @@ if (demo) {
           console.error('Aviso: mantendo configuração anterior neste ciclo:', reloadErr.message);
         }
       }
+      await inspectQueue(true);
       // Toda leitura compartilhada precisa refletir o último ciclo concluído.
       backend = providerSettings(config);
       usagePath = new URL(backend.usage, root);
@@ -380,7 +496,7 @@ if (demo) {
         await saveRuntime();
         await releaseCycle();
         releaseCycle = null;
-        try { await sleep(wait, undefined, { signal: abort.signal }); }
+        try { await waitMonitor(wait); }
         catch (error) { if (error.name !== 'AbortError') throw error; }
         continue;
       }
@@ -393,12 +509,13 @@ if (demo) {
         console.log('Limite local de consultas atingido. Monitor encerrado.');
         break;
       }
-      const { priorPriceStats, dateStats } = await loadHistoryStats(configuredRoutes, config.timezone);
+      const { lastChecks, previousPrices, priorPriceStats, dateStats } = await loadHistoryStats(configuredRoutes, config.timezone);
       meter = cycleMeter();
       const startedAt = new Date().toISOString();
       runtime = { ...runtime, phase: 'running', nextRunAt: null, startedAt, lastError: null };
       await saveRuntime();
       let failures = 0, found = 0, alertFailures = 0, alertsSent = 0;
+      let deferredCount = testAlert ? 0 : (await readQueue()).length;
       let testSent = false;
       const pendingAlerts = [];
       const eligible = [];
@@ -406,8 +523,12 @@ if (demo) {
       const totalPairs = activeRoutes.reduce((sum, { route }) => sum + route.origins.reduce((acc, o) => acc + route.destinations.filter(d => d !== o).length, 0), 0);
       const skipCalendar = bundled || !testAlert && activeRoutes.every(({ days }) => days.length === 1) && (economy || totalPairs <= detailsLimit);
       const orderPath = new URL('data/route-order.json', root);
-      const rotate = !testAlert && !scopedQuickSearch && activeRoutes.length > detailsLimit;
+      const rotate = !testAlert && !scopedQuickSearch && activeRoutes.length > 1;
       const order = rotate ? await readJsonFile(orderPath, []) : [];
+      if (rotate) {
+        const rank = new Map(order.map((id,index)=>[id,index]));
+        activeRoutes.sort((a,b)=>(rank.get(a.route.id) ?? -1)-(rank.get(b.route.id) ?? -1));
+      }
       const attempted = new Set();
       const emptyCalendars = new Set();
       const pricedCalendars = new Set();
@@ -424,8 +545,9 @@ if (demo) {
             }
           }
         }
-        if ((economy || bundled) && selected.length > detailsLimit) {
-          selected = prioritize(selected.map(item => ({ ...item, price: 0 })), detailsLimit, order);
+        if ((economy || bundled) && (rotate || selected.length > detailsLimit)) {
+          selected = prioritize(selected.map(item => ({ ...item, price: 0,
+            lastChecked:lastChecks.get(JSON.stringify([item.routeId,item.origin,item.destination])) ?? 0 })), detailsLimit, order);
         }
         console.log(`Busca direta (data única): ${selected.length} combinações previstas sem consulta prévia de calendário.`);
       } else {
@@ -541,9 +663,12 @@ if (demo) {
               if (!state[key] && state[legacyKey]) state[key] = state[legacyKey];
               const inTarget = Number.isFinite(route.maxPrice) && offer.price <= route.maxPrice;
               const drop = significantDrop(state[key]?.telegram, offer.price);
+              const previous = previousPrices.get(itineraryKey(sample,route));
+              quoted.observedDrop = significantDrop(previous,offer.price);
               if (drop) quoted.drop = drop;
-              const isFlashDrop = Boolean(priceInsight?.isFlashDrop || drop);
-              pendingAlerts.push({ key, price: offer.price, departure: offer.departure, inTarget, isFlashDrop, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
+              const isFlashDrop = Boolean(priceInsight?.isFlashDrop || drop || quoted.observedDrop);
+              pendingAlerts.push({ key, checkedAt, signature:deliverySignature(route), flight:itineraryKey(sample,route),
+                provider:initialProvider, price: offer.price, departure: offer.departure, inTarget, isFlashDrop, quoted, chatId: route.telegramChatId ?? null, routeId: route.id, searchUrl: flightLink(quoted) });
             }
           }
         } catch (error) { noteFailure(error); failures++; console.error(`Falha na consulta ${showRouteHeader ? `[${route.name}] ` : ''}${day}${returnDate ? ' (volta ' + returnDate + ')' : ''} ${searchOrigin} ${returnDate ? '⇄' : '→'} ${destination}; será tentada no próximo ciclo.`); }
@@ -556,75 +681,14 @@ if (demo) {
       }
       if (!testAlert && pendingAlerts.length) {
         if (isQuietHours(config)) {
-          console.log(`Horário de silêncio ativo (${config.quietHoursStart}–${config.quietHoursEnd}): ${pendingAlerts.length} alertas no Telegram adiados.`);
+          const queue = enqueue(await readQueue(),pendingAlerts);
+          await saveQueue(queue);
+          deferredCount = queue.length;
+          console.log(`Horário de silêncio ativo. ${queue.length} ofertas aguardam revalidação.`);
         } else {
-          const minDrop = config.minPriceDrop ?? 0;
-          const maxAlerts = config.maxAlertsPerCycle ?? 5;
-          const uniquePending = new Map();
-          for (const item of pendingAlerts) {
-            if (!uniquePending.has(item.key) || item.price < uniquePending.get(item.key).price) uniquePending.set(item.key, item);
-          }
-          const actionable = [...uniquePending.values()]
-            .filter(item => Object.keys(available).some(ch => shouldAlert(state[item.key]?.[ch], item.price, minDrop)))
-            .sort((a, b) => Number(b.inTarget) - Number(a.inTarget) || Number(b.isFlashDrop) - Number(a.isFlashDrop) || (b.quoted.drop?.percent ?? 0) - (a.quoted.drop?.percent ?? 0) || a.price - b.price || a.departure.localeCompare(b.departure));
-          const byRecipient = new Map();
-          for (const item of actionable) {
-            const rk = item.chatId ?? '__default__';
-            if (!byRecipient.has(rk)) byRecipient.set(rk, []);
-            byRecipient.get(rk).push(item);
-          }
-          let totalOmitted = 0;
-          for (const [recipientKey, items] of byRecipient) {
-            if (abort.signal.aborted) break;
-            const toSend = items.slice(0, maxAlerts);
-            const omitted = items.length - toSend.length;
-            totalOmitted += omitted;
-            for (const [index, item] of toSend.entries()) {
-              if (abort.signal.aborted) break;
-              const panelWord = recipientKey === '__default__' ? 'no painel local' : 'no seu painel';
-              const suffix = omitted > 0 && index === toSend.length - 1
-                ? `\n\nℹ️ +${omitted} ${omitted === 1 ? 'outra oferta deste ciclo foi salva' : 'outras ofertas deste ciclo foram salvas'} ${panelWord}.`
-                : '';
-              const text = message(item.quoted) + suffix;
-              const inlineRows = [];
-              if (item.searchUrl && item.searchUrl.startsWith('https://')) {
-                inlineRows.push([{ text: '✈️ Ver voos no Google Voos', url: item.searchUrl }]);
-              }
-              if (item.routeId && item.routeId.length <= 44) {
-                inlineRows.push([
-                  { text: '🔕 Pausar viagem', callback_data: `alert:pause:${item.routeId}` },
-                  { text: '💰 Baixar alvo (-10%)', callback_data: `alert:drop10:${item.routeId}` }
-                ]);
-                inlineRows.push([
-                  { text: '🗓️ Melhores ofertas desta viagem', callback_data: `alert:best:${item.routeId}` }
-                ]);
-              }
-              const replyMarkup = inlineRows.length ? { inline_keyboard: inlineRows } : null;
-              for (const [name, send] of Object.entries(available)) {
-                try {
-                  const sent = await deliverAlert({ state, key: item.key, channel: name, price: item.price, text, send: msg => send(msg, item.chatId, replyMarkup ? { replyMarkup } : null), persist: save, minPriceDrop: minDrop });
-                  if (sent) {
-                    alertsSent++;
-                    console.log(`Alerta aceito pelo serviço ${name}: R$ ${item.price}.`);
-                    try {
-                      await appendFile(new URL('data/sent-alerts.jsonl', root), JSON.stringify({
-                        sentAt: new Date().toISOString(),
-                        kind: 'offer',
-                        routeName: item.quoted.routeName || `${item.quoted.origin} ${item.quoted.returnDate ? '⇄' : '→'} ${item.quoted.destination}`,
-                        origin: item.quoted.origin,
-                        destination: item.quoted.destination,
-                        departure: item.quoted.departure,
-                        returnDate: item.quoted.returnDate ?? null,
-                        price: item.price,
-                        recipient: item.chatId ? `Usuário …${String(item.chatId).slice(-4)}` : 'Admin'
-                      }) + '\n');
-                    } catch (error) { console.error('Falha ao registrar alerta enviado:', error.message); }
-                  }
-                } catch { alertFailures++; console.error(`Falha no envio ou gravação do alerta ${name}; será tentado quando a oferta reaparecer. Pode haver repetição se o envio foi aceito e a gravação falhou.`); }
-              }
-            }
-          }
-          if (totalOmitted > 0) console.log(`Limite de alertas por ciclo (${maxAlerts}): ${totalOmitted} ofertas adicionais mantidas apenas no painel.`);
+          const delivered = await sendOffers(pendingAlerts,config,state);
+          alertsSent += delivered.alertsSent;
+          alertFailures += delivered.alertFailures;
         }
       }
       await sendDigests();
@@ -671,7 +735,7 @@ if (demo) {
       runtime.lastCycle = cycleResult({ startedAt, found, queryFailures: failures, alertFailures, alertsSent, interrupted: abort.signal.aborted });
       if (!testAlert && !scopedQuickSearch && !abort.signal.aborted && spent > 0) {
         const durationMs = Date.parse(runtime.lastCycle.finishedAt) - Date.parse(startedAt);
-        runtime.recentCycles = [...(runtime.recentCycles ?? []), { ...runtime.lastCycle, provider: backend.id, requests: spent, durationMs }].slice(-7);
+        runtime.recentCycles = [...(runtime.recentCycles ?? []), { ...runtime.lastCycle, provider: backend.id, requests: spent, durationMs, deferredCount, routesChecked:attempted.size }].slice(-7);
         runtime.cycleCosts = [...(runtime.cycleCosts ?? []), spent].slice(-7);
       }
       runtime.phase = once || abort.signal.aborted ? 'stopped' : 'waiting';
@@ -690,7 +754,7 @@ if (demo) {
       if (process.argv.includes('--once')) { if (failures || alertFailures || abort.signal.aborted) process.exitCode = 1; break; }
       await releaseCycle();
       releaseCycle = null;
-      try { await sleep(pause, undefined, { signal: abort.signal }); } catch (error) { if (error.name !== 'AbortError') throw error; }
+      try { await waitMonitor(pause); } catch (error) { if (error.name !== 'AbortError') throw error; }
     }
   } catch (error) { runtime.phase = 'error'; runtime.lastError = error.message; console.error(error.message); process.exitCode = 1; } finally {
     runtime = { ...runtime, phase: runtime.phase === 'error' ? 'error' : 'stopped', nextRunAt: null };
